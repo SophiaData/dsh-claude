@@ -256,7 +256,6 @@ The plugin may provide a plugin-owned context refresh command, but must not shad
 
 - `repository-setup.ts`: branch selection, generated branch names, worktree/workspace leases and cleanup. Deleted-workspace reconciliation can force-remove dirty managed worktrees; explicit merged-branch cleanup requires a clean tree and guards unpushed commits. New worktrees go under the main checkout's `.claude/worktrees` (excluded through the local `info/exclude`): the Host groups a Session only under a Workspace whose path equals its cwd, so a worktree is always its own Workspace, and only a path inside the repository lets the sidebar's Workspace tree nest it there. The orphan sweep lists only the former `$DSH_HOME/plugins/dsh-claude/worktrees` root; in-repository worktrees are cleaned through their leases, since that directory also holds Claude Code's own. A live checkout that no lease claims is never swept.
 - Repository status, action and review routes: Git/PR state, commit/push/merge, base updates, review comments, and auto-fix handoff. These use the managed subprocess runtime and trusted bounded routes.
-- Jira routes: ticket lookup, assignment, and ticket-based worktree/session preparation.
 - Prompt routes: Markdown snippets under `~/.claude/prompts`, naming and draft refinement. Selection questions use a separate read-only query. These are auxiliary helpers, not another main conversation loop.
 - Prompt suggestion: the spawn sets `promptSuggestions: true`; the CLI's `prompt_suggestion` (after `result`, never mid-turn) is stored as sidecar `promptSuggestion` and published as a `promptSuggestion` carrier line, and cleared when the next turn starts. The client draws the part the draft has not typed yet as ghost text through its own attribute and custom property on the Host editor's wrapper (trailing the last paragraph, or in the placeholder seat for an empty draft); Tab, or → with the caret at the end, replaces the draft with it via `setDraft`. A `/` draft is left to the command menu.
 - Rewind: transcript anchoring and optional checkout restoration while retaining append-only DSH history. Stop cleanup is serialized with the next same-session turn; do not remove resume state to handle cancellation.
@@ -386,23 +385,32 @@ fails the turn. The selection surface is therefore drawn from the preset rather
 than filtered out of the Host's list.
 
 - `GET /plugins/dsh-claude/models?sessionId=…` returns that Session's composed
-  preset, its current selection, and the catalog rows the preset may pick from:
-  Claude sessions get the Claude provider alone, every other preset gets the
-  rest, and a provider that cannot answer — or answers too slowly — contributes
-  nothing instead of failing the list. Before the preset composes there is no
-  side to filter to and both routes behave as the Host's own do.
-- `POST /plugins/dsh-claude/model` records `{ sessionId, provider, model }`
-  through the Agent's public model control (else the Host's session
-  controller), canonicalising a Claude id to a selector alias so a version bump
-  does not strand a persisted pick, and answers `409 preset-provider-mismatch`
-  for a provider the settled preset does not run.
+  preset, its current selection (including the level it holds), and the catalog
+  rows the preset may pick from: Claude sessions get the Claude provider alone,
+  every other preset gets the rest, and a provider that cannot answer — or
+  answers too slowly — contributes nothing instead of failing the list. Each row
+  also carries the reasoning levels its exact provider/model route resolves, on
+  the same bounded read, so a route that fails or hangs metadata loses only its
+  own levels. Before the preset composes there is no side to filter to and both
+  routes behave as the Host's own do.
+- `POST /plugins/dsh-claude/model` records `{ sessionId, provider, model,
+  reasoningEffort? }` through the Agent's public model control (else the Host's
+  session controller), canonicalising a Claude id to a selector alias so a
+  version bump does not strand a persisted pick, and answers `409
+  preset-provider-mismatch` for a provider the settled preset does not run. An
+  omitted level follows the route's default rather than inheriting the previous
+  model's.
 - The Client takes the `conversation.input.model` seat at a lower priority, so
-  one selector renders and it is the plugin's, in every Session. It shows the
-  current model's catalog name, lists the rows the route returned with their
-  provider, marks the current row, draws the pick immediately and puts the
-  previous one back when the write is refused. A reload starts from no catalog,
-  and each attempt carries its own coalescing key so a preset change never
-  joins the request it replaces; a failed read leaves one disabled generic
+  one selector renders and it is the plugin's, in every Session. Shadowing that
+  seat also inherits what the Host's own seat offered, so it keeps the Host's
+  two-row shape: the popover names **Model** and **Reasoning effort** with their
+  current values and drills into each list, instead of flattening a long catalog
+  and one model's levels into a single pane. The trigger names the current model
+  and its level; the level row appears only for a model that declares levels, and
+  each list marks the row it already holds. A pick draws immediately and the
+  previous one comes back when the write is refused. A reload starts from no
+  catalog, and each attempt carries its own coalescing key so a preset change
+  never joins the request it replaces; a failed read leaves one disabled generic
   trigger rather than an empty seat or stale rows.
 
 ### 5.7 Subagent status facts

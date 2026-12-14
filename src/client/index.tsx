@@ -43,7 +43,6 @@ import { ClaudeProjectionStore, type ClaudeProjectionSource } from './projection
 import { createClaudeCommandSource } from './claude-command-source.ts'
 import { ClaudePromptSaveAction, type ClaudePromptSaveActionInjected } from './ClaudePromptSaveAction.tsx'
 import { ClaudePermissionSelect, type ClaudePermissionSelectInjected } from './ClaudePermissionSelect.tsx'
-import { ClaudeModelPicker, type ClaudeModelPickerInjected } from './ClaudeModelPicker.tsx'
 import { loadClaudeModelCatalog, selectClaudeModel } from './model-selection-api.ts'
 import { setClaudePermissionMode } from './permission-mode-api.ts'
 import { ClaudePromptRefineAction, type ClaudePromptRefineActionInjected } from './ClaudePromptRefineAction.tsx'
@@ -51,7 +50,6 @@ import { ClaudePromptSuggestion, type ClaudePromptSuggestionInjected } from './C
 import { createClaudePromptSource } from './claude-prompt-source.ts'
 import { restyleHostChrome } from './host-chrome.ts'
 import { bindRepositoryLease, prepareRepository, sweepWorktrees, type RepositoryPreparationStage } from './repository-setup-api.ts'
-import { assignJiraTicket, ticketContext, ticketPrompt } from './jira-api.ts'
 import { en, zh, type ClaudeCodeSettingsKey } from './locales.ts'
 import { mainSessionId } from './main-session.ts'
 import { releaseAfterSubmission, retainForHandoff } from './session-handoff.ts'
@@ -372,28 +370,10 @@ ${error.stack ?? ''}`
       }
     },
   }, ClaudePermissionSelect))
-  // The model seat, shadowed at a lower priority so one selector renders and it
-  // is this one. The Host's own seat lists every registered provider in every
-  // Session, and this plugin registers Claude Code globally, so the Claude
-  // lineup would otherwise be offered to Sessions whose preset cannot run it —
-  // and a pick from the wrong side fails the next turn rather than the pick.
-  // This entry renders for every Session; the preset decides what it lists.
-  ctx.slots.inject('conversation.input.model', () => ctx.slots.register({
-    name: 'conversation.input.model',
-    priority: -10,
-    locale: namespace,
-    inject: (sessionId: SessionId): ClaudeModelPickerInjected => {
-      const scope = sessions?.scope(sessionId)
-      return {
-        t,
-        load: (key, signal) => loadClaudeModelCatalog(sessionId, signal, key),
-        select: (provider, model) => selectClaudeModel(sessionId, provider, model),
-        ...(scope === undefined || conversation === undefined
-          ? {}
-          : { notify: (level, text) => { sessionInput(conversation, scope).notify(level, text) } }),
-      }
-    },
-  }, ClaudeModelPicker))
+  // Keep the Host-owned model selector. Third-party model seats must not shadow
+  // `conversation.input.model`: the Host owns the global model directory and
+  // per-session selection state. Claude-specific model routes remain available
+  // to settings/diagnostics, while the composer uses the native picker.
   // Draws nothing in the row: it only needs a seat inside the composer card
   // to find the editor it ghosts the next-prompt suggestion into.
   ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
@@ -598,29 +578,14 @@ ${error.stack ?? ''}`
       locale: namespace,
       inject: (sourceSessionId: SessionId): ClaudeHeroRepositoryControlsInjected => ({
         t,
-        prepare: async (cwd, branch, useWorktree, onProgress, ticket) => {
+        prepare: async (cwd, branch, useWorktree, onProgress) => {
           const sourceScope = sessions.scope(sourceSessionId)
           if (sourceScope === undefined) throw new Error(t('repositorySessionUnavailable'))
           const sourceInput = sessionInput(conversation, sourceScope)
-          const rawDraft = sourceInput.state.getSnapshot().draft
-          // Starting from a ticket seeds an empty composer with the ticket
-          // brief; a written draft keeps the user's words and gets the ticket
-          // appended as context so the session always knows its ticket.
-          const draft = ticket === undefined
-            ? rawDraft
-            : rawDraft.trim() === '' ? ticketPrompt(ticket) : `${rawDraft.trimEnd()}\n\n${ticketContext(ticket)}`
+          const draft = sourceInput.state.getSnapshot().draft
           const imageIds = sourceInput.state.getSnapshot().attachmentIds
-          // No ticket to name the branch after: let the draft name it instead.
-          const prepared = await prepareRepository(cwd, branch, useWorktree, ticket?.key, onProgress, ticket === undefined ? draft : undefined)
-          // The workspace is ready: take the ticket. Best-effort so a Jira
-          // hiccup never blocks the session from starting.
-          if (ticket !== undefined) {
-            void assignJiraTicket(ticket.key).catch((reason: unknown) => {
-              console.warn(`dsh-claude: could not assign ${ticket.key}: ${reason instanceof Error ? reason.message : String(reason)}`)
-            })
-          }
+          const prepared = await prepareRepository(cwd, branch, useWorktree, undefined, onProgress, draft)
           if (prepared.mode === 'checkout') {
-            if (draft !== rawDraft) sourceInput.setDraft(draft)
             sourceInput.submit()
             return
           }
@@ -654,55 +619,6 @@ ${error.stack ?? ''}`
           releaseAfterSubmission(reference)
           sourceInput.setDraft('')
           for (const imageId of imageIds) sourceInput.removeAttachment(imageId)
-        },
-        prepareMany: async (cwd, branch, tickets, onProgress) => {
-          const sourceScope = sessions.scope(sourceSessionId)
-          if (sourceScope === undefined) throw new Error(t('repositorySessionUnavailable'))
-          const sourceInput = sessionInput(conversation, sourceScope)
-          // One shared draft applies to every ticket; images stay behind
-          // because a single attachment cannot be split across sessions.
-          const rawDraft = sourceInput.state.getSnapshot().draft
-          const failures: string[] = []
-          for (const [index, ticket] of tickets.entries()) {
-            const report = (stage: RepositoryPreparationStage): void => {
-              onProgress({ ticketKey: ticket.key, index, total: tickets.length, stage })
-            }
-            try {
-              report('inspecting')
-              const prepared = await prepareRepository(cwd, branch, true, ticket.key, report)
-              void assignJiraTicket(ticket.key).catch((reason: unknown) => {
-                console.warn(`dsh-claude: could not assign ${ticket.key}: ${reason instanceof Error ? reason.message : String(reason)}`)
-              })
-              report('creating-workspace')
-              const workspace = await workspaces.create({ path: prepared.path })
-              report('starting-session')
-              const targetSessionId = await connectWorkspace(workspace.workspaceId)
-              const reference = await retainForHandoff(sessions, targetSessionId)
-              try {
-                const targetScope = sessions.scope(targetSessionId)
-                if (targetScope === undefined) throw new Error(t('repositorySessionUnavailable'))
-                const presetResponse = await remote.agentPresets.select(targetSessionId, 'claude')
-                if (!presetResponse.ok) throw new Error(presetResponse.error.message)
-                await carryPermissionMode(sourceSessionId, targetSessionId)
-                const targetInput = sessionInput(conversation, targetScope)
-                report('transferring-draft')
-                targetInput.setDraft(rawDraft.trim() === '' ? ticketPrompt(ticket) : `${rawDraft.trimEnd()}\n\n${ticketContext(ticket)}`)
-                bindLease(prepared.leaseId, targetSessionId)
-                report('submitting')
-                targetInput.submit()
-              } catch (error) {
-                reference.release()
-                throw error
-              }
-              // None of these Sessions is opened, so this hold is the only one
-              // keeping each submission alive until the Host takes it.
-              releaseAfterSubmission(reference)
-            } catch (cause) {
-              failures.push(`${ticket.key}: ${cause instanceof Error ? cause.message : String(cause)}`)
-            }
-          }
-          if (failures.length < tickets.length) sourceInput.setDraft('')
-          if (failures.length > 0) throw new Error(failures.join(' · '))
         },
       }),
     }, ClaudeHeroRepositoryControls))

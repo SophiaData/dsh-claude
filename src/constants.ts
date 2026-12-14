@@ -52,7 +52,6 @@ export const CLAUDE_REPOSITORY_ACTION_PATH = '/plugins/dsh-claude/repository/act
 export const CLAUDE_REVIEW_COMMENT_PATH = '/plugins/dsh-claude/review-comments'
 export const CLAUDE_REPOSITORY_FEEDBACK_PATH = '/plugins/dsh-claude/repository/feedback'
 export const CLAUDE_REPOSITORY_FILE_PATH = '/plugins/dsh-claude/repository/file'
-export const CLAUDE_JIRA_PATH = '/plugins/dsh-claude/jira'
 export const CLAUDE_ASK_PATH = '/plugins/dsh-claude/ask'
 export const CLAUDE_REWIND_PATH = '/plugins/dsh-claude/rewind'
 export const CLAUDE_BACKGROUND_TASK_PATH = '/plugins/dsh-claude/background-task'

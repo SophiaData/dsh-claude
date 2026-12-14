@@ -1,9 +1,26 @@
 import { CLAUDE_MODEL_PATH, CLAUDE_MODELS_PATH } from '../constants.ts'
-import type { ClaudeModelCatalogView, ClaudeModelOption, ClaudeModelSelectionView } from '../model-selection.ts'
+import type { ClaudeModelCatalogView, ClaudeModelOption, ClaudeModelReasoning, ClaudeModelSelectionView } from '../model-selection.ts'
 import { pluginRead, pluginWrite } from './plugin-transport.ts'
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
+}
+
+function reasoning(value: unknown): ClaudeModelReasoning | undefined {
+  const row = record(value)
+  if (row === undefined || !Array.isArray(row.efforts)) return undefined
+  const efforts = row.efforts.flatMap(level => {
+    const entry = record(level)
+    return entry !== undefined && typeof entry.id === 'string' && entry.id.length > 0
+      && typeof entry.name === 'string' && entry.name.length > 0
+      ? [{ id: entry.id, name: entry.name }]
+      : []
+  })
+  if (efforts.length === 0) return undefined
+  return {
+    efforts,
+    ...typeof row.defaultEffort === 'string' && row.defaultEffort.length > 0 ? { defaultEffort: row.defaultEffort } : {},
+  }
 }
 
 function option(value: unknown): ClaudeModelOption | undefined {
@@ -17,7 +34,14 @@ function option(value: unknown): ClaudeModelOption | undefined {
 function selection(value: unknown): ClaudeModelSelectionView | undefined {
   const row = record(value)
   if (row === undefined || typeof row.provider !== 'string' || typeof row.model !== 'string') return undefined
-  return { provider: row.provider, model: row.model, ...(typeof row.name === 'string' ? { name: row.name } : {}) }
+  const levels = reasoning(row.reasoning)
+  return {
+    provider: row.provider,
+    model: row.model,
+    ...(typeof row.name === 'string' ? { name: row.name } : {}),
+    ...(typeof row.reasoningEffort === 'string' && row.reasoningEffort.length > 0 ? { reasoningEffort: row.reasoningEffort } : {}),
+    ...levels === undefined ? {} : { reasoning: levels },
+  }
 }
 
 /** The selector catalog for one Session: its preset's models and its current pick.
@@ -37,7 +61,10 @@ export async function loadClaudeModelCatalog(sessionId: string, signal?: AbortSi
   }
 }
 
-/** Record one model as the Session's selection. */
-export async function selectClaudeModel(sessionId: string, provider: string, model: string, signal?: AbortSignal): Promise<void> {
-  await pluginWrite<unknown>(CLAUDE_MODEL_PATH, 'fast', signal, { json: { sessionId, provider, model } })
+/** Record one model as the Session's selection, with the level it holds when
+ *  the pick named one; an omitted level follows the route's own default. */
+export async function selectClaudeModel(sessionId: string, provider: string, model: string, reasoningEffort?: string, signal?: AbortSignal): Promise<void> {
+  await pluginWrite<unknown>(CLAUDE_MODEL_PATH, 'fast', signal, {
+    json: { sessionId, provider, model, ...reasoningEffort === undefined ? {} : { reasoningEffort } },
+  })
 }

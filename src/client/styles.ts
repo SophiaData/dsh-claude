@@ -1630,90 +1630,6 @@ export const diffModalConflictResolve: CSSProperties = {
   cursor: 'pointer',
 }
 
-/** Ticket summaries need room; the branch menu's 280px truncates them badly. */
-export const heroTicketMenu: CSSProperties = {
-  width: 420,
-}
-
-export const heroTicketKey: CSSProperties = {
-  flex: 'none',
-  color: 'var(--dsw-alias-label-secondary)',
-  fontSize: 12,
-  fontWeight: 650,
-  letterSpacing: 0.2,
-}
-
-export const heroTicketChips: CSSProperties = {
-  display: 'flex',
-  flexWrap: 'wrap',
-  alignItems: 'center',
-  gap: 6,
-  padding: '2px 2px 6px',
-  borderBottom: '1px solid var(--dsw-alias-border-l2, color-mix(in srgb, currentColor 12%, transparent))',
-}
-
-export const heroTicketChip: CSSProperties = {
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: 4,
-  padding: '2px 4px 2px 8px',
-  border: '1px solid color-mix(in srgb, var(--dsw-static-blue-450) 40%, transparent)',
-  borderRadius: 999,
-  background: 'color-mix(in srgb, var(--dsw-static-blue-450) 12%, transparent)',
-  color: 'var(--dsw-alias-label-primary)',
-  fontSize: 12,
-  fontWeight: 600,
-  letterSpacing: 0.2,
-}
-
-export const heroTicketChipRemove: CSSProperties = {
-  width: 16,
-  height: 16,
-  display: 'grid',
-  placeItems: 'center',
-  padding: 0,
-  border: 'none',
-  borderRadius: 999,
-  background: 'transparent',
-  color: 'var(--dsw-alias-label-tertiary)',
-  fontSize: 12,
-  lineHeight: 1,
-  cursor: 'pointer',
-}
-
-export const heroTicketChipsClear: CSSProperties = {
-  padding: '2px 4px',
-  border: 'none',
-  background: 'transparent',
-  color: 'var(--dsw-alias-label-tertiary)',
-  fontSize: 12,
-  cursor: 'pointer',
-}
-
-export const heroTicketCheckbox: CSSProperties = {
-  width: 15,
-  height: 15,
-  boxSizing: 'border-box',
-  display: 'grid',
-  placeItems: 'center',
-  flex: 'none',
-  border: '1px solid var(--dsw-alias-border-l2, color-mix(in srgb, currentColor 16%, transparent))',
-  borderRadius: 4,
-  background: 'var(--dsw-alias-bg-layer-2)',
-  color: 'var(--dsw-alias-label-on-accent, #fff)',
-  transition: 'border-color 120ms ease, background 120ms ease',
-}
-
-export const heroTicketStatus: CSSProperties = {
-  flex: 'none',
-  maxWidth: 110,
-  overflow: 'hidden',
-  color: 'var(--dsw-alias-label-tertiary)',
-  fontSize: 12,
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-}
-
 export const settingsLink: CSSProperties = {
   color: 'var(--dsw-static-blue-450)',
   fontSize: 12,
@@ -3367,6 +3283,10 @@ export const permissionSelectCss = `
 export const permissionSelectRowClass = 'dshClaudePermissionSelectRow'
 export const permissionSelectRowNameClass = 'dshClaudePermissionSelectRowName'
 export const permissionSelectRowHintClass = 'dshClaudePermissionSelectRowHint'
+export const permissionSelectCellClass = 'dshClaudePermissionSelectCell'
+export const permissionSelectCellLabelClass = 'dshClaudePermissionSelectCellLabel'
+export const permissionSelectCellValueClass = 'dshClaudePermissionSelectCellValue'
+export const permissionSelectCellGlyphClass = 'dshClaudePermissionSelectCellGlyph'
 
 /** A mode row: its name, and under it the one line that says what the mode
  *  does. In the row rather than a native title, which the Host never draws. */
@@ -3374,6 +3294,10 @@ export const permissionSelectRowCss = `
 .${permissionSelectRowClass} { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .${permissionSelectRowNameClass} { white-space: nowrap; }
 .${permissionSelectRowHintClass} { font-size: 12px; line-height: 16px; font-weight: 400; color: var(--dsw-alias-label-tertiary); white-space: normal; max-width: 260px; }
+.${permissionSelectCellClass} { display: flex; align-items: baseline; gap: 16px; min-width: 0; width: 100%; }
+.${permissionSelectCellLabelClass} { flex: none; }
+.${permissionSelectCellValueClass} { margin-left: auto; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-label-secondary); }
+.${permissionSelectCellGlyphClass} { display: inline-flex; flex: none; margin-left: -10px; color: var(--dsw-alias-label-tertiary); }
 `
 
 export const promptSuggestionAttribute = 'data-dsh-claude-suggestion'

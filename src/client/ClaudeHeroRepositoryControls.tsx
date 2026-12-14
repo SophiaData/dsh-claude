@@ -7,15 +7,7 @@ import type { ClaudeCodeSettingsKey } from './locales.ts'
 import { ensureClaudeHeroPortal, locateClaudePresetSeat, removeClaudeHeroPortals, retainsClaudeHeroPortal, showsOtherPresetSeat } from './hero-dom-bridge.ts'
 import { menuNavigationIndex as branchMenuNavigationIndex } from './menu-navigation.ts'
 import { loadRepositoryBranches, refreshRepositoryBranches, type RepositoryPreparationStage } from './repository-setup-api.ts'
-import { JiraClientError, loadJiraStatus, searchJiraTickets, type JiraTicket } from './jira-api.ts'
 import * as styles from './styles.ts'
-
-export interface BatchTicketProgress {
-  ticketKey: string
-  index: number
-  total: number
-  stage: RepositoryPreparationStage
-}
 
 export interface ClaudeHeroRepositoryControlsInjected {
   t: (key: ClaudeCodeSettingsKey, params?: Record<string, unknown>) => string
@@ -24,14 +16,6 @@ export interface ClaudeHeroRepositoryControlsInjected {
     branch: string,
     worktree: boolean,
     onProgress: (stage: RepositoryPreparationStage) => void,
-    ticket?: JiraTicket,
-  ) => Promise<void>
-  /** Kick off one worktree + session per ticket; the hero session stays put. */
-  prepareMany: (
-    cwd: string,
-    branch: string,
-    tickets: readonly JiraTicket[],
-    onProgress: (progress: BatchTicketProgress) => void,
   ) => Promise<void>
 }
 
@@ -88,13 +72,6 @@ export function filterRepositoryBranches(branches: readonly string[], query: str
   return normalized.length === 0
     ? branches
     : branches.filter(branch => branch.toLocaleLowerCase().includes(normalized))
-}
-
-/** Toggle a ticket's membership in the multi-select, keyed by ticket key. */
-export function toggleTicketSelection(tickets: readonly JiraTicket[], ticket: JiraTicket): readonly JiraTicket[] {
-  return tickets.some(item => item.key === ticket.key)
-    ? tickets.filter(item => item.key !== ticket.key)
-    : [...tickets, ticket]
 }
 
 export { branchMenuNavigationIndex }
@@ -180,18 +157,9 @@ export function WorktreeProgressCard({
   )
 }
 
-function TicketIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M2.5 5.5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v1.2a1.3 1.3 0 0 0 0 2.6v1.2a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V9.3a1.3 1.3 0 0 0 0-2.6V5.5Z" />
-      <path d="M6.5 4.5v7" strokeDasharray="1.5 1.5" />
-    </svg>
-  )
-}
-
 export function ClaudeHeroRepositoryCapsule({
   branches, selected, worktree, busy, menuOpen, worktreeLabel, searchPlaceholder, emptySearchLabel,
-  refreshLabel, refreshing, refreshNotice, worktreeLocked = false,
+  refreshLabel, refreshing, refreshNotice,
   onMenuOpenChange, onRefresh, onSelect, onWorktreeChange,
 }: {
   branches: readonly string[]
@@ -205,8 +173,6 @@ export function ClaudeHeroRepositoryCapsule({
   refreshLabel: string
   refreshing: boolean
   refreshNotice?: BranchRefreshNotice
-  /** Multi-ticket kickoff always builds worktrees; the toggle locks checked. */
-  worktreeLocked?: boolean
   onMenuOpenChange: (open: boolean) => void
   onRefresh: () => void
   onSelect: (branch: string) => void
@@ -352,11 +318,11 @@ export function ClaudeHeroRepositoryCapsule({
       <button
         type="button"
         role="checkbox"
-        aria-checked={worktreeLocked || worktree}
-        disabled={busy || worktreeLocked}
+        aria-checked={worktree}
+        disabled={busy}
         style={{
           ...styles.heroWorktreeToggle,
-          ...(worktreeLocked || worktree || worktreeHovered ? styles.heroWorktreeToggleActive : {}),
+          ...(worktree || worktreeHovered ? styles.heroWorktreeToggleActive : {}),
           ...(worktreeFocused ? styles.heroWorktreeToggleFocused : {}),
         }}
         onMouseEnter={() => { setWorktreeHovered(true) }}
@@ -367,8 +333,8 @@ export function ClaudeHeroRepositoryCapsule({
         onBlur={() => { setWorktreeFocused(false) }}
         onClick={() => { onWorktreeChange(!worktree) }}
       >
-        <span aria-hidden="true" style={{ ...styles.heroWorktreeCheckbox, ...(worktreeLocked || worktree ? styles.heroWorktreeCheckboxChecked : {}) }}>
-          {worktreeLocked || worktree ? (
+        <span aria-hidden="true" style={{ ...styles.heroWorktreeCheckbox, ...(worktree ? styles.heroWorktreeCheckboxChecked : {}) }}>
+          {worktree ? (
             <svg viewBox="0 0 12 12" style={styles.heroWorktreeCheckboxIcon}>
               <path d="m2.5 6.2 2.1 2.1 4.9-5" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" />
             </svg>
@@ -381,7 +347,7 @@ export function ClaudeHeroRepositoryCapsule({
 }
 
 export function ClaudeHeroRepositoryControls({
-  sessionId, useSessions, useWorkspaces, input, t, prepare, prepareMany,
+  sessionId, useSessions, useWorkspaces, input, t, prepare,
 }: ClaudeHeroRepositoryControlsProps) {
   const cwd = useSessions(state => state.byId[sessionId]?.cwd)
   const workspacePath = useWorkspaces(state => state.items.find(item => item.sessionIds.includes(sessionId))?.path)
@@ -397,16 +363,6 @@ export function ClaudeHeroRepositoryControls({
   const [progressStage, setProgressStage] = useState<RepositoryPreparationStage>()
   const [progressError, setProgressError] = useState<string>()
   const [error, setError] = useState<string>()
-  const [jiraConnected, setJiraConnected] = useState(false)
-  const [tickets, setTickets] = useState<readonly JiraTicket[]>([])
-  const [batchProgress, setBatchProgress] = useState<BatchTicketProgress>()
-  const [batchDone, setBatchDone] = useState<number>()
-  const [ticketMenuOpen, setTicketMenuOpen] = useState(false)
-  const [ticketQuery, setTicketQuery] = useState('')
-  const [ticketResults, setTicketResults] = useState<readonly JiraTicket[]>()
-  const [ticketError, setTicketError] = useState<string>()
-  const ticketPickerRef = useRef<HTMLSpanElement>(null)
-  const ticketSearchRef = useRef<HTMLInputElement>(null)
   const pendingRef = useRef(false)
   const refreshRef = useRef<AbortController>()
   const path = workspacePath ?? cwd
@@ -455,13 +411,6 @@ export function ClaudeHeroRepositoryControls({
     setProgressStage(undefined)
     setProgressError(undefined)
     setError(undefined)
-    setTickets([])
-    setBatchProgress(undefined)
-    setBatchDone(undefined)
-    setTicketMenuOpen(false)
-    setTicketQuery('')
-    setTicketResults(undefined)
-    setTicketError(undefined)
     // Presence, not identity: a portal the host rebuilt in place addresses the
     // same seat, so it must not abort the load and reset the capsule.
     if (!hasPortal || path === undefined) return
@@ -490,14 +439,11 @@ export function ClaudeHeroRepositoryControls({
   }, [hasPortal, path, sessionId])
 
   const availableBranches = branches === undefined ? [] : repositoryBranchOptions(branches)
-  // A ticket alone routes the submission through prepare: without a worktree it
-  // stays on the selected branch, with one it opens a worktree named after the key.
-  const changed = branches !== undefined && selected.length > 0 && (worktree || tickets.length > 0 || selected !== branches.current)
+  const changed = branches !== undefined && selected.length > 0 && (worktree || selected !== branches.current)
   useEffect(() => {
     if (!changed || portal === undefined || busy) return
     const submit = (event: KeyboardEvent | MouseEvent): void => {
-      // A ticket seeds the draft itself, so an empty composer may still submit.
-      if (pendingRef.current || (input.draft.trim().length === 0 && tickets.length === 0)) return
+      if (pendingRef.current || input.draft.trim().length === 0) return
       const intercept = event instanceof KeyboardEvent ? shouldInterceptKey(event) : shouldInterceptClick(event)
       if (!intercept) return
       event.preventDefault()
@@ -506,30 +452,8 @@ export function ClaudeHeroRepositoryControls({
       setBusy(true)
       setProgressError(undefined)
       setError(undefined)
-      setBatchDone(undefined)
-      if (tickets.length > 1) {
-        const total = tickets.length
-        setBatchProgress({ ticketKey: tickets[0]?.key ?? '', index: 0, total, stage: 'inspecting' })
-        setProgressStage('inspecting')
-        void prepareMany(branches.root, selected, tickets, progress => {
-          setBatchProgress(progress)
-          setProgressStage(progress.stage)
-        }).then(() => {
-          setBatchDone(total)
-          setBatchProgress(undefined)
-          setProgressStage(undefined)
-          setTickets([])
-        }, (reason: unknown) => {
-          setProgressError(reason instanceof Error ? reason.message : String(reason))
-        }).finally(() => {
-          pendingRef.current = false
-          setBusy(false)
-        })
-        return
-      }
-      const ticket = tickets[0]
       setProgressStage(worktree ? 'inspecting' : undefined)
-      void prepare(branches.root, selected, worktree, stage => { if (worktree) setProgressStage(stage) }, ticket).catch((reason: unknown) => {
+      void prepare(branches.root, selected, worktree, stage => { if (worktree) setProgressStage(stage) }).catch((reason: unknown) => {
         const message = reason instanceof Error ? reason.message : String(reason)
         if (worktree) setProgressError(message)
         else setError(message)
@@ -544,55 +468,8 @@ export function ClaudeHeroRepositoryControls({
       document.removeEventListener('keydown', submit, true)
       document.removeEventListener('click', submit, true)
     }
-  }, [branches, busy, changed, input.draft, portal, prepare, prepareMany, selected, tickets, worktree])
+  }, [branches, busy, changed, input.draft, portal, prepare, selected, worktree])
 
-  // The ticket menu only exists once a Jira connection is configured.
-  useEffect(() => {
-    const controller = new AbortController()
-    void loadJiraStatus(controller.signal).then(status => { setJiraConnected(status.connected) }, () => {
-      if (!controller.signal.aborted) setJiraConnected(false)
-    })
-    return () => { controller.abort() }
-  }, [sessionId])
-
-  // Ticket search: debounced against the Jira route while the menu is open.
-  useEffect(() => {
-    if (!ticketMenuOpen) return
-    const controller = new AbortController()
-    const timer = setTimeout(() => {
-      setTicketError(undefined)
-      void searchJiraTickets(ticketQuery, controller.signal).then(setTicketResults, (reason: unknown) => {
-        if (controller.signal.aborted) return
-        setTicketResults([])
-        setTicketError(reason instanceof JiraClientError && reason.code === 'not-connected'
-          ? t('heroTicketNotConnected')
-          : reason instanceof Error ? reason.message : t('heroTicketFailed'))
-      })
-    }, ticketQuery.length === 0 ? 0 : 300)
-    return () => {
-      clearTimeout(timer)
-      controller.abort()
-    }
-  }, [t, ticketMenuOpen, ticketQuery])
-  useEffect(() => {
-    if (!ticketMenuOpen) {
-      setTicketQuery('')
-      setTicketResults(undefined)
-      return
-    }
-    ticketSearchRef.current?.focus()
-    const closeOnOutsidePointer = (event: PointerEvent): void => {
-      if (event.target instanceof Node && ticketPickerRef.current?.contains(event.target) !== true) setTicketMenuOpen(false)
-    }
-    document.addEventListener('pointerdown', closeOnOutsidePointer)
-    return () => { document.removeEventListener('pointerdown', closeOnOutsidePointer) }
-  }, [ticketMenuOpen])
-  // Toggling keeps the menu open so several tickets can be picked in one go.
-  const toggleTicket = (next: JiraTicket): void => {
-    setTickets(current => toggleTicketSelection(current, next))
-    setError(undefined)
-    setBatchDone(undefined)
-  }
   const refreshBranches = (): void => {
     if (refreshing || path === undefined) return
     const controller = new AbortController()
@@ -615,11 +492,6 @@ export function ClaudeHeroRepositoryControls({
       if (!controller.signal.aborted) setRefreshing(false)
     })
   }
-  const clearTickets = (): void => {
-    setTickets([])
-    setError(undefined)
-    setTicketMenuOpen(false)
-  }
   if (portal === undefined || path === undefined) return null
   return createPortal((
     <span style={styles.heroRepositoryControls}>
@@ -638,7 +510,6 @@ export function ClaudeHeroRepositoryControls({
           refreshLabel={t('repositoryBranchRefresh')}
           refreshing={refreshing}
           {...(refreshNotice === undefined ? {} : { refreshNotice })}
-          worktreeLocked={tickets.length > 1}
           onMenuOpenChange={(open) => {
             setMenuOpen(open)
             // The notice describes one visit to the menu, not the session.
@@ -652,93 +523,14 @@ export function ClaudeHeroRepositoryControls({
           }}
           onWorktreeChange={(checked) => { setWorktree(checked); setError(undefined) }}
         />
-        {!jiraConnected ? null : <span style={styles.heroRepositoryCapsule}>
-          <span ref={ticketPickerRef} style={styles.heroBranchPicker}>
-            <Tooltip label={t('heroTicketMenu')} side="bottom" delayMs={250}>
-              <button
-                type="button"
-                style={styles.heroBranchTrigger}
-                aria-expanded={ticketMenuOpen}
-                aria-label={t('heroTicketMenu')}
-                disabled={busy}
-                onClick={() => { setTicketMenuOpen(!ticketMenuOpen) }}
-              >
-                <TicketIcon />
-                <span style={styles.heroBranchName}>
-                  {tickets.length === 0 ? t('heroTicket') : tickets.length === 1 ? tickets[0]?.key : t('heroTicketCount', { count: tickets.length })}
-                </span>
-                <IconChevronDownOutlineRegular />
-              </button>
-            </Tooltip>
-            {ticketMenuOpen ? (
-              <span role="menu" style={{ ...styles.heroBranchMenu, ...styles.heroTicketMenu }} onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); setTicketMenuOpen(false) } }}>
-                <label style={styles.heroBranchSearch}>
-                  <IconSearchOutlineRegular />
-                  <input
-                    ref={ticketSearchRef}
-                    type="search"
-                    value={ticketQuery}
-                    placeholder={t('heroTicketSearch')}
-                    aria-label={t('heroTicketSearch')}
-                    style={styles.heroBranchSearchInput}
-                    onChange={event => { setTicketQuery(event.currentTarget.value) }}
-                  />
-                </label>
-                {tickets.length === 0 ? null : (
-                  <span style={styles.heroTicketChips}>
-                    {tickets.map(item => (
-                      <span key={item.key} style={styles.heroTicketChip}>
-                        {item.key}
-                        <button
-                          type="button"
-                          style={styles.heroTicketChipRemove}
-                          aria-label={t('heroTicketRemove', { key: item.key })}
-                          onClick={() => { toggleTicket(item) }}
-                        >×</button>
-                      </span>
-                    ))}
-                    {tickets.length > 1
-                      ? <button type="button" style={styles.heroTicketChipsClear} onClick={clearTickets}>{t('heroTicketNone')}</button>
-                      : null}
-                  </span>
-                )}
-                <span style={styles.heroBranchList}>
-                  {ticketError !== undefined
-                    ? <span style={styles.heroBranchEmpty}>{ticketError}</span>
-                    : ticketResults === undefined
-                      ? <span style={styles.heroBranchEmpty}>{t('heroTicketLoading')}</span>
-                      : ticketResults.length === 0 ? <span style={styles.heroBranchEmpty}>{t('heroTicketEmpty')}</span> : ticketResults.map(item => {
-                        const picked = tickets.some(entry => entry.key === item.key)
-                        return (
-                          <button key={item.key} type="button" role="menuitemcheckbox" aria-checked={picked} style={styles.heroBranchItem} onClick={() => { toggleTicket(item) }}>
-                            <span aria-hidden="true" style={{ ...styles.heroTicketCheckbox, ...(picked ? styles.heroWorktreeCheckboxChecked : {}) }}>
-                              {picked ? (
-                                <svg viewBox="0 0 12 12" style={styles.heroWorktreeCheckboxIcon}>
-                                  <path d="m2.5 6.2 2.1 2.1 4.9-5" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" />
-                                </svg>
-                              ) : null}
-                            </span>
-                            <span style={styles.heroTicketKey}>{item.key}</span>
-                            <span style={styles.heroBranchItemName}>{item.summary}</span>
-                            {item.status === undefined ? null : <span style={styles.heroTicketStatus}>{item.status}</span>}
-                          </button>
-                        )
-                      })}
-                </span>
-              </span>
-            ) : null}
-          </span>
-        </span>}
         {error === undefined ? null : <span role="alert" style={styles.heroRepositoryError}>{error}</span>}
-        {batchDone === undefined ? null : <span role="status" style={styles.heroRepositoryStatus}>{t('heroBatchStarted', { count: batchDone })}</span>}
       </>}
       {progressStage === undefined || (!busy && progressError === undefined) ? null : (
         <WorktreeProgressCard
           stage={progressStage}
           {...(progressError === undefined ? {} : { error: progressError })}
-          {...(batchProgress === undefined ? {} : { context: `${batchProgress.ticketKey} · ${batchProgress.index + 1}/${batchProgress.total}` })}
           t={t}
-          onDismiss={() => { setProgressStage(undefined); setProgressError(undefined); setBatchProgress(undefined) }}
+          onDismiss={() => { setProgressStage(undefined); setProgressError(undefined) }}
         />
       )}
     </span>

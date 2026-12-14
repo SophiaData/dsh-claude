@@ -15,6 +15,44 @@ as `@sophiadata-ai/dsh-claude` and built for the DSH `0.2.1-rc.5` package line.
 - `pnpm release` creates the GitHub release notes through `--notes-file`, so a
   multi-line commit list no longer breaks `gh release create` on Windows.
 
+## [0.3.1] - 2026-12-14
+
+### Fixed
+
+- Model picker flicker: the model and reasoning-level lists now render as one
+  portaled menu card whose panes swap on click, without hover-opened submenus.
+
+## [0.3.0] - 2026-12-14
+
+### Removed
+
+- Jira integration: the ticket routes (`/plugins/dsh-claude/jira`), the Jira
+  service, the Settings connection card, the hero ticket picker and its
+  multi-ticket kickoff, and the ticket-seeded draft, branch name, and
+  assignment. Repository, branch, and worktree preparation are unaffected.
+
+### Fixed
+
+- The composer's model selector offers reasoning-effort levels again. The
+  plugin takes the Host's model seat, so shadowing it also dropped the Host's
+  Effort row on every Session, not only Claude ones. The selector keeps the
+  Host's shape: the popover names Model and Reasoning effort with their current
+  values and drills into each list, the level row appears only for a model that
+  declares levels, and the trigger names the model with its level. A level pick
+  writes the Session's current model with that level; an omitted level still
+  follows the route's default.
+
+### Added
+
+- The level list carries the Default row for a route that declares no default,
+  so a pick can return to letting the endpoint decide instead of only moving up.
+
+### Changed
+
+- The catalog resolves exact reasoning metadata for the Session's selection
+  alone, not for every listed model: a long catalog across many routes spent the
+  route's budget on metadata the menu never needed.
+
 ## [0.2.4] - 2026-11-13
 
 ### Fixed

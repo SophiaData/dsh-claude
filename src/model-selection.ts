@@ -35,11 +35,28 @@ export interface ClaudeModelOption {
   readonly description?: string
 }
 
+/** One reasoning level a route accepts, in ascending effort order. */
+export interface ClaudeModelEffort {
+  readonly id: string
+  readonly name: string
+}
+
+/** The reasoning levels one provider/model route accepts. */
+export interface ClaudeModelReasoning {
+  readonly efforts: readonly ClaudeModelEffort[]
+  /** The level the adapter applies when a selection omits one. */
+  readonly defaultEffort?: string
+}
+
 export interface ClaudeModelSelectionView {
   readonly provider: string
   readonly model: string
   /** The catalog's name for the selection; absent when the catalog no longer lists it. */
   readonly name?: string
+  /** The level the Session holds for this model, when it holds one explicitly. */
+  readonly reasoningEffort?: string
+  /** The levels this exact model accepts; absent when it exposes none. */
+  readonly reasoning?: ClaudeModelReasoning
 }
 
 export interface ClaudeModelCatalogView {

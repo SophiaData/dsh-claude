@@ -68,7 +68,6 @@ export function createPresetModelSync(deps: PresetModelSyncDeps) {
 
   return {
     remember,
-    /** Move the session to its preset's side when it sits on the other one. */
     async sync(sessionId: string, preset: string): Promise<void> {
       if (!deps.isBlank(sessionId)) return
       const current = deps.currentSelection(sessionId)

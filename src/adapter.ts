@@ -16,7 +16,7 @@ import type { ModelInfo, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import { CLAUDE_CODE_PRESET_ID, CLAUDE_CODE_PROVIDER, DEFAULT_CLAUDE_RENDER_MODE, type ClaudeRenderMode } from './constants.ts'
 import type { ClaudeSupervisor, ClaudeThinkingMode } from './supervisor.ts'
 import type { ClaudeUsage } from './events.ts'
-import { claudeModelRow, ensureClaudeModels } from './model-catalog.ts'
+import { claudeModelRow, ensureClaudeModels, latestClaudeModels } from './model-catalog.ts'
 import { formatReviewComments, type ReviewComment } from './review-comments.ts'
 import { summarizeSessionTitle, type SessionTitleRequest } from './session-title.ts'
 
@@ -286,7 +286,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   }
 
   override async listModels(provider: string): Promise<readonly LlmModelInfo[]> {
-    const models = await ensureClaudeModels(this.#probeModels)
+    void ensureClaudeModels(this.#probeModels)
+    const models = latestClaudeModels()
     return models.map(model => ({
       provider,
       id: model.id,

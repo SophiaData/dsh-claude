@@ -522,20 +522,15 @@ describe('Claude Code model catalog', () => {
     expect(claudeModelRow('claude-fable-5-2[1m]')?.id).toBe('fable[1m]')
   })
 
-  it('learns the lineup from a throwaway CLI probe, without waiting for a session', async () => {
-    // DSH loads the catalog once per Host generation, at connect. Left on the
-    // seed until a session starts, the selector hands out seed ids that the
-    // next launch cannot resolve.
-    let probes = 0
-    const probe = async (): Promise<readonly ModelInfo[]> => {
-      probes += 1
-      return [{ value: 'claude-nextthing-9', displayName: 'Nextthing', description: '' }]
-    }
+  it('returns the seed immediately and refreshes the lineup in the background', async () => {
+    let release!: (models: readonly ModelInfo[]) => void
+    const probe = () => new Promise<readonly ModelInfo[]>(resolve => { release = resolve })
     const adapter = new ClaudeCodeAdapter(supervisorEvents([]), { currentInitiator: () => agent, get: () => agent }, attachmentStore(), claudePreset, undefined, undefined, undefined, probe)
-    const [first, second] = await Promise.all([adapter.listModels('claude'), adapter.listModels('claude')])
-    expect(first.map(model => model.id)[0]).toBe('nextthing')
-    expect(second.map(model => model.id)).toEqual(first.map(model => model.id))
-    expect(probes).toBe(1)
+    const first = await adapter.listModels('claude')
+    expect(first.map(model => model.id)[0]).toBe('default')
+    release([{ value: 'claude-nextthing-9', displayName: 'Nextthing', description: '' }])
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect((await adapter.listModels('claude')).map(model => model.id)[0]).toBe('nextthing')
   })
 
   it('falls back to the seed when the probe cannot answer', async () => {

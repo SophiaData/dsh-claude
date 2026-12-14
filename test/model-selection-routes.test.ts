@@ -227,11 +227,97 @@ describe('model selection routes', () => {
     expect((await get(ctx, 'gone')).status).toBe(404)
   })
 
-  it('reports a refused write instead of a false success', async () => {
+it('reports a refused write instead of a false success', async () => {
     const ctx = context()
     registerClaudeModelRoute(ctx, access({ select: async () => { throw new Error('session-busy') } }))
     const { status, value } = await post(ctx, { sessionId: 'session-1', provider: 'claude', model: 'sonnet' })
     expect(status).toBe(409)
     expect(value).toEqual({ error: 'selection-failed', message: 'session-busy' })
+  })
+
+  it('carries the current selection\'s reasoning levels, and asks only for it', async () => {
+    const ctx = context()
+    const asked: string[] = []
+    registerClaudeModelRoute(ctx, access({
+      current: () => ({ provider: 'claude', model: 'opus', reasoningEffort: 'high' }),
+      reasoning: async (_provider, model) => {
+        asked.push(model)
+        return model === 'opus'
+          ? { efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }], defaultEffort: 'high' }
+          : undefined
+      },
+    }))
+    const { status, value } = await get(ctx, 'session-1')
+    expect(status).toBe(200)
+    // One exact read for the selection, not one per catalog row: a long catalog
+    // across many routes would spend the route's whole budget on metadata.
+    expect(asked).toEqual(['opus'])
+    expect(value.current).toEqual({
+      provider: 'claude',
+      model: 'opus',
+      name: 'Opus',
+      reasoningEffort: 'high',
+      reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }], defaultEffort: 'high' },
+    })
+  })
+
+  it('names the model alone when its route exposes no levels', async () => {
+    const ctx = context()
+    registerClaudeModelRoute(ctx, access())
+    const { value } = await get(ctx, 'session-1')
+    expect(value.current).toEqual({ provider: 'claude', model: 'opus', name: 'Opus' })
+  })
+
+  it('keeps the list when the level read fails or hangs', async () => {
+    vi.useFakeTimers()
+    try {
+      const ctx = context()
+      registerClaudeModelRoute(ctx, access({ reasoning: async () => new Promise(() => {}) }))
+      const pending = get(ctx, 'session-7')
+      await vi.advanceTimersByTimeAsync(2_100)
+      const { status, value } = await pending
+      expect(status).toBe(200)
+      expect((value.rows as { id: string }[]).map(row => row.id)).toEqual(['default', 'opus'])
+      expect(value.current).toEqual({ provider: 'claude', model: 'opus', name: 'Opus' })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps the list when the level read throws', async () => {
+    vi.useFakeTimers()
+    try {
+      const ctx = context()
+      registerClaudeModelRoute(ctx, access({ reasoning: async () => { throw new Error('metadata down') } }))
+      const pending = get(ctx, 'session-8')
+      await vi.advanceTimersByTimeAsync(2_100)
+      const { status, value } = await pending
+      expect(status).toBe(200)
+      expect((value.current as { reasoning?: unknown }).reasoning).toBeUndefined()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('records the level a pick names, and none when it omits one', async () => {
+    const ctx = context()
+    const select = vi.fn(async () => {})
+    registerClaudeModelRoute(ctx, access({ select }))
+    const withLevel = await post(ctx, { sessionId: 'session-1', provider: 'claude', model: 'opus', reasoningEffort: 'high' })
+    expect(withLevel.status).toBe(200)
+    expect(withLevel.value).toEqual({ provider: 'claude', model: 'opus', reasoningEffort: 'high' })
+    expect(select).toHaveBeenLastCalledWith('session-1', { provider: 'claude', model: 'opus', reasoningEffort: 'high' })
+    const withoutLevel = await post(ctx, { sessionId: 'session-1', provider: 'claude', model: 'opus' })
+    expect(withoutLevel.value).toEqual({ provider: 'claude', model: 'opus' })
+    expect(select).toHaveBeenLastCalledWith('session-1', { provider: 'claude', model: 'opus' })
+  })
+
+  it('rejects a malformed level rather than writing it', async () => {
+    const ctx = context()
+    const select = vi.fn(async () => {})
+    registerClaudeModelRoute(ctx, access({ select }))
+    const { status } = await post(ctx, { sessionId: 'session-1', provider: 'claude', model: 'opus', reasoningEffort: 42 })
+    expect(status).toBe(400)
+    expect(select).not.toHaveBeenCalled()
   })
 })

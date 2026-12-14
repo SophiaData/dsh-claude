@@ -31,8 +31,6 @@ import { PromptAssistService, registerClaudePromptNameRoute, registerClaudePromp
 import { PullRequestFeedbackService } from './pr-feedback.ts'
 import { registerPullRequestFeedbackRoute } from './pr-feedback-routes.ts'
 import { registerRepositoryFileRoute } from './repository-file-routes.ts'
-import { JiraService } from './jira.ts'
-import { registerJiraRoute } from './jira-routes.ts'
 import { AskService } from './ask.ts'
 import { registerAskRoute } from './ask-routes.ts'
 import { registerReviewCommentRoute } from './review-comment-routes.ts'
@@ -55,7 +53,7 @@ import { detectWindowsSystemProxy, withSystemProxy, type ProxyEnv } from './syst
 import { normalizePlanUsage, probePlanUsage, recordPlanUsage } from './plan-usage.ts'
 import { registerPlanUsageRoute } from './plan-usage-routes.ts'
 import { ClaudeHostJobs } from './host-jobs.ts'
-import { createPresetModelSync, publicModelControl, type ModelSelection } from './preset-model-sync.ts'
+import { publicModelControl, type ModelSelection } from './preset-model-sync.ts'
 import { readDefaultPermissionMode, readPermissionSelector, readRenderMode, readSupervisorLimitOverrides, readWorktreeBranchPrefix, registerClaudeGlobalSettingsRoute } from './global-settings.ts'
 
 // The steering contract is published for a plugin that wants to reach a running
@@ -431,84 +429,6 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         mounted.clear()
       }
     }, 'dsh-claude: metadata bridges')
-    // A preset carries no model, so a blank session switched to or created
-    // under one preset can still sit on the other side's model. Move it over
-    // through the session controller, the only writer that keeps the Host's
-    // per-session selection cache in step with the logged pick.
-    ctx.effect(() => {
-      type Selection = ModelSelection
-      const agentOf = (sessionId: string) => ctx.agents.get(sessionId as never)
-      const defaults = () => ctx.get('agentDefaultModel') as { currentSelection(): Selection } | undefined
-      const sync = createPresetModelSync({
-        currentSelection: sessionId => {
-          const agent = agentOf(sessionId)
-          // On newer DSH, the public per-Agent model control is authoritative.
-          // Avoid coupling to the legacy projection shape and its pending field.
-          const selected = publicModelControl(agent)?.current()
-          if (selected !== undefined) return selected
-          const projections = ctx.get('sessionProjections') as { stateOf(session: unknown, name: string): { pending: Selection | null } | undefined } | undefined
-          const pending = agent === undefined ? undefined : projections?.stateOf(agent.session, 'modelSelection')?.pending
-          return pending ?? defaults()?.currentSelection()
-        },
-        isBlank: sessionId => {
-          const session = agentOf(sessionId)?.session as { header: { origin?: string; parentSession?: string }; requestHeader?(): unknown } | undefined
-          // Subagents follow their parent; the controller refuses to select for them.
-          if (session === undefined || session.header.origin === 'subagent' || session.header.parentSession !== undefined) return false
-          return session.requestHeader?.() === undefined
-        },
-        selectModel: async request => {
-          const control = publicModelControl(agentOf(request.sessionId))
-          if (control !== undefined) {
-            // DSH public API: durable Session selection without changing the
-            // deployment-wide default while synchronizing an Agent preset.
-            control.select({
-              provider: request.provider,
-              model: request.model,
-              ...(request.reasoningEffort === undefined ? {} : { reasoningEffort: request.reasoningEffort }),
-            })
-            return
-          }
-          // Legacy Host: retain its controller to keep model caches in sync.
-          const controller = ctx.get('sessionController') as { selectModel(request: { sessionId: string } & Selection): Promise<unknown> } | undefined
-          if (controller === undefined) throw new Error('the Host mounts no session controller')
-          return controller.selectModel(request)
-        },
-        fallbackOtherModel: async () => {
-          for (const provider of ctx.llm.listProviders()) {
-            if ((CLAUDE_CODE_PROVIDER_IDS as readonly string[]).includes(provider.id)) continue
-            const models = await ctx.llm.listModels(provider.id).catch(() => [])
-            if (models[0] !== undefined) return { provider: provider.id, model: models[0].id }
-          }
-          return undefined
-        },
-        defaultClaudeModel: () => supervisorConfig.defaultModel,
-        warn: message => { ctx.logger.warn(message) },
-      })
-      sync.remember(defaults()?.currentSelection())
-      const onPresetSelected = ctx.on as (event: 'agent-preset/selected', handler: (sessionId: string, preset: string) => void) => () => void
-      const stopSelected = onPresetSelected('agent-preset/selected', (sessionId, preset) => {
-        void sync.sync(sessionId, preset)
-      })
-      // A new session records its preset in its header, not as a selection
-      // event, and its composition lands after agent/created: wait for it.
-      const stopCreated = ctx.on('agent/created', ({ agent }) => {
-        let attempts = 0
-        const check = (): void => {
-          const preset = ctx.agentPresets.composedPreset(agent.ctx)
-          if (preset !== undefined) {
-            void sync.sync(agent.id as string, preset)
-            return
-          }
-          if (++attempts < 25) setTimeout(check, 200).unref?.()
-        }
-        check()
-        return undefined
-      })
-      return () => {
-        stopSelected()
-        stopCreated()
-      }
-    }, 'dsh-claude: preset model sync')
   } catch (error) {
     bootFailure = { step: executableResolved ? 'initialization' : 'executable', error }
   }
@@ -607,7 +527,6 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       if (branch !== undefined) cleanedLinked.add(`${path}\0${branch}`)
     })
     registerRepositoryFileRoute(webCtx, repositoryStatus)
-    registerJiraRoute(webCtx, new JiraService())
     const repositoryActions = new RepositoryActionService(subprocess, supervisorConfig.executablePath, cwd => repositoryStatus.invalidate(cwd))
     /** Checkouts besides its own a session's routes may act on: every root a
      *  projection sweep has ever vouched for, so a transient probe failure in
@@ -717,7 +636,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     })
     // The composer's model selector is drawn from this Session's preset, so a
     // Claude Session offers the Claude lineup alone and every other Session
-    // offers the rest. The catalog itself is the Host's provider registry.
+    // offers the rest. The catalog itself is the Host's provider registry, and
+    // each row carries the reasoning levels its exact route resolves — the
+    // plugin shadows the Host's seat, so it must offer what that seat offered.
     registerClaudeModelRoute(webCtx, {
       hasSession: sessionId => webCtx.agents.get(sessionId as never) !== undefined,
       presetOf: sessionId => {
@@ -726,6 +647,15 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       },
       providers: () => webCtx.llm.listProviders(),
       models: provider => webCtx.llm.listModels(provider),
+      reasoning: async (provider, model) => {
+        const resolved = await webCtx.llm.resolveModelInfo(provider, model)
+        if (resolved.reasoning === undefined) return undefined
+        const efforts = resolved.reasoning.efforts.map(effort => ({ id: String(effort.id), name: effort.name }))
+        return {
+          efforts,
+          ...resolved.reasoning.defaultEffort === undefined ? {} : { defaultEffort: String(resolved.reasoning.defaultEffort) },
+        }
+      },
       current: sessionId => publicModelControl(webCtx.agents.get(sessionId as never))?.current(),
       select: async (sessionId, selection) => {
         const control = publicModelControl(webCtx.agents.get(sessionId as never))
