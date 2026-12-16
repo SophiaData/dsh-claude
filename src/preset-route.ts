@@ -22,17 +22,37 @@ export function apply(ctx: Context, config: Config = {}): void {
   // Selecting in the Agent creation event is synchronous and happens before
   // its first model step. No request header may be rewritten after preparation.
   // Legacy Hosts without agent.model continue using the old request hook.
-  ctx.on('agent/created', ({ agent }) => {
-    if (ctx.get('agentPresets')?.composedPreset(agent.ctx) !== 'claude') return undefined
+  const syncAgentModel = (agent: import('@deepseek-ai/dsh-agent').Agent): void => {
+    if (ctx.get('agentPresets')?.composedPreset(agent.ctx) !== 'claude') return
     const control = publicModelControl(agent)
-    if (control === undefined) return undefined
+    if (control === undefined) return
     const current = control.current()
     const selected = config.model
       ?? (current?.provider === CLAUDE_CODE_PROVIDER ? current.model : 'default')
     const model = isForeignClaudeModelId(selected) ? 'default' : canonicalClaudeModelId(selected)
-    if (current?.provider === CLAUDE_CODE_PROVIDER && current.model === model) return undefined
+    if (current?.provider === CLAUDE_CODE_PROVIDER && current.model === model) return
     control.select({ provider: CLAUDE_CODE_PROVIDER, model })
+  }
+  ctx.on('agent/created', ({ agent }) => {
+    // Preset composition settles asynchronously after the Agent is created.
+    // Retry briefly so a newly-created Claude Session starts on Claude rather
+    // than whichever DSH provider was the profile default.
+    let attempts = 0
+    const check = (): void => {
+      if (ctx.get('agentPresets')?.composedPreset(agent.ctx) !== undefined) {
+        syncAgentModel(agent)
+        return
+      }
+      if (++attempts < 25) setTimeout(check, 100).unref?.()
+    }
+    check()
     return undefined
+  })
+  const onPresetSelected = ctx.on as (event: 'agent-preset/selected', handler: (sessionId: string, preset: string) => void) => () => void
+  onPresetSelected('agent-preset/selected', (sessionId, preset) => {
+    if (preset !== 'claude') return
+    const agent = ctx.agents.get(sessionId as never)
+    if (agent !== undefined) syncAgentModel(agent)
   })
 
   // Compatibility only: older DSH versions let a preset rewrite the request

@@ -7,16 +7,21 @@ import { recordClaudeModels, resetClaudeModels } from '../src/model-catalog.ts'
 type RequestListener = (payload: unknown, next: () => Promise<{ provider?: string; model?: string }>) => Promise<{ provider?: string; model?: string }>
 
 type CreatedListener = (payload: { agent: unknown }) => void
+type PresetSelectedListener = (sessionId: string, preset: string) => void
 
-function capture(jobs?: { attachController(name: string): () => void }): { ctx: Context; listener: () => RequestListener; created: () => CreatedListener; registered: () => readonly string[]; provided: () => { name: string; value: unknown } | undefined } {
+function capture(jobs?: { attachController(name: string): () => void }): { ctx: Context; listener: () => RequestListener; created: () => CreatedListener; presetSelected: () => PresetSelectedListener; setAgent: (id: string, agent: unknown) => void; registered: () => readonly string[]; provided: () => { name: string; value: unknown } | undefined } {
   let listener: RequestListener = () => { throw new Error('unregistered') }
   let created: CreatedListener = () => { throw new Error('unregistered') }
+  let presetSelected: PresetSelectedListener = () => { throw new Error('unregistered') }
+  const agents = new Map<string, unknown>()
   const names: string[] = []
   let service: { name: string; value: unknown } | undefined
   const ctx = {
-    on: (event: string, handler: RequestListener | CreatedListener) => {
+    on: (event: string, handler: RequestListener | CreatedListener | PresetSelectedListener) => {
       if (event === 'agent/created') {
         created = handler as CreatedListener
+      } else if (event === 'agent-preset/selected') {
+        presetSelected = handler as PresetSelectedListener
       } else {
         expect(event).toBe('agent/request')
         listener = handler as RequestListener
@@ -25,6 +30,7 @@ function capture(jobs?: { attachController(name: string): () => void }): { ctx: 
     get: (name: string) => name === 'agentPresets'
       ? { composedPreset: () => 'claude' }
       : undefined,
+    agents: { get: (id: string) => agents.get(id) },
     effect: (setup: () => unknown) => { setup() },
     // Optional-service inject: the callback runs only when the Host has it.
     inject: (names: readonly string[], setup: (scoped: unknown) => void) => {
@@ -39,10 +45,27 @@ function capture(jobs?: { attachController(name: string): () => void }): { ctx: 
       },
     },
   } as unknown as Context
-  return { ctx, listener: () => listener, created: () => created, registered: () => names, provided: () => service }
+  return { ctx, listener: () => listener, created: () => created, presetSelected: () => presetSelected, setAgent: (id, agent) => { agents.set(id, agent) }, registered: () => names, provided: () => service }
 }
 
 describe('Claude preset route', () => {
+  it('sets the Claude model after preset selection on Hosts exposing agent.model', () => {
+    const captured = capture()
+    const selected: Array<{ provider: string; model: string }> = []
+    const agent = {
+      id: 'session-1',
+      ctx: {},
+      model: {
+        current: () => ({ provider: 'deepseek-official', model: 'deepseek-v4-pro' }),
+        select: (selection: { provider: string; model: string }) => { selected.push(selection) },
+      },
+    }
+    captured.setAgent('session-1', agent)
+    apply(captured.ctx)
+    captured.presetSelected()('session-1', 'claude')
+    expect(selected).toEqual([{ provider: CLAUDE_CODE_PROVIDER, model: 'default' }])
+  })
+
   it('sets the Claude model before step preparation on Hosts exposing agent.model', async () => {
     const captured = capture()
     const selected: Array<{ provider: string; model: string }> = []
