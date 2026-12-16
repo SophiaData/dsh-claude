@@ -1,7 +1,7 @@
 {
   "name": "@sophiadata-ai/dsh-claude",
   "description": "Run the local Claude Code CLI as a first-class main conversation inside DeepSeek Harness",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "type": "module",
   "main": "lib/index.mjs",
   "types": "lib/index.d.mts",
