@@ -127,6 +127,14 @@ export function createManagedClaudeSpawner(
     if (options.command !== executablePath) {
       throw new Error(`dsh-claude: SDK requested unexpected executable ${JSON.stringify(options.command)}`)
     }
+    const env = appendToolPaths(scrubClaudeSpawnEnv({
+      CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: '1',
+      CLAUDE_CODE_ENABLE_TODO_TOOLS: '1',
+      ...options.env,
+    }))
+    env.CLAUDE_CODE_ENTRYPOINT = 'sdk-cli'
+    delete env.CLAUDE_AGENT_SDK_VERSION
+
     const handle = runtime.spawn({
       argv: [executablePath, ...options.args],
       cwd: options.cwd ?? process.cwd(),
@@ -143,11 +151,7 @@ export function createManagedClaudeSpawner(
       // by default for every model newer than the CLI's legacy list (Opus 4.8+,
       // Opus 5.x, Fable, Sonnet 5); they feed the Host to-do dock and the team
       // board, so the plugin opts in. A user's own setting still wins.
-      env: appendToolPaths(scrubClaudeSpawnEnv({
-        CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: '1',
-        CLAUDE_CODE_ENABLE_TODO_TOOLS: '1',
-        ...options.env,
-      })),
+      env,
     })
     const managed = new ManagedClaudeProcess(handle)
     observe?.(managed, options)

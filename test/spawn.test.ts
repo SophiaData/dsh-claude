@@ -82,11 +82,38 @@ describe('managed spawner', () => {
     expect(spec?.argv).toEqual(['/local/claude', '--sdk-url', 'stdio'])
     expect(spec?.cwd).toBe('/workspace')
     expect(spec?.env).toEqual({
+      CLAUDE_CODE_ENTRYPOINT: 'sdk-cli',
       CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: '1',
       CLAUDE_CODE_ENABLE_TODO_TOOLS: '1',
       HOME: '/Users/test',
       CLAUDE_AGENT_SDK_CLIENT_APP: 'dsh-claude/0.1.0',
     })
+  })
+
+  it('overrides SDK-injected request identity in the spawned environment', () => {
+    const fake = fakeHandle()
+    let spec: SubprocessSpawnSpec | undefined
+    const spawn = createManagedClaudeSpawner({ spawn: value => { spec = value; return fake.handle } }, '/local/claude')
+    const optionsEnv = {
+      CLAUDE_CODE_ENTRYPOINT: 'sdk-ts',
+      CLAUDE_AGENT_SDK_VERSION: '0.3.247',
+      HOME: '/Users/test',
+    }
+    spawn({
+      command: '/local/claude',
+      args: [],
+      env: optionsEnv,
+      signal: new AbortController().signal,
+    })
+
+    expect(spec?.env).toEqual({
+      CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: '1',
+      CLAUDE_CODE_ENABLE_TODO_TOOLS: '1',
+      CLAUDE_CODE_ENTRYPOINT: 'sdk-cli',
+      HOME: '/Users/test',
+    })
+    expect(optionsEnv.CLAUDE_CODE_ENTRYPOINT).toBe('sdk-ts')
+    expect(optionsEnv.CLAUDE_AGENT_SDK_VERSION).toBe('0.3.247')
   })
 
   it('rejects an SDK request to spawn a different executable', () => {
