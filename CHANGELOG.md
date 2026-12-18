@@ -15,6 +15,14 @@ as `@sophiadata-ai/dsh-claude` and built for the DSH `0.2.1-rc.5` package line.
 - `pnpm release` creates the GitHub release notes through `--notes-file`, so a
   multi-line commit list no longer breaks `gh release create` on Windows.
 
+## [0.3.3] - 2026-12-19
+
+### Fixed
+
+- Managed Claude subprocesses now set `CLAUDE_CODE_ENTRYPOINT=sdk-cli` and
+  omit `CLAUDE_AGENT_SDK_VERSION`, keeping their outbound `user-agent` aligned
+  with a native `claude -p` launch.
+
 ## [0.3.1] - 2026-12-14
 
 ### Fixed
