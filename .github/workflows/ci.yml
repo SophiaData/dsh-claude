@@ -66,7 +66,7 @@ jobs:
       - name: Run each regression in an isolated process
         shell: pwsh
         run: |
-          $files = @('client-transport','panel-state','core','control-contract','native-boundary-probe','adapter-lifecycle','native-subscription-lifetime','cleaning-events','terminal-cleanup','terminal-feedback-order')
+          $files = @('client-transport','native-exit-delivery','panel-state','core','control-contract','native-boundary-probe','adapter-lifecycle','native-subscription-lifetime','cleaning-events','terminal-cleanup','terminal-feedback-order')
           foreach ($test in $files) {
             pnpm exec vitest run "test/$test.test.ts" --reporter=verbose --reporter=junit --outputFile="terminal-$test.xml"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

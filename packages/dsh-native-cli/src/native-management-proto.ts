@@ -15,7 +15,7 @@ export interface SessionRequest{preset:Preset;cwd:string;cols:number;rows:number
 export interface SessionRow{id:string;preset:Preset;cwd:string;cols:number;rows:number;pid:number;status:'running'|'exited'|'cleaning';exitCode:number|null;startedAt:string}
 export type StreamEvent={type:'output';bytes:Uint8Array}|{type:'exit';exitCode:number|null}
 export type StreamListener=(event:StreamEvent)=>void
-interface Session{id:string;preset:Preset;cwd:string;cols:number;rows:number;pid:number;status:'running'|'exited'|'cleaning';exitCode:number|null;startedAt:string;pty:PtyLike;request:SessionRequest;ring:OutputRing;retired:boolean;termination?:Promise<void>;terminationAttempted:boolean;terminating?:boolean;suspendExit?:boolean;ctl:'idle'|'cleaning'|'exited';listeners:Set<StreamListener>;actualPid:number;nativeExit:boolean;releaseConnection?:()=>void}
+interface Session{id:string;preset:Preset;cwd:string;cols:number;rows:number;pid:number;status:'running'|'exited'|'cleaning';exitCode:number|null;startedAt:string;pty:PtyLike;request:SessionRequest;ring:OutputRing;retired:boolean;termination?:Promise<void>;terminationAttempted:boolean;terminating?:boolean;ctl:'idle'|'cleaning'|'exited';listeners:Set<StreamListener>;actualPid:number;nativeExit:boolean;exitDelivered:boolean;releaseConnection?:()=>void}
 type TeardownKind='terminate'|'native-exit'|'release-listener'
 
 /** A nonzero logical ConPTY pid is a broker, not reliable termination proof. */
@@ -47,7 +47,7 @@ export class NativeManagementPrototype {
     const id=randomUUID(),pid=pty.pid
     try{
       const actualPid:unknown=Number.isSafeInteger(pty.pid)&&pty.pid>0?pty.pid:(pty as {process?:{pid?:number}}).process?.pid
-      const s:Session={id,pid,status:'running',exitCode:null,preset:req.preset,cwd,cols:req.cols,rows:req.rows,startedAt:new Date().toISOString(),pty,request,ring:new OutputRing(this.config.ringBytes??262144),retired:false,terminationAttempted:false,ctl:'idle',listeners:new Set(),actualPid:Number.isSafeInteger(actualPid)&&Number(actualPid)>0?Number(actualPid):0,nativeExit:false}
+      const s:Session={id,pid,status:'running',exitCode:null,preset:req.preset,cwd,cols:req.cols,rows:req.rows,startedAt:new Date().toISOString(),pty,request,ring:new OutputRing(this.config.ringBytes??262144),retired:false,terminationAttempted:false,ctl:'idle',listeners:new Set(),actualPid:Number.isSafeInteger(actualPid)&&Number(actualPid)>0?Number(actualPid):0,nativeExit:false,exitDelivered:false}
       if(Number.isSafeInteger(pid)&&pid>0)s.actualPid=pid
       this.#sessions.set(id,s)
       // onExit is a connection method on native PTY objects, not a resource
@@ -59,16 +59,18 @@ export class NativeManagementPrototype {
         for(const f of s.listeners)f({type:'output',bytes})
       })
       const exitRegistration=pty.onExit(({exitCode}:{exitCode:number})=>{
-        if(s.retired||s.suspendExit)return
+        if(s.retired)return
         // Native teardown can begin before its shared promise is published.
         // The exit is still an observed event even while the control waits
         // for its promise or acknowledgement. Never let it become a success.
         if(!s.nativeExit){s.nativeExit=true;s.exitCode=exitCode??null}
         // Record the observed fact without a fresh exit notification while
         // a termination attempt owns the observation lifecycle.
+        // An active termination owns notification until it settles. The
+        // observed fact still is not permission to confirm release.
         if(s.termination)return
         s.status='exited'
-        for(const f of s.listeners)f({type:'exit',exitCode:s.exitCode})
+        this.notifyExit(s)
       })
       if(typeof exitRegistration!=='object'||exitRegistration===null||typeof (exitRegistration as {dispose?:unknown}).dispose!=='function')return this.current(s)
       s.releaseConnection=()=>(exitRegistration as {dispose():void}).dispose()
@@ -97,6 +99,11 @@ export class NativeManagementPrototype {
     return {request,executable,cwd,env}
   }
   private require(id:string){const s=this.#sessions.get(id);if(!s)throw new Error('终端会话不存在');return s}
+  private notifyExit(s:Session){
+    if(s.exitDelivered||s.retired)return
+    s.exitDelivered=true
+    for(const listener of [...s.listeners])try{listener({type:'exit',exitCode:s.exitCode})}catch(error){console.error('原生终端退出通知失败',error)}
+  }
   write(id:string,input:Uint8Array){
     const s=this.require(id)
     if(s.status==='cleaning')throw new Error('终端正在清理')
@@ -143,7 +150,15 @@ export class NativeManagementPrototype {
       s.ctl='cleaning';s.status='cleaning'
       this.#teardown.set(failure,{session:s,kind:'terminate'})
       rejectPending(failure);throw failure
-    }finally{if(s.termination===pending)s.termination=undefined;s.terminating=false;s.suspendExit=false;finish()}
+    }finally{
+      // A native exit received while termination was claimed must not be
+      // lost. Keep the claim alive during synchronous notification so a
+      // listener cannot start a second release against this same attempt.
+      if(s.nativeExit&&!s.exitDelivered){s.status='exited';this.notifyExit(s)}
+      if(s.termination===pending)s.termination=undefined
+      s.terminating=false
+      finish()
+    }
     if(clean){s.retired=true;s.listeners.clear();s.terminationAttempted=false;s.ctl='exited';s.status='exited';this.#sessions.delete(s.id);return undefined}
     else throw cleanupError('原生记录仍保留，未确认可以回收')
   }
