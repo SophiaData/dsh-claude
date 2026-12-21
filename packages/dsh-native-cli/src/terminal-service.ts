@@ -8,7 +8,7 @@ import { nativePtyAdapter } from './session-lifecycle.ts'
 // Wire envelopes are validated at the authenticated gateway; data stays opaque
 // UTF-8 in the session log, outside the model-visible Session surface.
 type SessionRecord = { append(type: string, data: unknown): { seq: number } }
-type AgentLike = { id: string; session: SessionRecord }
+type AgentLike = { id: string; session: SessionRecord & { header: { cwd?: unknown } } }
 
 /** Attach at most one native terminal to an existing live host Session.
  *  The managing PTY is separate from the Agent: closing the terminal never
@@ -20,6 +20,7 @@ export class NativeTerminalService extends Service {
   // Ownership is instance-bound. A disposed/replaced Agent does not regain
   // access to a process merely because a new Agent has the same persistent ID.
   readonly #owners = new Map<string, { id: string; agent: AgentLike }>()
+  readonly #connected = new Set<string>()
 
   constructor(ctx: any, config: {
     ringBytes?: number; maxSessions?: number; graceMs?: number
@@ -27,8 +28,12 @@ export class NativeTerminalService extends Service {
     releaseExited?: NonNullable<ConstructorParameters<typeof NativeManagementPrototype>[1]['releaseExited']>
   } = {}) {
     super(ctx, 'nativeTerminals')
-    const { backend, ...limits } = config
-    this.terminals = new NativeManagementPrototype(backend ?? nativePtyAdapter, limits)
+    const { backend, releaseExited, ...limits } = config
+    this.terminals = new NativeManagementPrototype(backend ?? nativePtyAdapter, { ...limits, releaseExited })
+    ctx.effect(() => () => {
+      for (const id of this.#connected) this.terminals.subscribe(id, () => {})()
+      this.#connected.clear()
+    })
     // The gateway requires a visible binding backed by this Service instance.
     // Its SRC JSON wire is not a client-reflectable JSON schema.
     this.typertRemote = bindTypertRemote(this, 'nativeTerminals', { namespace: 'nativeTerminals' })
@@ -104,6 +109,7 @@ export class NativeTerminalService extends Service {
     if (!row) throw new Error('宿主没有返回原生终端记录')
     const owned = { id: row.id, agent }
     this.#owners.set(agent.id, owned)
+    this.#connected.add(row.id)
     try {
       agent.session.append('plugin:native-cli/terminal', { terminalId: row.id })
     } catch (error) {
@@ -120,6 +126,9 @@ export class NativeTerminalService extends Service {
     const state = this.terminals.getSession(row.id)
     if (!state) throw new Error('终端已创建但无法读取进程状态，保留记录等待确认')
     if (state.status !== 'running') throw new Error('原生终端已退出或正在等待清理确认，暂不能输入')
+    // Keep a native observer while the service is mounted, even if the user
+    // later connects from a browser. It is not evidence that teardown occurred.
+    this.terminals.subscribe(row.id, () => {})
     return { terminal: { ...state, terminalId: state.id, sessionId: agent.id } }
   }
 
