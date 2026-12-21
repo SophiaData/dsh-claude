@@ -101,9 +101,10 @@ export class NativeManagementPrototype {
   private async stop(s:Session){
     if(s.retired)return
     if(s.termination){await s.termination;return}
-    if(s.nativeExit){s.ctl='exited';throw cleanupError('普通退出事件不能替代 native process 回收确认')}
-    // Direct stop records only this refusal; don't hide a later terminate failure behind its witness.
+    if(s.nativeExit){if(s.ctl==='cleaning')s.ctl='exited';throw cleanupError('普通退出事件不能替代 native process 回收确认')}
+    // A refusal is a stop outcome, not a cleanup attempt; terminal state preserves real failed teardown.
     if(s.terminationAttempted){s.status='cleaning';throw cleanupError('先前清理未确认')}
+    if(s.ctl==='cleaning'){s.ctl='exited';throw cleanupError('普通退出事件不能替代 native process 回收确认')}
     s.ctl='cleaning'
     // A rejected attempt clears its wait before releasing callers.
     s.status='cleaning';s.terminationAttempted=true
@@ -140,7 +141,7 @@ export class NativeManagementPrototype {
       finally{active=false}
       if(!s.nativeExit||s.terminationAttempted||s.status!=='cleaning'||this.getSession(s.id)?.status!=='cleaning')throw cleanupError('终端退出或回收确认状态已变化')
       try{const cleanup=s.releaseConnection;if(cleanup){s.releaseConnection=undefined;cleanup()}}catch(error){if(s.ctl==='cleaning')s.terminationAttempted=true;throw cleanupError('退出监听回收未确认',error)}
-      s.retired=true;s.listeners.clear();s.ctl='exited';s.status='exited';this.#sessions.delete(s.id)
+      s.retired=true;s.listeners.clear();s.terminationAttempted=false;s.ctl='exited';s.status='exited';this.#sessions.delete(s.id)
     }finally{if(s.ctl==='cleaning'){s.ctl='exited';if(releaseAttempted)s.status='cleaning'};s.termination=undefined}
   }
   async restartSession(id:string){const s=this.require(id);if(s.status==='cleaning')throw new Error('终端仍在清理');if(s.nativeExit)throw cleanupError('普通退出后使用 releaseExited 核实回收，不可绕过');const req=s.request;await this.stop(s);return this.createSession(req)}
