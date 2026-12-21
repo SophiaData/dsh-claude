@@ -159,11 +159,3 @@ export function nativePanelTransport(remote) {
     },
   }
 }
-
-// In-memory staging carrier: `createWebConnectionRpc(fetchImpl)` validates the
-// real Connection envelope. It is not a product credential or auth bypass.
-export function loopbackRpc(endpoint, fetchImpl) {
-  const base = new URL(endpoint)
-  if (base.protocol !== 'http:' || base.hostname !== '127.0.0.1') throw new Error('仅允许本机HTTP测试预览')
-  return remote
-}

@@ -42,7 +42,14 @@ export function nativePanelState({ transport, sessionId }) {
   let finishAfterDispose
   const snapshot = { phase: 'idle', text: '', exitCode: null, error: null, snapshotBytes: 0 }
   const listeners = new Set()
-  const publish = () => { for (const listener of listeners) listener() }
+  let publishedSnapshot = snapshot
+  const publish = () => {
+    // React's useSyncExternalStore compares snapshot identity. Mutating the
+    // same object would notify subscribers but leave the real Web panel on
+    // its initial render forever. Keep one stable object per published state.
+    publishedSnapshot = { ...snapshot }
+    for (const listener of listeners) listener()
+  }
   const fail = (error) => {
     issue = error instanceof Error ? error.message : String(error)
     snapshot.error = issue
@@ -55,7 +62,7 @@ export function nativePanelState({ transport, sessionId }) {
     return result
   }
   return {
-    getSnapshot: () => snapshot,
+    getSnapshot: () => publishedSnapshot,
     subscribe(listener) {
       listeners.add(listener)
       return () => { listeners.delete(listener) }

@@ -3,12 +3,12 @@ import { randomUUID } from 'node:crypto'
 import { Service } from '@deepseek-ai/cordis'
 import { Remote, bindTypertRemote } from '@deepseek-ai/dsh-typert-protocol'
 import { NativeManagementPrototype } from './native-management-proto.ts'
-import { nativePtyAdapter } from './session-lifecycle.ts'
 
 // Wire envelopes are validated at the authenticated gateway; data stays opaque
-// UTF-8 in the session log, outside the model-visible Session surface.
-type SessionRecord = { append(type: string, data: unknown): { seq: number } }
-type AgentLike = { id: string; session: SessionRecord & { header: { cwd?: unknown } } }
+// UTF-8 on the terminal stream, outside the model-visible Session surface.
+type AgentLike = { id: string; session: { header: { cwd?: unknown } } }
+type ManagementConfig = NonNullable<ConstructorParameters<typeof NativeManagementPrototype>[1]>
+type ManagementAdapter = ConstructorParameters<typeof NativeManagementPrototype>[0]
 
 /** Attach at most one native terminal to an existing live host Session.
  *  The managing PTY is separate from the Agent: closing the terminal never
@@ -25,14 +25,14 @@ export class NativeTerminalService extends Service {
   private readonly connected = new Set<string>()
   private readonly claims = new Set<string>()
 
-  constructor(ctx: any, config: {
-    ringBytes?: number; maxSessions?: number; graceMs?: number
-    backend?: Parameters<typeof NativeManagementPrototype>[0]
-    releaseExited?: NonNullable<ConstructorParameters<typeof NativeManagementPrototype>[1]['releaseExited']>
-  } = {}) {
+  constructor(ctx: any, config: ManagementConfig & { backend?: ManagementAdapter } = {}) {
     super(ctx, 'nativeTerminals')
     const { backend, releaseExited, ...limits } = config
-    this.terminals = new NativeManagementPrototype(backend ?? nativePtyAdapter, { ...limits, releaseExited })
+    const unavailable: ManagementAdapter = {
+      spawn() { throw new Error('原生终端缺少部署的原生适配器') },
+      async terminate() { throw new Error('原生终端缺少部署的原生适配器') },
+    }
+    this.terminals = new NativeManagementPrototype(backend ?? unavailable, { ...limits, releaseExited })
     ctx.effect(() => () => {
       for (const id of this.connected) this.terminals.subscribe(id, () => {})()
       this.connected.clear()
@@ -41,9 +41,6 @@ export class NativeTerminalService extends Service {
     // Its SRC JSON wire is not a client-reflectable JSON schema.
     this.typertRemote = bindTypertRemote(this, 'nativeTerminals', { namespace: 'nativeTerminals' })
     ctx.effect(() => () => this.terminals.dispose(), 'native terminal process cleanup')
-    ctx.on('agent/created', ({ agent }: { agent: AgentLike }) => {
-      if (ctx.agents.get(agent.id) === agent) this.publish(agent)
-    })
     ctx.on('agent/disposed', ({ agent }: { agent: AgentLike }) => {
       const owned = this.owners.get(agent.id)
       if (!owned || owned.agent !== agent) return
@@ -68,25 +65,22 @@ export class NativeTerminalService extends Service {
     })
   }
 
-  private publish(agent: AgentLike): void {
-    const owned = this.owners.get(agent.id)
-    if (!owned || owned.agent !== agent) return
-    agent.session.append('plugin:native-cli/terminal', { terminalId: owned.id })
-  }
-
   private liveOwner(request: { sessionId: string; id: string }): { agent: AgentLike; pid: string } {
     if (typeof request.sessionId !== 'string' || typeof request.id !== 'string') throw new Error('终端会话标识无效')
     const owned = this.owners.get(request.sessionId)
     if (!owned || owned.id !== request.id) throw new Error('终端不属于当前会话')
-    if (this.ctx.agents.get(request.sessionId) !== owned.agent) throw new Error('终端不属于当前实时会话')
+    if ((this.ctx as any).agents.get(request.sessionId) !== owned.agent) throw new Error('终端不属于当前实时会话')
     return { agent: owned.agent, pid: request.sessionId }
   }
 
   @Remote('list')
-  list(request: { sessionId?: string } = {}) {
+  list(request: { sessionId?: string }) {
+    // SRC descriptors require a plain, default-free parameter; callers may
+    // still omit the request object in-process.
+    request ??= {}
     if (request.sessionId !== undefined && typeof request.sessionId !== 'string') throw new Error('会话标识无效')
     if (request?.sessionId !== undefined) {
-      const agent: AgentLike | undefined = this.ctx.agents.get(request.sessionId)
+      const agent: AgentLike | undefined = (this.ctx as any).agents.get(request.sessionId)
       if (!agent) throw new Error('当前会话不存在')
       const owned = this.owners.get(agent.id)
       if (owned && owned.agent !== agent) throw new Error('旧终端仍关联此会话标识；请在原真实会话中完成回收')
@@ -101,7 +95,7 @@ export class NativeTerminalService extends Service {
 
   @Remote('launch')
   async launch(request: { sessionId: string; preset: 'claude' | 'codex' | 'agy'; cols: number; rows: number }) {
-    const agent: AgentLike | undefined = this.ctx.agents.get(request.sessionId)
+    const agent: AgentLike | undefined = (this.ctx as any).agents.get(request.sessionId)
     if (!agent) throw new Error('原生终端必须关联当前存在的真实 Host 会话')
     const existing = this.owners.get(agent.id)
     if (existing) throw new Error(existing.agent === agent ? '此会话已关联一个原生终端，请先关闭原终端' : '旧会话的终端尚需确认回收')
@@ -131,17 +125,6 @@ export class NativeTerminalService extends Service {
       if (!row) throw new Error('宿主没有返回原生终端记录')
       const owned = { id: row.id, agent }
       this.owners.set(agent.id, owned)
-      try {
-        agent.session.append('plugin:native-cli/terminal', { terminalId: row.id })
-      } catch (error) {
-        try {
-          await this.terminals.closeSession(row.id)
-          if (this.owners.get(agent.id) === owned) this.owners.delete(agent.id)
-        } catch (cleanupError) {
-          console.error('关联会话失败后未能确认原生终端回收', cleanupError)
-        }
-        throw error
-      }
       // A launcher can create an already-dead process. Never let a client
       // interpret a newly created shell as a healthy running CLI.
       const state = this.terminals.getSession(row.id)
@@ -151,7 +134,7 @@ export class NativeTerminalService extends Service {
       // later connects from a browser. It is not evidence that teardown occurred.
       this.terminals.subscribe(row.id, () => {})
       this.connected.add(row.id)
-      return { terminal: { ...state, terminalId: state.id, sessionId: agent.id } }
+      return { sessionId: agent.id, terminal: { ...state, terminalId: state.id, sessionId: agent.id } }
     } finally {
       this.claims.delete(agent.id)
     }
@@ -178,7 +161,7 @@ export class NativeTerminalService extends Service {
     // Gateway reads the cancellation signal from ctx.invocation, not the
     // business argument list. An optional parameter would still be reflected
     // as a required SRC JSON argument by the real gateway.
-    const signal: AbortSignal | undefined = this.ctx.invocation?.signal
+    const signal: AbortSignal | undefined = (this.ctx as any).invocation?.signal
     const id = request.id
     this.liveOwner(request)
     // Opening confirms subscription is installed before returning any gap.
@@ -192,12 +175,14 @@ export class NativeTerminalService extends Service {
       queue.push(item); wake?.(); wake = undefined
     }
     try {
-      const history = this.terminals.replay(id)
+      // The bounded ring snapshot is {sequence, bytes}, not the byte array
+      // itself. Keep its exact bytes for the opening frame.
+      const history = this.terminals.replay(id).bytes
       const opening = this.terminals.getSession(id)
       if (!opening) throw new Error('当前原生终端不存在')
       queue.push({ type: 'ready', id, snapshotBytes: history.length })
       if (history.length) send({ type: 'chunk', id, b64: Buffer.from(history).toString('base64') })
-      if (opening.nativeExit) {
+      if (opening.status === 'exited') {
         // An exit already observed before this subscriber arrived remains an
         // exit fact. It must not wait for another event that cannot occur.
         send({ type: 'exit', id, exitCode: opening.exitCode })

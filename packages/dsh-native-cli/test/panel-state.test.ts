@@ -96,4 +96,27 @@ describe('native panel lifecycle without a real browser or PTY', () => {
     expect(panel.getSnapshot().phase).toBe('unknown')
     expect(stream).not.toHaveBeenCalled()
   })
+
+  it('publishes a new stable snapshot identity for React useSyncExternalStore', async () => {
+    const pending = deferred<any>()
+    const transport = {
+      list: async () => [],
+      launch: vi.fn(() => pending.promise),
+      input: async () => undefined,
+      close: async () => ({ exitCode: 0 }),
+      stream: vi.fn(() => () => {}),
+    }
+    const panel = nativePanelState({ transport, sessionId: 'session-a' })
+    const idle = panel.getSnapshot()
+    expect(panel.getSnapshot()).toBe(idle)
+    const running = panel.launch('claude')
+    const starting = panel.getSnapshot()
+    expect(starting).not.toBe(idle)
+    expect(starting.phase).toBe('starting')
+    expect(panel.getSnapshot()).toBe(starting)
+    pending.resolve({ sessionId: 'session-a', terminal: { id: 'terminal-a' } })
+    await running
+    expect(panel.getSnapshot()).not.toBe(starting)
+    panel.dispose()
+  })
 })

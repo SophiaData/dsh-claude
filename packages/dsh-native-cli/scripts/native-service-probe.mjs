@@ -105,7 +105,7 @@ async function firstSubscriptionFailure() {
     assert.equal(h.spawns(), 2)
     assert.deepEqual(await h.service.close({ sessionId: request.sessionId, id: second.terminal.id }), { exitCode: null })
     assert.deepEqual(h.service.list({ sessionId: request.sessionId }), [])
-    assert.deepEqual(h.appended.length, 1)
+    assert.deepEqual(h.appended, [])
     await shut()
     console.info('native service probe: failed create is addressable and close releases its owner')
   } finally { await shut().catch(() => {}) }

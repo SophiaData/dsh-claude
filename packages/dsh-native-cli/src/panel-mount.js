@@ -9,8 +9,7 @@ import { nativeClientContribution, nativePanelTransport } from './client-remote.
 export const inject = ['slots', 'remote', 'sidebarRightTabs']
 
 export async function apply(ctx) {
-  const pageId = '@sophiadata-ai/dsh-native-cli/terminal'
-  if (pageId !== NATIVE_PAGE_ID) throw new Error('原生终端页标识不一致')
+  const pageId = NATIVE_PAGE_ID
   const kind = 'native-cli-terminal'
   const keyedSessions = new Map()
   let transport
@@ -45,7 +44,7 @@ export async function apply(ctx) {
           if (disposed || released || typeof listener !== 'function') return () => {}
           return source.subscribe(() => listener())
         },
-        refresh: () => source.refresh(), launch: () => source.launch(), input: () => source.input(), close: () => source.close(),
+        refresh: () => source.refresh(), launch: preset => source.launch(preset), input: text => source.input(text), close: () => source.close(),
         dispose() { if (released) return; released = true; leases.delete(lease); release() },
       }
       leases.add(lease)
@@ -86,7 +85,6 @@ export async function apply(ctx) {
     // $mount is async and resolves to the exact disposer for this mount.
     // Do not register controls until the namespace and its transport exist.
     stopMount = await ctx.remote.$mount(nativeClientContribution())
-    if (ctx.scope?.isActive === false) { await stopMount(); return }
     const service = ctx.get('remote.nativeTerminals')
     if (!service) throw new Error('原生终端Remote命名空间不可用')
     transport = nativePanelTransport(service)
