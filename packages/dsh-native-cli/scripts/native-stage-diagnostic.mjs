@@ -1,11 +1,11 @@
 // Diagnostic child for a GitHub-hosted Windows Runner only. No Desktop, tool profiles or CLI logins.
-import {mkdtempSync} from 'node:fs'
+import {mkdirSync,mkdtempSync} from 'node:fs'
 import path from 'node:path'
 const stage=(name,detail)=>console.log('NATIVE_DIAG_STAGE '+name+' '+JSON.stringify(detail??{}))
 if(process.platform!=='win32'||!process.env.GITHUB_ACTIONS||!process.env.RUNNER_TEMP)throw Error('GitHub Windows Runner only')
 const root=process.env.RUNNER_TEMP
 stage('child-start',{pid:process.pid,cwd:path.join(root,'native-console-probe')})
-if(process.argv.includes('--create-workspace'))mkdtempSync(path.join(root,'native-console-probe','isolated-'))
+if(process.argv.includes('--create-workspace')){mkdirSync(path.join(root,'native-console-probe'),{recursive:true});mkdtempSync(path.join(root,'native-console-probe','isolated-'))}
 let pty
 try{pty=(await import('node-pty')).default;stage('import',Object.keys(pty).sort())}catch(error){stage('import-failed',{error:String(error?.message??error)});process.exit(1)}
 setImmediate(()=>{
