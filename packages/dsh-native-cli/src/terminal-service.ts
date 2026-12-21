@@ -19,9 +19,11 @@ export class NativeTerminalService extends Service {
   readonly terminals: NativeManagementPrototype
   // Ownership is instance-bound. A disposed/replaced Agent does not regain
   // access to a process merely because a new Agent has the same persistent ID.
-  readonly #owners = new Map<string, { id: string; agent: AgentLike }>()
-  readonly #connected = new Set<string>()
-  readonly #claims = new Set<string>()
+  // Cordis calls services through its tracing Proxy. Native #fields reject
+  // that receiver; TypeScript-private fields remain method-visible through it.
+  private readonly owners = new Map<string, { id: string; agent: AgentLike }>()
+  private readonly connected = new Set<string>()
+  private readonly claims = new Set<string>()
 
   constructor(ctx: any, config: {
     ringBytes?: number; maxSessions?: number; graceMs?: number
@@ -32,18 +34,18 @@ export class NativeTerminalService extends Service {
     const { backend, releaseExited, ...limits } = config
     this.terminals = new NativeManagementPrototype(backend ?? nativePtyAdapter, { ...limits, releaseExited })
     ctx.effect(() => () => {
-      for (const id of this.#connected) this.terminals.subscribe(id, () => {})()
-      this.#connected.clear()
+      for (const id of this.connected) this.terminals.subscribe(id, () => {})()
+      this.connected.clear()
     })
     // The gateway requires a visible binding backed by this Service instance.
     // Its SRC JSON wire is not a client-reflectable JSON schema.
     this.typertRemote = bindTypertRemote(this, 'nativeTerminals', { namespace: 'nativeTerminals' })
     ctx.effect(() => () => this.terminals.dispose(), 'native terminal process cleanup')
     ctx.on('agent/created', ({ agent }: { agent: AgentLike }) => {
-      if (ctx.agents.get(agent.id) === agent) this.#publish(agent)
+      if (ctx.agents.get(agent.id) === agent) this.publish(agent)
     })
     ctx.on('agent/disposed', ({ agent }: { agent: AgentLike }) => {
-      const owned = this.#owners.get(agent.id)
+      const owned = this.owners.get(agent.id)
       if (!owned || owned.agent !== agent) return
       if (ctx.agents.get(agent.id) !== undefined) return
       // No calls are accepted for this disposed instance. Keep its record
@@ -57,24 +59,24 @@ export class NativeTerminalService extends Service {
         } else {
           await this.terminals.closeSession(owned.id)
         }
-        if (this.#owners.get(agent.id) === owned && !this.terminals.getSession(owned.id)) {
-          this.#owners.delete(agent.id)
-          this.#connected.delete(owned.id)
+        if (this.owners.get(agent.id) === owned && !this.terminals.getSession(owned.id)) {
+          this.owners.delete(agent.id)
+          this.connected.delete(owned.id)
         }
       }
       void stop().catch(error => console.error('原生终端在会话退出后未能确认回收，保留记录', error))
     })
   }
 
-  #publish(agent: AgentLike): void {
-    const owned = this.#owners.get(agent.id)
+  private publish(agent: AgentLike): void {
+    const owned = this.owners.get(agent.id)
     if (!owned || owned.agent !== agent) return
     agent.session.append('plugin:native-cli/terminal', { terminalId: owned.id })
   }
 
-  #liveOwner(request: { sessionId: string; id: string }): { agent: AgentLike; pid: string } {
+  private liveOwner(request: { sessionId: string; id: string }): { agent: AgentLike; pid: string } {
     if (typeof request.sessionId !== 'string' || typeof request.id !== 'string') throw new Error('终端会话标识无效')
-    const owned = this.#owners.get(request.sessionId)
+    const owned = this.owners.get(request.sessionId)
     if (!owned || owned.id !== request.id) throw new Error('终端不属于当前会话')
     if (this.ctx.agents.get(request.sessionId) !== owned.agent) throw new Error('终端不属于当前实时会话')
     return { agent: owned.agent, pid: request.sessionId }
@@ -86,7 +88,7 @@ export class NativeTerminalService extends Service {
     if (request?.sessionId !== undefined) {
       const agent: AgentLike | undefined = this.ctx.agents.get(request.sessionId)
       if (!agent) throw new Error('当前会话不存在')
-      const owned = this.#owners.get(agent.id)
+      const owned = this.owners.get(agent.id)
       if (owned && owned.agent !== agent) throw new Error('旧终端仍关联此会话标识；请在原真实会话中完成回收')
       const id = owned?.id
       const row = id ? this.terminals.getSession(id) : undefined
@@ -101,7 +103,7 @@ export class NativeTerminalService extends Service {
   async launch(request: { sessionId: string; preset: 'claude' | 'codex' | 'agy'; cols: number; rows: number }) {
     const agent: AgentLike | undefined = this.ctx.agents.get(request.sessionId)
     if (!agent) throw new Error('原生终端必须关联当前存在的真实 Host 会话')
-    const existing = this.#owners.get(agent.id)
+    const existing = this.owners.get(agent.id)
     if (existing) throw new Error(existing.agent === agent ? '此会话已关联一个原生终端，请先关闭原终端' : '旧会话的终端尚需确认回收')
     const cwd = agent.session?.['header']?.cwd
     if (typeof cwd !== 'string') throw new Error('会话尚未指定项目目录，不能启动CLI')
@@ -109,8 +111,8 @@ export class NativeTerminalService extends Service {
     // Claude/Codex/Agy own their loops and tools.
     if (request.preset !== 'claude' && request.preset !== 'codex' && request.preset !== 'agy') throw new Error('请选择 Claude / Codex / Agy')
     if (!Number.isInteger(request.cols) || !Number.isInteger(request.rows) || request.cols < 1 || request.rows < 1 || request.cols > 4096 || request.rows > 4096) throw new Error('终端尺寸无效')
-    if (this.#claims.has(agent.id)) throw new Error('该会话的终端正在启动，请等待当前请求结果')
-    this.#claims.add(agent.id)
+    if (this.claims.has(agent.id)) throw new Error('该会话的终端正在启动，请等待当前请求结果')
+    this.claims.add(agent.id)
     try {
       let row
       try {
@@ -119,22 +121,22 @@ export class NativeTerminalService extends Service {
         const failure = error as { code?: unknown; terminalId?: unknown }
         const failedId = failure?.code === 'TERMINAL_CLEANUP_UNCONFIRMED' && typeof failure.terminalId === 'string' ? failure.terminalId : undefined
         const failed = failedId ? this.terminals.getSession(failedId) : undefined
-        if (!failedId || !failed || this.#owners.has(agent.id)) throw error
+        if (!failedId || !failed || this.owners.has(agent.id)) throw error
         // Only this launch's failed attempt owns that id. Keep it addressable
         // so the caller can inspect and confirm cleanup instead of starting a
         // second terminal for the same Session.
-        this.#owners.set(agent.id, { id: failedId, agent })
+        this.owners.set(agent.id, { id: failedId, agent })
         throw error
       }
       if (!row) throw new Error('宿主没有返回原生终端记录')
       const owned = { id: row.id, agent }
-      this.#owners.set(agent.id, owned)
+      this.owners.set(agent.id, owned)
       try {
         agent.session.append('plugin:native-cli/terminal', { terminalId: row.id })
       } catch (error) {
         try {
           await this.terminals.closeSession(row.id)
-          if (this.#owners.get(agent.id) === owned) this.#owners.delete(agent.id)
+          if (this.owners.get(agent.id) === owned) this.owners.delete(agent.id)
         } catch (cleanupError) {
           console.error('关联会话失败后未能确认原生终端回收', cleanupError)
         }
@@ -148,10 +150,10 @@ export class NativeTerminalService extends Service {
       // Keep a native observer while the service is mounted, even if the user
       // later connects from a browser. It is not evidence that teardown occurred.
       this.terminals.subscribe(row.id, () => {})
-      this.#connected.add(row.id)
+      this.connected.add(row.id)
       return { terminal: { ...state, terminalId: state.id, sessionId: agent.id } }
     } finally {
-      this.#claims.delete(agent.id)
+      this.claims.delete(agent.id)
     }
   }
 
@@ -160,14 +162,14 @@ export class NativeTerminalService extends Service {
     // SRC JSON cannot carry Uint8Array. Use explicit Unicode text at the
     // browser boundary; another codec for raw bytes requires its own adapter.
     if (typeof request.text !== 'string') throw new Error('终端输入无效')
-    this.#liveOwner(request)
+    this.liveOwner(request)
     this.terminals.write(request.id, Buffer.from(request.text, 'utf8'))
   }
 
   @Remote('resize')
   resize(request: { sessionId: string; id: string; cols: number; rows: number }) {
     if (!Number.isInteger(request.cols) || !Number.isInteger(request.rows) || request.cols < 1 || request.rows < 1 || request.cols > 4096 || request.rows > 4096) throw new Error('终端尺寸无效')
-    this.#liveOwner(request)
+    this.liveOwner(request)
     this.terminals.resize(request.id, request.cols, request.rows)
   }
 
@@ -178,7 +180,7 @@ export class NativeTerminalService extends Service {
     // as a required SRC JSON argument by the real gateway.
     const signal: AbortSignal | undefined = this.ctx.invocation?.signal
     const id = request.id
-    this.#liveOwner(request)
+    this.liveOwner(request)
     // Opening confirms subscription is installed before returning any gap.
     let queue: ({ type: 'ready'; id: string; snapshotBytes: number } | { type: 'chunk'; id: string; b64: string } | { type: 'exit'; id: string; exitCode: number | null })[] = []
     let wake: (() => void) | undefined
@@ -232,8 +234,8 @@ export class NativeTerminalService extends Service {
 
   @Remote('close')
   async close(request: { sessionId: string; id: string }) {
-    this.#liveOwner(request)
-    const owner = this.#owners.get(request.sessionId)
+    this.liveOwner(request)
+    const owner = this.owners.get(request.sessionId)
     const before = this.terminals.getSession(request.id)
     if (!owner || !before) throw new Error('当前原生终端不存在')
     // Retain ownership on a rejected confirmation. Expose the error instead of
@@ -241,8 +243,8 @@ export class NativeTerminalService extends Service {
     if (before.status === 'exited') await this.terminals.releaseExited(request.id)
     else await this.terminals.closeSession(request.id)
     if (this.terminals.getSession(request.id)) throw new Error('宿主尚未确认终端回收')
-    if (this.#owners.get(request.sessionId) === owner) this.#owners.delete(request.sessionId)
-    this.#connected.delete(request.id)
+    if (this.owners.get(request.sessionId) === owner) this.owners.delete(request.sessionId)
+    this.connected.delete(request.id)
     return { exitCode: before.exitCode }
   }
 }

@@ -51,7 +51,29 @@ async function main(){
   const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms))
   m=new NativeTerminalManager(backend,{claudePath:process.execPath,codexPath:process.execPath,agyPath:process.execPath,graceMs:6000,
    presetOverride:{claude:{args:['-e','process.stdout.write("ready\\r\\n");process.stdin.on("data",d=>{process.stdout.write("echo="+d.toString("hex")+"\\r\\n");process.exit(0)})']}},
-   releaseExited:async(id,pid)=>{evidence.controls.releaseObservation='only-observed-CI-terminal-pid';emit('reap-started',{id,pid});await waitProcessAbsent(pid,1000);let port=null;try{port=pty.open(pid,100,24);await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error('port closed')),1000);port.onExit(()=>{clearTimeout(timer);resolve()});port.onData(()=>{});port.onError(error=>{clearTimeout(timer);reject(error)});port.kill()});port=null;evidence.controls.nativePortRelease='released'}catch(error){evidence.controls.nativePortRelease='unconfirmed';try{port?.kill?.()}catch{};throw error}}})
+   releaseExited:async(id,pid)=>{
+    evidence.controls.releaseObservation='only-observed-CI-terminal-pid';emit('reap-started',{id,pid});
+    await waitProcessAbsent(pid,1000)
+    let port=null,releaseStage='open'
+    try{
+     port=pty.open(pid,100,24);releaseStage='opened'
+     evidence.controls.nativeOpenPort={pid:port?.pid??null}
+     await new Promise((resolve,reject)=>{
+      const timer=setTimeout(()=>reject(new Error('port closed')),1000)
+      port.onExit(()=>{clearTimeout(timer);emit('native-port-exit',{});resolve()})
+      port.onData(()=>{})
+      port.onError(error=>{clearTimeout(timer);reject(error)})
+      releaseStage='kill';port.kill()
+     })
+     port=null;evidence.controls.nativePortRelease='released'
+    }catch(error){
+     evidence.controls.nativePortRelease='unconfirmed'
+     evidence.controls.nativeReleaseFailure={stage:releaseStage,name:error?.name??null,message:String(error?.message??error),code:error?.code??null}
+     emit('reap-failed',evidence.controls.nativeReleaseFailure)
+     try{port?.kill?.()}catch{}
+     throw error
+    }
+   }})
   emit('init',{manager:true})
   const reqs={claude:{cwd:realpath,cols:80,rows:24},codex:{cwd:realpath,cols:80,rows:24},agy:{cwd:realpath,cols:80,rows:24}}
   let row
