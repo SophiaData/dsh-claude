@@ -160,7 +160,7 @@ export class NativeManagementPrototype {
   }
   private async confirmExit(s:Session){
     const confirmingPriorFailure=this.#uncertainRelease.has(s)
-    if(!s.nativeExit&&!this.#teardown.size&&s.terminationAttempted&&!confirmingPriorFailure)refusal(s,'尚未观察到原生退出，不能确认释放')
+    if(!s.nativeExit&&!confirmingPriorFailure)refusal(s,'尚未观察到原生退出，不能确认释放')
     if(!s.nativeExit&&s.ctl==='cleaning'&&!s.terminationAttempted&&!confirmingPriorFailure)refusal(s,'先前清理尚未确认，不能释放原生句柄')
     s.terminating=true
     try{
