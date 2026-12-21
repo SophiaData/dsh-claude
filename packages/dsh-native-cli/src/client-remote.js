@@ -102,15 +102,18 @@ export function nativePanelTransport(remote) {
         return () => {}
       }
       void (async () => {
+        let ended = false
         try {
           for await (const item of stream) {
             if (abort.signal.aborted) break
             onItem(item)
           }
+          ended = true
         } catch (error) { if (!abort.signal.aborted) onFailure(error) } finally {
           try { await stream.dispose?.() } catch (error) {
             if (!abort.signal.aborted) onFailure(error)
           }
+          if (ended && !abort.signal.aborted) onFailure(new Error('终端流已结束，未能确认退出或回收'))
         }
       })()
       return () => { abort.abort(); void stream.return?.() }
