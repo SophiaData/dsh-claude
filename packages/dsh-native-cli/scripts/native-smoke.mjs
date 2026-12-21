@@ -23,7 +23,7 @@ if(process.env.GITHUB_ACTIONS)setInterval(()=>stage('heartbeat',{creation:creati
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 const marker=chunk=>Buffer.from(chunk).toString('utf8').includes('echo=')&&!(/[\u0000-\u0008]/.test(Buffer.from(chunk).toString('utf8').split('echo=').at(-1)))
 const evidence={scope:'Windows native ConPTY adapter + packaged console process; fake CLI arguments, no installed CLI or Desktop',controls:{},ok:false}
-let row,s,unsubscribe,creating=Boolean(process.env.GITHUB_ACTIONS)
+let row,s,unsubscribe,pty,backend,m,creating=Boolean(process.env.GITHUB_ACTIONS)
 try{
  if(creating){
   stage('create-asked')
