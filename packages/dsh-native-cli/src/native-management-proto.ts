@@ -50,10 +50,11 @@ export class NativeManagementPrototype {
       })
       const exitRegistration=pty.onExit(({exitCode}:{exitCode:number})=>{
         if(s.retired)return
+        if(s.ctl!=='idle'||s.terminationAttempted)return
         s.nativeExit=true
         s.exitCode=exitCode??null
-        if(s.ctl==='idle'&&!s.terminationAttempted){s.status='exited';for(const f of s.listeners)f({type:'exit',exitCode:s.exitCode})}
-        if(s.ctl==='idle')s.ctl='exited'
+        s.ctl='exited';s.status='exited'
+        for(const f of [...s.listeners])f({type:'exit',exitCode:s.exitCode})
       })
       if(typeof exitRegistration!=='object'||exitRegistration===null||typeof (exitRegistration as {dispose?:unknown}).dispose!=='function')return this.current(s)
       s.releaseConnection=()=>(exitRegistration as {dispose():void}).dispose()
@@ -122,7 +123,7 @@ export class NativeManagementPrototype {
   private async reconcileExit(s:Session){
     if(s.termination){await s.termination;return}
     if(s.retired)throw cleanupError('该终端已确认回收')
-    if(s.ctl!=='idle'||!s.nativeExit||s.status!=='exited'){if(s.nativeExit)s.ctl='exited';throw cleanupError('普通退出确认仅接受已上报退出的终端，待原生核实')}
+    if(s.ctl!=='idle'||!s.nativeExit||s.status!=='exited')throw cleanupError('普通退出确认仅接受已上报退出的终端，待原生核实')
     s.ctl='cleaning';s.status='cleaning'
     // An exit notification alone isn't confirmation. A failed callback (or an
     // exit racing an active termination request) retains the session. The
