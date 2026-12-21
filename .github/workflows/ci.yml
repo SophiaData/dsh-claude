@@ -73,6 +73,20 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
+      - uses: actions/setup-python@v5
+        if: runner.os == 'Windows'
+        with:
+          python-version: '3.13
+      - name: Build the pinned node-pty native module in the ephemeral CI directory (Windows only)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ptyRoot = Join-Path (Get-Location) 'node_modules\node-pty'
+          if (!(Test-Path -LiteralPath (Join-Path $ptyRoot 'binding.gyp'))) { Write-Error 'node-pty source missing'; exit 1 }
+          $nodeGyp = (Get-Command gyp.cmd -ErrorAction SilentlyContinue).Source
+          if (!$nodeGyp) { Write-Error 'no node-gyp executable from the selected Python'; exit 2 }
+          & $nodeGyp rebuild --directory $ptyRoot --nodedir "$env:RUNNER_TEMP\native-node-headers" --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Check portable installed connections against the pinned native package
         shell: pwsh
         run: |
