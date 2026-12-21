@@ -83,6 +83,23 @@ jobs:
         run: |
           node --input-type=module -e "import {createRequire} from 'node:module';const req=createRequire(import.meta.url);console.log(process.version);for(const name of ['@deepseek-ai/cordis','@deepseek-ai/dsh-api-gateway','@deepseek-ai/dsh-client-connection','@deepseek-ai/dsh-typert-protocol','@deepseek-ai/dsh-typert-registry']){console.log(name,req(name+'/package.json').version)}"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Check native adapter distribution on a fresh independent graph (Windows)
+        if: runner.os == 'Windows'
+        working-directory: ./
+        shell: pwsh
+        run: |
+          $resolve = Join-Path $env:RUNNER_TEMP 'native-prebuild-resolution'
+          if (Test-Path -LiteralPath $resolve) { Write-Error 'unexpected existing resolution directory'; exit 1 }
+          New-Item -ItemType Directory -Path $resolve | Out-Null
+          Copy-Item -LiteralPath packages/dsh-native-cli/package.json -Destination (Join-Path $resolve 'package.json')
+          Push-Location $resolve
+          try {
+            $env:CI = 'true'
+            pnpm install --ignore-scripts --no-frozen-lockfile --config.manage-package-manager-versions=false --config.store-dir="$env:RUNNER_TEMP/native-prebuild-store" --reporter=append-only
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            if (!(Test-Path -LiteralPath 'node_modules/node-pty/package.json')) { Write-Error 'node-pty was not resolved by the isolated install'; exit 2 }
+            Write-Host 'Resolved node-pty package; the adapter smoke check must verify actual binary availability'
+          } finally { Pop-Location }
       - name: Real ConPTY input and cleanup check (Windows only, isolated console; native prebuild required)
         if: runner.os == 'Windows'
         shell: pwsh

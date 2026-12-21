@@ -15,11 +15,13 @@
     "@deepseek-ai/dsh-typert-protocol": "0.2.1-rc.5",
     "@deepseek-ai/dsh-typert-registry": "0.2.1-rc.5"
   },
+  "optionalDependencies": {
+    "node-pty": "1.1.0-beta34"
+  },
   "devDependencies": {
     "@types/node": "22.20.1",
     "typescript": "5.9.3",
-    "vitest": "4.1.11",
-    "node-pty": "1.1.0-beta34"
+    "vitest": "4.1.11"
   },
   "engines": {"node": ">=22"},
   "license": "MIT"
