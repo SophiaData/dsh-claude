@@ -24,7 +24,7 @@ export class NativeManagementPrototype {
     if(!Number.isSafeInteger(config.maxSessions??12)||(config.maxSessions??12)<1||!Number.isSafeInteger(config.ringBytes??262144)||(config.ringBytes??262144)<1||!Number.isSafeInteger(config.graceMs??1500)||(config.graceMs??1500)<0)throw new RangeError('invalid terminal limits')
   }
   listSessions(){return [...this.#sessions.values()].filter(s=>!s.retired).map(s=>this.current(s))}
-  private current(s:Session){const failure=s.status==='cleaning'||s.terminationAttempted&&!s.retired&&!s.terminating&&!s.refused;if(!failure&&Number.isSafeInteger(s.pty.pid)&&s.pty.pid>0)s.pid=s.pty.pid;return {id:s.id,preset:s.preset,cwd:s.cwd,cols:s.cols,rows:s.rows,pid:s.pid,status:(s.nativeExit&&!failure?'exited':failure?'cleaning':s.status) as SessionRow['status'],exitCode:s.exitCode,startedAt:s.startedAt}}
+  private current(s:Session){const failure=s.status==='cleaning'||s.terminationAttempted&&!s.retired&&!s.terminating&&!s.refused;if(!failure&&Number.isSafeInteger(s.pty.pid)&&s.pty.pid>0)s.pid=s.pty.pid;return {id:s.id,preset:s.preset,cwd:s.cwd,cols:s.cols,rows:s.rows,pid:s.pid,status:(s.nativeExit&&(!failure||s.refused)?'exited':failure?'cleaning':s.status) as SessionRow['status'],exitCode:s.exitCode,startedAt:s.startedAt}}
   getSession(id:string){const s=this.#sessions.get(id);return s&&!s.retired?this.current(s):undefined}
   replay(id:string){return this.require(id).ring.snapshot()}
   hasCleanupFailure(){return [...this.#sessions.values()].some(s=>!s.retired&&(s.status==='cleaning'||s.terminationAttempted&&!s.terminating&&!s.refused||s.nativeExit&&s.terminating===true))}
@@ -125,7 +125,7 @@ export class NativeManagementPrototype {
   private async reconcileExit(s:Session){
     if(s.termination){await s.termination;return}
     if(s.retired)throw cleanupError('该终端已确认回收')
-    if(!s.nativeExit||s.terminationAttempted&&!s.refused||s.status!=='exited')throw cleanupError('正常退出尚未进入可确认的回收状态，待原生核实')
+    if(!s.nativeExit||s.status==='cleaning'||s.terminationAttempted&&!s.refused)throw cleanupError('正常退出尚未进入可确认的回收状态，待原生核实')
     s.ctl='cleaning';s.status='cleaning'
     // An exit notification alone isn't confirmation. A failed callback (or an
     // exit racing an active termination request) retains the session. The
