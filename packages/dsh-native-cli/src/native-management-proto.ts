@@ -27,7 +27,7 @@ export class NativeManagementPrototype {
   listSessions(){return [...this.#sessions.values()].filter(s=>!s.retired).map(s=>this.current(s))}
   private current(s:Session){const failure=s.status==='cleaning'||s.terminationAttempted&&!s.retired&&!s.terminating;if(!failure&&Number.isSafeInteger(s.pty.pid)&&s.pty.pid>0)s.pid=s.pty.pid;return {id:s.id,preset:s.preset,cwd:s.cwd,cols:s.cols,rows:s.rows,pid:s.pid,status:(s.status==='exited'?'exited':s.nativeExit&&!failure?'exited':failure?'cleaning':s.status) as SessionRow['status'],exitCode:s.exitCode,startedAt:s.startedAt}}
   getSession(id:string){const s=this.#sessions.get(id);return s&&!s.retired?this.current(s):undefined}
-  replay(id:string){const s=this.require(id);if(s.status!=='running'&&s.status!=='exited')throw cleanupError('回收尚未确认，不能回放');return s.ring.snapshot()}
+  replay(id:string){return this.require(id).ring.snapshot()}
   hasCleanupFailure(){return [...this.#sessions.values()].some(s=>!s.retired&&(s.status==='cleaning'||s.terminationAttempted&&!s.terminating||s.nativeExit&&s.terminating===true))}
   async createSession(req:SessionRequest){
     const {request,executable,cwd,env}=this.prepare(req)
