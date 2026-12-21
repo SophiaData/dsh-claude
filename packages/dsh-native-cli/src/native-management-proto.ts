@@ -4,8 +4,8 @@ import {realpathSync,statSync} from 'node:fs'
 import {type PtyAdapter,type PtyLike} from './session-lifecycle.ts'
 import {OutputRing} from './ring.ts'
 import {TerminalCleanupError} from './terminal.ts'
-// Later protective refusals must not erase a known failed/ongoing cleanup.
-function refusal(s:Session,reason:string){if(s.ctl!=='cleaning')s.ctl='exited';s.terminationAttempted=true;throw cleanupError(reason)}
+// Protective refusal is not evidence that a termination or release callback ran.
+function refusal(s:Session,reason:string){if(s.nativeExit&&s.ctl!=='cleaning')s.ctl='exited';throw cleanupError(reason)}
 const cleanupError = (message:string,cause?:unknown):TerminalCleanupError => Object.assign(new Error(message,{cause}),{code:'TERMINAL_CLEANUP_UNCONFIRMED' as const})
 
 import {launchArgs,presets,invocation,resolveExecutable,inheritedEnv,} from './presets.ts'
