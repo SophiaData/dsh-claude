@@ -83,7 +83,9 @@ jobs:
         run: |
           $ptyRoot = Join-Path (Get-Location) 'node_modules\node-pty'
           if (!(Test-Path -LiteralPath (Join-Path $ptyRoot 'binding.gyp'))) { Write-Error 'node-pty source missing'; exit 1 }
-          $nodeGyp = (Get-Command gyp.cmd -ErrorAction SilentlyContinue).Source
+          $candidates = @('C:\\hostedtoolcache\\windows\\Python\\3.13.17\\x64\\Scripts\\gyp.cmd')
+          $nodeGyp = ($candidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1)
+          if (!$nodeGyp -and (Test-Path -LiteralPath 'C:\\hostedtoolcache\\windows\\Python\\3.13.17\\x64\\Scripts\\pip.exe')) { $nodeGyp = Get-ChildItem -LiteralPath 'C:\\hostedtoolcache\\windows\\Python\\3.13.17\\x64\\Scripts' -Filter 'gyp.cmd' -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName }
           if (!$nodeGyp) { Write-Error 'no node-gyp executable from the selected Python'; exit 2 }
           & $nodeGyp rebuild --directory $ptyRoot --nodedir "$env:RUNNER_TEMP\native-node-headers" --release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
