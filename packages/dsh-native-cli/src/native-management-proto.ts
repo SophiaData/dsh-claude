@@ -116,10 +116,10 @@ export class NativeManagementPrototype {
     else throw cleanupError('原生记录仍保留，未确认可以回收')
   }
   /** Reap a terminal that the native backend has reported as normally exited. */
-  async releaseExited(id:string){
-    const s=this.require(id)
+  async releaseExited(id:string){return this.reconcileExit(this.require(id))}
+  private async reconcileExit(s:Session){
     if(s.termination){await s.termination;return}
-    if(s.ctl!=='idle'||!s.nativeExit||s.status!=='exited')throw cleanupError('仅可确认已经上报普通退出的终端，待原生核实')
+    if(s.retired||s.ctl!=='idle'||!s.nativeExit||s.status!=='exited')throw cleanupError('仅可确认已经上报普通退出的终端，待原生核实')
     s.ctl='cleaning';s.status='cleaning'
     // An exit notification alone isn't confirmation. A failed callback (or an
     // exit racing an active termination request) retains the session. The
