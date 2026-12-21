@@ -140,7 +140,7 @@ export class NativeManagementPrototype {
       if(s.ctl==='cleaning')s.status='cleaning'
       try{releaseAttempted=true;await confirmation}catch(error){if(!releaseAttempted)throw error;throw cleanupError('未确认已退出终端的回收',error)}
       finally{active=false}
-      if(!s.nativeExit||s.terminationAttempted||this.getSession(s.id)?.status!=='cleaning')throw cleanupError('终端退出或回收确认状态已变化')
+      if(!s.nativeExit||this.getSession(s.id)?.status!=='cleaning')throw cleanupError('终端退出或回收确认状态已变化')
       try{const cleanup=s.releaseConnection;if(cleanup){s.releaseConnection=undefined;cleanup()}}catch(error){if(s.ctl==='cleaning')s.terminationAttempted=true;throw cleanupError('退出监听回收未确认',error)}
       s.retired=true;s.listeners.clear();s.terminationAttempted=false;s.ctl='exited';this.#sessions.delete(s.id)
     }finally{if(s.ctl==='cleaning'){s.ctl='exited';if(releaseAttempted)s.status='cleaning'};s.termination=undefined}
