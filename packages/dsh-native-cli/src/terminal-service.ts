@@ -119,7 +119,7 @@ export class NativeTerminalService extends Service {
     // interpret a newly created shell as a healthy running CLI.
     const state = this.terminals.getSession(row.id)
     if (!state) throw new Error('终端已创建但无法读取进程状态，保留记录等待确认')
-    if (state.status === 'cleaning') throw new Error('原生终端已退出或正在等待清理确认，暂不能输入')
+    if (state.status !== 'running') throw new Error('原生终端已退出或正在等待清理确认，暂不能输入')
     return { terminal: { ...state, terminalId: state.id, sessionId: agent.id } }
   }
 
