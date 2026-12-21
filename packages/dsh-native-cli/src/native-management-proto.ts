@@ -124,7 +124,6 @@ export class NativeManagementPrototype {
   /** Reap a terminal that the native backend has reported as normally exited. */
   async releaseExited(id:string){return this.reconcileExit(this.require(id))}
   private async reconcileExit(s:Session){
-    if(s.termination){await s.termination;return}
     if(s.retired)throw cleanupError('该终端已确认回收')
     if(!s.nativeExit||s.status==='cleaning'||s.terminationAttempted)throw cleanupError('正常退出尚未进入可确认的回收状态，待原生核实')
     s.ctl='cleaning';s.terminationAttempted=true
@@ -133,11 +132,8 @@ export class NativeManagementPrototype {
     // explicit host callback must perform and verify any OS/native release.
     let releaseAttempted=false
     try{
-      if(!s.nativeExit)throw cleanupError('其他清理正在进行，待原生核实')
       let active=true
       const confirmation=Promise.resolve().then(()=>{if(active&&this.config.releaseExited)return this.config.releaseExited(s.id,s.pid)})
-      s.termination=confirmation.then(()=>undefined,()=>undefined)
-      if(s.ctl==='cleaning')s.status='cleaning'
       try{releaseAttempted=true;await confirmation}catch(error){if(!releaseAttempted)throw error;throw cleanupError('未确认已退出终端的回收',error)}
       finally{active=false}
       if(!s.nativeExit||this.getSession(s.id)?.status!=='cleaning')throw cleanupError('终端退出或回收确认状态已变化')
