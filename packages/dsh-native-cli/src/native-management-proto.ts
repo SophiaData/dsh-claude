@@ -61,14 +61,13 @@ export class NativeManagementPrototype {
       const exitRegistration=pty.onExit(({exitCode}:{exitCode:number})=>{
         if(s.retired||s.suspendExit)return
         // Native teardown can begin before its shared promise is published.
-        // Only the teardown confirms its result; the exit retains its fact.
-        if(s.terminating)return
+        // The exit is still an observed event even while the control waits
+        // for its promise or acknowledgement. Never let it become a success.
         if(!s.nativeExit){s.nativeExit=true;s.exitCode=exitCode??null}
-        // An observed exit is a fact, not a failed release callback. Exclude
-        // this session from unknown-release state without forgetting its APIs.
         this.#uncertainRelease.delete(s)
         if(!s.termination){s.status='exited'}
         for(const f of s.listeners)f({type:'exit',exitCode:s.exitCode})
+        return
       })
       if(typeof exitRegistration!=='object'||exitRegistration===null||typeof (exitRegistration as {dispose?:unknown}).dispose!=='function')return this.current(s)
       s.releaseConnection=()=>(exitRegistration as {dispose():void}).dispose()
