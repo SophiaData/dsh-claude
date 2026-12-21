@@ -24,7 +24,7 @@ export class NativeManagementPrototype {
     if(!Number.isSafeInteger(config.maxSessions??12)||(config.maxSessions??12)<1||!Number.isSafeInteger(config.ringBytes??262144)||(config.ringBytes??262144)<1||!Number.isSafeInteger(config.graceMs??1500)||(config.graceMs??1500)<0)throw new RangeError('invalid terminal limits')
   }
   listSessions(){return [...this.#sessions.values()].filter(s=>!s.retired).map(s=>this.current(s))}
-  private current(s:Session){const refusal=s.exitRefusal===true&&!s.terminating;const failure=s.status==='cleaning'||s.terminationAttempted&&!s.retired&&!s.terminating;if(!failure&&Number.isSafeInteger(s.pty.pid)&&s.pty.pid>0)s.pid=s.pty.pid;return {id:s.id,preset:s.preset,cwd:s.cwd,cols:s.cols,rows:s.rows,pid:s.pid,status:(s.nativeExit&&(!failure||refusal)?'exited':failure?'cleaning':s.status) as SessionRow['status'],exitCode:s.exitCode,startedAt:s.startedAt}}
+  private current(s:Session){const failure=s.status==='cleaning'||s.terminationAttempted&&!s.retired&&!s.terminating||s.nativeExit&&s.terminationAttempted&&s.status==='exited';if(!failure&&Number.isSafeInteger(s.pty.pid)&&s.pty.pid>0)s.pid=s.pty.pid;return {id:s.id,preset:s.preset,cwd:s.cwd,cols:s.cols,rows:s.rows,pid:s.pid,status:(s.nativeExit&&(!failure||s.exitRefusal)?'exited':failure?'cleaning':s.status) as SessionRow['status'],exitCode:s.exitCode,startedAt:s.startedAt}}
   getSession(id:string){const s=this.#sessions.get(id);return s&&!s.retired?this.current(s):undefined}
   replay(id:string){return this.require(id).ring.snapshot()}
   hasCleanupFailure(){return [...this.#sessions.values()].some(s=>!s.retired&&(s.status==='cleaning'||s.terminationAttempted&&!s.terminating&&!s.exitRefusal))}
@@ -49,8 +49,9 @@ export class NativeManagementPrototype {
         for(const f of s.listeners)f({type:'output',bytes})
       })
       const exitRegistration=pty.onExit(({exitCode}:{exitCode:number})=>{
-        const operation=s.terminating===true;if(s.retired||operation)return
-        if(s.nativeExit){if(!s.terminationAttempted){s.ctl='cleaning';s.status='exited';for(const f of s.listeners)f({type:'exit',exitCode:s.exitCode})};return}
+        if(s.retired)return
+        if(s.termination||s.terminating){s.terminationAttempted=true;if(!s.nativeExit){s.nativeExit=true;s.exitCode=exitCode??null;s.status='exited'};return}
+        if(s.nativeExit){if(!s.terminationAttempted)s.ctl='cleaning';return}
         s.nativeExit=true
         s.exitCode=exitCode??null
         s.status='exited'
@@ -100,7 +101,7 @@ export class NativeManagementPrototype {
   async closeSession(id:string){await this.stop(this.require(id))}
   private async stop(s:Session){
     if(s.retired)return
-    if(s.termination){await s.termination;return}
+    if(s.termination){s.terminationAttempted=true;await s.termination;return}
     if(s.nativeExit){s.ctl='exited';s.terminationAttempted=true;if(!s.exitRefusal){s.exitRefusal=true;s.status='exited'}throw cleanupError('普通退出事件不能替代 native process 回收确认')}
     // A refusal is a stop outcome, not a cleanup attempt; terminal state preserves real failed teardown.
     if(s.terminationAttempted){s.status='cleaning';throw cleanupError('先前清理未确认')}
