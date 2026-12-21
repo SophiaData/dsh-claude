@@ -6,7 +6,7 @@ import {OutputRing} from './ring.ts'
 import {TerminalCleanupError} from './terminal.ts'
 // Protective refusal is not evidence that a termination or release callback ran.
 function refusal(s:Session,reason:string){if(s.nativeExit&&s.ctl!=='cleaning')s.ctl='exited';throw cleanupError(reason)}
-const cleanupError = (message:string,cause?:unknown):TerminalCleanupError => Object.assign(new Error(message,{cause}),{code:'TERMINAL_CLEANUP_UNCONFIRMED' as const})
+const cleanupError = (message:string,cause?:unknown,terminalId?:string):TerminalCleanupError & {terminalId?:string} => Object.assign(new Error(message,{cause}),{code:'TERMINAL_CLEANUP_UNCONFIRMED' as const,...(terminalId?{terminalId}:{})})
 
 import {launchArgs,presets,invocation,resolveExecutable,inheritedEnv,} from './presets.ts'
 export type {PtyAdapter}
@@ -81,7 +81,7 @@ export class NativeManagementPrototype {
     }catch(e){
       const failed=this.#sessions.get(id)
       if(failed&&!failed.retired&&!failed.termination){failed.ctl='cleaning';failed.status='cleaning'}
-      throw cleanupError('原生事件订阅失败，未能确认终端状态',e)
+      throw cleanupError('原生事件订阅失败，未能确认终端状态',e,id)
     }
   }
   private prepare(req:SessionRequest){

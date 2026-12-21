@@ -21,6 +21,7 @@ export class NativeTerminalService extends Service {
   // access to a process merely because a new Agent has the same persistent ID.
   readonly #owners = new Map<string, { id: string; agent: AgentLike }>()
   readonly #connected = new Set<string>()
+  readonly #claims = new Set<string>()
 
   constructor(ctx: any, config: {
     ringBytes?: number; maxSessions?: number; graceMs?: number
@@ -56,7 +57,10 @@ export class NativeTerminalService extends Service {
         } else {
           await this.terminals.closeSession(owned.id)
         }
-        if (this.#owners.get(agent.id) === owned && !this.terminals.getSession(owned.id)) this.#owners.delete(agent.id)
+        if (this.#owners.get(agent.id) === owned && !this.terminals.getSession(owned.id)) {
+          this.#owners.delete(agent.id)
+          this.#connected.delete(owned.id)
+        }
       }
       void stop().catch(error => console.error('原生终端在会话退出后未能确认回收，保留记录', error))
     })
@@ -105,31 +109,50 @@ export class NativeTerminalService extends Service {
     // Claude/Codex/Agy own their loops and tools.
     if (request.preset !== 'claude' && request.preset !== 'codex' && request.preset !== 'agy') throw new Error('请选择 Claude / Codex / Agy')
     if (!Number.isInteger(request.cols) || !Number.isInteger(request.rows) || request.cols < 1 || request.rows < 1 || request.cols > 4096 || request.rows > 4096) throw new Error('终端尺寸无效')
-    const row = await this.terminals.createSession({ preset: request.preset, cwd, cols: request.cols, rows: request.rows })
-    if (!row) throw new Error('宿主没有返回原生终端记录')
-    const owned = { id: row.id, agent }
-    this.#owners.set(agent.id, owned)
-    this.#connected.add(row.id)
+    if (this.#claims.has(agent.id)) throw new Error('该会话的终端正在启动，请等待当前请求结果')
+    this.#claims.add(agent.id)
     try {
-      agent.session.append('plugin:native-cli/terminal', { terminalId: row.id })
-    } catch (error) {
+      let row
       try {
-        await this.terminals.closeSession(row.id)
-        if (this.#owners.get(agent.id) === owned) this.#owners.delete(agent.id)
-      } catch (cleanupError) {
-        console.error('关联会话失败后未能确认原生终端回收', cleanupError)
+        row = await this.terminals.createSession({ preset: request.preset, cwd, cols: request.cols, rows: request.rows })
+      } catch (error) {
+        const failure = error as { code?: unknown; terminalId?: unknown }
+        const failedId = failure?.code === 'TERMINAL_CLEANUP_UNCONFIRMED' && typeof failure.terminalId === 'string' ? failure.terminalId : undefined
+        const failed = failedId ? this.terminals.getSession(failedId) : undefined
+        if (!failedId || !failed || this.#owners.has(agent.id)) throw error
+        // Only this launch's failed attempt owns that id. Keep it addressable
+        // so the caller can inspect and confirm cleanup instead of starting a
+        // second terminal for the same Session.
+        this.#owners.set(agent.id, { id: failedId, agent })
+        throw error
       }
-      throw error
+      if (!row) throw new Error('宿主没有返回原生终端记录')
+      const owned = { id: row.id, agent }
+      this.#owners.set(agent.id, owned)
+      try {
+        agent.session.append('plugin:native-cli/terminal', { terminalId: row.id })
+      } catch (error) {
+        try {
+          await this.terminals.closeSession(row.id)
+          if (this.#owners.get(agent.id) === owned) this.#owners.delete(agent.id)
+        } catch (cleanupError) {
+          console.error('关联会话失败后未能确认原生终端回收', cleanupError)
+        }
+        throw error
+      }
+      // A launcher can create an already-dead process. Never let a client
+      // interpret a newly created shell as a healthy running CLI.
+      const state = this.terminals.getSession(row.id)
+      if (!state) throw new Error('终端已创建但无法读取进程状态，保留记录等待确认')
+      if (state.status !== 'running') throw new Error('原生终端已退出或正在等待清理确认，暂不能输入')
+      // Keep a native observer while the service is mounted, even if the user
+      // later connects from a browser. It is not evidence that teardown occurred.
+      this.terminals.subscribe(row.id, () => {})
+      this.#connected.add(row.id)
+      return { terminal: { ...state, terminalId: state.id, sessionId: agent.id } }
+    } finally {
+      this.#claims.delete(agent.id)
     }
-    // A launcher can create an already-dead process. Never let a client
-    // interpret a newly created shell as a healthy running CLI.
-    const state = this.terminals.getSession(row.id)
-    if (!state) throw new Error('终端已创建但无法读取进程状态，保留记录等待确认')
-    if (state.status !== 'running') throw new Error('原生终端已退出或正在等待清理确认，暂不能输入')
-    // Keep a native observer while the service is mounted, even if the user
-    // later connects from a browser. It is not evidence that teardown occurred.
-    this.terminals.subscribe(row.id, () => {})
-    return { terminal: { ...state, terminalId: state.id, sessionId: agent.id } }
   }
 
   @Remote('input')
@@ -209,14 +232,18 @@ export class NativeTerminalService extends Service {
 
   @Remote('close')
   async close(request: { sessionId: string; id: string }) {
-    const { pid: owner, agent } = this.#liveOwner(request)
+    this.#liveOwner(request)
+    const owner = this.#owners.get(request.sessionId)
+    const before = this.terminals.getSession(request.id)
+    if (!owner || !before) throw new Error('当前原生终端不存在')
     // Retain ownership on a rejected confirmation. Expose the error instead of
     // detaching the shell and silently losing the outstanding cleanup record.
-    const result = await this.terminals.closeSession(request.id)
-    if (typeof result?.exitCode !== 'number' && result?.exitCode !== null) throw new Error('宿主未返回终端回收结果')
+    if (before.status === 'exited') await this.terminals.releaseExited(request.id)
+    else await this.terminals.closeSession(request.id)
     if (this.terminals.getSession(request.id)) throw new Error('宿主尚未确认终端回收')
-    if (this.#owners.get(owner)?.agent === agent) this.#owners.delete(owner)
-    return { exitCode: result.exitCode }
+    if (this.#owners.get(request.sessionId) === owner) this.#owners.delete(request.sessionId)
+    this.#connected.delete(request.id)
+    return { exitCode: before.exitCode }
   }
 }
 
