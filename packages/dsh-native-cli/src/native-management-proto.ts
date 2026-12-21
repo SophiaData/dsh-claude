@@ -55,6 +55,7 @@ export class NativeManagementPrototype {
         if(s.nativeExit){if(!s.termination&&!s.terminationAttempted&&s.ctl==='idle'&&s.status==='exited'){s.ctl='cleaning';for(const f of s.listeners)f({type:'exit',exitCode:s.exitCode})}return}
         s.nativeExit=true
         s.exitCode=exitCode??null
+        s.terminationAttempted=true
         s.status='cleaning'
         for(const f of s.listeners)f({type:'exit',exitCode:s.exitCode})
       })
