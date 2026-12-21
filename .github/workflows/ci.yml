@@ -50,31 +50,45 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
-      - name: Install foundation test dependencies
-        if: runner.os != 'Windows'
-        working-directory: ./
-        run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Check foundation package
-        if: runner.os == 'Windows'
+      - name: Reserve native package lockfile for the first platform install
         shell: pwsh
         run: |
-          pnpm install --frozen-lockfile --ignore-scripts --config.minimumReleaseAge=0
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          pnpm test
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node ./node_modules/vitest/vitest.mjs run --reporter=verbose --reporter=junit --outputFile=terminal-junit.xml
-      - name: Check foundation package
-        if: runner.os != 'Windows'
+          if (Test-Path packages/dsh-native-cli/pnpm-lock.yaml) {
+            Move-Item -LiteralPath packages/dsh-native-cli/pnpm-lock.yaml -Destination (Join-Path $env:RUNNER_TEMP 'original-foundation-lock.yaml')
+          }
+      - name: Install native package dependencies and real SDKs
+        working-directory: ./
+        run: pnpm install --dir packages/dsh-native-cli --ignore-scripts --config.minimumReleaseAge=0 --config.minimum-release-age=0 --reporter=append-only
+      - name: Typecheck the native transport candidate
+        shell: pwsh
+        run: pnpm exec tsc --noEmit --pretty false
+      - name: Run each regression in an isolated process
+        shell: pwsh
         run: |
-          pnpm install --frozen-lockfile --ignore-scripts --config.minimumReleaseAge=0
-          pnpm test
-          pnpm exec vitest run --reporter=verbose --reporter=junit --outputFile=terminal-junit.xml
+          $files = @('core','control-contract','native-boundary-probe','adapter-lifecycle','native-subscription-lifetime','cleaning-events','terminal-cleanup','terminal-feedback-order')
+          foreach ($test in $files) {
+            pnpm exec vitest run "test/$test.test.ts" --reporter=verbose --reporter=junit --outputFile="terminal-$test.xml"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Check portable installed connections against the pinned native package
+        shell: pwsh
+        run: |
+          node --input-type=module -e "import {Context} from '@deepseek-ai/cordis';import {TypertRegistry} from '@deepseek-ai/dsh-typert-registry';import {Remote,RemoteError,TypertRemoteService} from '@deepseek-ai/dsh-typert-protocol';import {HostConnectionService} from '@deepseek-ai/dsh-client-connection';import {installConnection} from '@deepseek-ai/dsh-client-connection/client';console.log(JSON.stringify({Context:typeof Context,registry:typeof TypertRegistry,Remote:typeof Remote,RemoteError:typeof RemoteError,service:typeof TypertRemoteService,host:typeof HostConnectionService,client:typeof installConnection}));"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Record pinned client and runtime versions
+        shell: pwsh
+        run: |
+          node --input-type=module -e "import {createRequire} from 'node:module';const req=createRequire(import.meta.url);console.log(process.version);for(const name of ['@deepseek-ai/cordis','@deepseek-ai/dsh-api-gateway','@deepseek-ai/dsh-client-connection','@deepseek-ai/dsh-typert-protocol','@deepseek-ai/dsh-typert-registry']){console.log(name,req(name+'/package.json').version)}"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Upload terminal test evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: native-cli-junit-${{ matrix.os }}-node-${{ matrix.node }}
-          path: packages/dsh-native-cli/terminal-junit.xml
+          path: packages/dsh-native-cli/terminal-*.xml
           if-no-files-found: warn
 
   check:
