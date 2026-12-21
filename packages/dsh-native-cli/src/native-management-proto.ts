@@ -115,6 +115,7 @@ export class NativeManagementPrototype {
   async closeSession(id:string){await this.stop(this.require(id))}
   private async stop(s:Session){
     if(s.retired)return
+    if(this.#uncertainRelease.has(s))throw cleanupError('回收尚未确认，不能将当前记录释放为正常退出')
     if(s.termination){await s.termination;return}
     // Normal exit is not permission to terminate again. Only explicit release
     // can confirm native cleanup (its callback owns the right backend proof).

@@ -25,7 +25,8 @@ try {
   service = root.plugin(NativeTerminalService, {})
   await root.start()
   const gateway = new TypertGatewayService(root, TypertGatewayService.Config({}))
-  peer = { principal: { kind: 'owner' } }
+  const gatewayPeer = new AbortController()
+  peer = { principal: { kind: 'owner' }, signal: gatewayPeer.signal }
   const remote = createWebConnectionRpc(async (_url, init) => {
     const request = JSON.parse(String(init?.body))
     const endpoint = new URL(String(_url)).pathname.split('/').filter(Boolean).slice(1).join('/')
@@ -65,6 +66,7 @@ try {
     assert.deepEqual(result.value, [])
     // Now run our actual browser declaration through the installed Client.
     // This is an offline, owner-only fixture, not an authenticated Desktop.
+    const browserPeer = new AbortController()
     const browser = new Context()
     browser.plugin((fiber) => {
       fiber.typert.register({
@@ -81,7 +83,7 @@ try {
         interactions: 'none',
         transport: {
           rpc: {
-            call: (_channel, endpoint, payload, signal) => gateway.invokeRpc(endpoint, payload, signal ?? new AbortController().signal, peer),
+            call: (_channel, endpoint, payload, signal) => gateway.invokeRpc(endpoint, payload, signal ?? new AbortController().signal, { principal: peer.principal, signal: browserPeer.signal }),
           },
         },
       })
