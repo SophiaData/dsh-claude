@@ -55,8 +55,7 @@ export class NativeManagementPrototype {
         if(s.nativeExit){if(!s.termination&&!s.terminationAttempted&&s.ctl==='idle'&&s.status==='exited'){s.ctl='cleaning';for(const f of s.listeners)f({type:'exit',exitCode:s.exitCode})}return}
         s.nativeExit=true
         s.exitCode=exitCode??null
-        s.terminationAttempted=true
-        s.status='cleaning'
+        s.ctl='cleaning';s.status='exited'
         for(const f of s.listeners)f({type:'exit',exitCode:s.exitCode})
       })
       if(typeof exitRegistration!=='object'||exitRegistration===null||typeof (exitRegistration as {dispose?:unknown}).dispose!=='function')return this.current(s)
