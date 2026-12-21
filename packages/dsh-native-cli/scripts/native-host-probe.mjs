@@ -34,10 +34,10 @@ try {
     return new Response(JSON.stringify({ type: 'server-response', rpcId: request.rpcId, result }), { headers: { 'content-type': 'application/json' } })
   })
   stage = 'invoke-unregistered'
-  await assert.rejects(() => remote.call('/api', 'nativeTerminals/list', { args: {} }), (error) => {
-    assert.equal(error.code, 'gateway/invocation-unavailable')
-    return true
-  })
+  const unregistered = await remote.call('/api', 'nativeTerminals/list', { args: {} })
+  console.info('native host probe: unregistered RPC result', unregistered.ok, unregistered.ok ? unregistered.value : unregistered.error?.code)
+  assert.equal(unregistered.ok, false)
+  assert.equal(unregistered.error.code, 'gateway/invocation-unavailable')
   // The production service still exports SRC JSON. Install just its existing
   // list signature (no new business method or authorization shortcut) into this
   // isolated registry to see what a generated transport must provide. If this
