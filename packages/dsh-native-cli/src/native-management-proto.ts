@@ -122,7 +122,7 @@ export class NativeManagementPrototype {
   private async reconcileExit(s:Session){
     if(s.termination){await s.termination;return}
     if(s.retired)throw cleanupError('该终端已确认回收')
-    if(s.ctl!=='idle'||!s.nativeExit||s.status!=='exited')throw cleanupError('普通退出确认仅接受已上报退出的终端，待原生核实')
+    if(s.ctl!=='idle'||!s.nativeExit||s.status!=='exited'){if(s.nativeExit)s.ctl='exited';throw cleanupError('普通退出确认仅接受已上报退出的终端，待原生核实')}
     s.ctl='cleaning';s.status='cleaning'
     // An exit notification alone isn't confirmation. A failed callback (or an
     // exit racing an active termination request) retains the session. The
