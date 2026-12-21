@@ -130,17 +130,17 @@ export class NativeManagementPrototype {
     // An exit notification alone isn't confirmation. A failed callback (or an
     // exit racing an active termination request) retains the session. The
     // explicit host callback must perform and verify any OS/native release.
-    let failure:TerminalCleanupError|undefined
+    let releaseAttempted=false
     try{
       let active=true
       const confirmation=Promise.resolve().then(()=>{if(active&&this.config.releaseExited)return this.config.releaseExited(s.id,s.pid)})
       s.ctl='cleaning';s.status='cleaning'
-      try{await confirmation}catch(error){failure=cleanupError('未确认已退出终端的回收',error)}
+      try{releaseAttempted=true;await confirmation}catch(error){throw cleanupError('未确认已退出终端的回收',error)}
       finally{active=false}
       if(!s.nativeExit||this.getSession(s.id)?.status!=='cleaning')throw cleanupError('终端退出或回收确认状态已变化')
       try{const cleanup=s.releaseConnection;if(cleanup){s.releaseConnection=undefined;cleanup()}}catch(error){if(s.ctl==='cleaning')s.terminationAttempted=true;throw cleanupError('退出监听回收未确认',error)}
       s.retired=true;s.listeners.clear();s.terminationAttempted=false;s.ctl='exited';this.#sessions.delete(s.id)
-    }finally{if(failure){s.ctl='exited';s.status='exited'}throw failure}
+    }finally{if(s.ctl==='cleaning'){s.ctl='exited';if(releaseAttempted)s.status='exited'}s.termination=undefined}
   }
   async restartSession(id:string){if(this.require(id).nativeExit)throw cleanupError('普通退出后使用 releaseExited 核实回收，不可绕过');const s=this.require(id);if(s.status==='cleaning')throw new Error('终端仍在清理');const req=s.request;await this.stop(s);return this.createSession(req)}
   async dispose(){
