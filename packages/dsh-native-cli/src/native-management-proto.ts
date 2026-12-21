@@ -15,18 +15,21 @@ export interface SessionRow{id:string;preset:Preset;cwd:string;cols:number;rows:
 export type StreamEvent={type:'output';bytes:Uint8Array}|{type:'exit';exitCode:number|null}
 export type StreamListener=(event:StreamEvent)=>void
 interface Session{id:string;preset:Preset;cwd:string;cols:number;rows:number;pid:number;status:'running'|'exited'|'cleaning';exitCode:number|null;startedAt:string;pty:PtyLike;request:SessionRequest;ring:OutputRing;retired:boolean;termination?:Promise<void>;terminationAttempted:boolean;terminating?:boolean;suspendExit?:boolean;ctl:'idle'|'cleaning'|'exited';listeners:Set<StreamListener>;actualPid:number;nativeExit:boolean;releaseConnection?:()=>void}
+type TeardownKind='terminate'|'native-exit'|'release-listener'
 
 /** A nonzero logical ConPTY pid is a broker, not reliable termination proof. */
 export class NativeManagementPrototype {
   readonly #sessions=new Map<string,Session>()
+  readonly #teardown=new WeakMap<TerminalCleanupError,{session:Session;kind:TeardownKind}>()
   readonly adapter:PtyAdapter
-  readonly config:{ringBytes?:number;maxSessions?:number;graceMs?:number;releaseExited?:(sessionId:string,pid:number)=>Promise<void>;env?:Record<string,string>;codexPath?:string;claudePath?:string;agyPath?:string;presetOverride?:Partial<Record<Preset,import('./presets.ts').Preset>>}
+  readonly config:{ringBytes?:number;maxSessions?:number;graceMs?:number;releaseExited?:(sessionId:string,pid:number,pty:PtyLike)=>Promise<void>;env?:Record<string,string>;codexPath?:string;claudePath?:string;agyPath?:string;presetOverride?:Partial<Record<Preset,import('./presets.ts').Preset>>}
   constructor(adapter:PtyAdapter,config:NativeManagementPrototype['config']={}){this.config=config;this.adapter=adapter
     if(!Number.isSafeInteger(config.maxSessions??12)||(config.maxSessions??12)<1||!Number.isSafeInteger(config.ringBytes??262144)||(config.ringBytes??262144)<1||!Number.isSafeInteger(config.graceMs??1500)||(config.graceMs??1500)<0)throw new RangeError('invalid terminal limits')
   }
   listSessions(){return [...this.#sessions.values()].filter(s=>!s.retired).map(s=>this.current(s))}
   private current(s:Session):SessionRow{const status=s.nativeExit?'exited':s.status;if(!s.nativeExit&&Number.isSafeInteger(s.pty.pid)&&s.pty.pid>0)s.pid=s.pty.pid;return {id:s.id,preset:s.preset,cwd:s.cwd,cols:s.cols,rows:s.rows,pid:s.pid,status,exitCode:s.exitCode,startedAt:s.startedAt}}
   getSession(id:string){const s=this.#sessions.get(id);return s&&!s.retired?this.current(s):undefined}
+
   replay(id:string){return this.require(id).ring.snapshot()}
   /** Cleanup evidence is tracked separately from the native exit fact and viewing history. */
   hasCleanupFailure(){return [...this.#sessions.values()].some(s=>!s.retired&&(s.terminationAttempted&&!s.terminating||s.nativeExit&&s.terminating===true))}
@@ -54,6 +57,10 @@ export class NativeManagementPrototype {
       const exitRegistration=pty.onExit(({exitCode}:{exitCode:number})=>{
         if(s.retired||s.suspendExit)return
         if(!s.nativeExit){s.nativeExit=true;s.exitCode=exitCode??null}
+        // Cleanup has its own promise to report failure to all waiters. The
+        // ordinary-exit signal remains observable, but must not invent a
+        // second rejection into a termination that is still awaiting proof.
+        if(s.termination){for(const f of s.listeners)f({type:'exit',exitCode:s.exitCode});return}
         // The registration can observe a process that exited before the
         // subscription completed. An active attempt alone owns detach/blocks;
         // an ordinary exit always reports its fact, even if cleanup refused it.
@@ -63,6 +70,9 @@ export class NativeManagementPrototype {
       })
       if(typeof exitRegistration!=='object'||exitRegistration===null||typeof (exitRegistration as {dispose?:unknown}).dispose!=='function')return this.current(s)
       s.releaseConnection=()=>(exitRegistration as {dispose():void}).dispose()
+      // An already-exited process is verified through releaseExited, never
+      // discarded just because its first stream subscriber could not attach.
+      if(s.nativeExit){s.ctl='cleaning';s.terminationAttempted=false}
       return this.current(s)
     }catch(e){
       const failed=this.#sessions.get(id)
@@ -105,9 +115,10 @@ export class NativeManagementPrototype {
   private async stop(s:Session){
     if(s.retired)return
     if(s.termination){s.terminationAttempted=true;await s.termination;return}
-    if(s.nativeExit)refusal(s,'普通退出事件不能替代 native process 回收确认')
+    // A native-exit report is a request to verify teardown, not proof. A
+    // recognized prior failure leaves the owned handle reachable for a fresh
+    // bounded confirmation. No second operation can enter while terminating.
     if(s.terminationAttempted)refusal(s,'先前清理未确认')
-    if(s.ctl==='cleaning')refusal(s,'普通退出事件不能替代 native process 回收确认')
     s.terminating=true;s.ctl='cleaning'
     // A rejected attempt clears its wait before releasing callers.
     s.status='cleaning';s.terminationAttempted=true
@@ -118,35 +129,57 @@ export class NativeManagementPrototype {
     void pending.catch(()=>{})
     s.termination=pending
     let clean=false
-    try{await this.adapter.terminate(s.pty,this.config.graceMs??1500);clean=true}
-    catch(e){const failure=cleanupError('未能确认原生进程退出',e);rejectPending(failure);throw failure}
-    finally{if(s.termination===pending)s.termination=undefined;s.terminating=false;s.suspendExit=false;finish()}
-    if(clean){s.retired=true;s.listeners.clear();s.terminationAttempted=false;s.ctl='exited';s.status='exited';this.#sessions.delete(s.id)}
+    try{
+      if(s.nativeExit&&typeof this.config.releaseExited==='function'){
+        // The process may already be gone. Verify its backend handle first,
+        // never send a second termination to a reused numeric pid.
+        await this.config.releaseExited(s.id,s.pid,s.pty)
+      }else{
+        // On normal termination a platform-specific proof must come from the
+        // transport's own termination contract. No generic kill return is proof.
+        if(s.nativeExit)throw cleanupError('普通退出事件尚无核对回收手段')
+        await this.adapter.terminate(s.pty,this.config.graceMs??1500)
+      }
+      clean=true
+    }catch(e){
+      const failure=cleanupError('未能确认原生进程退出',e)
+      s.ctl='cleaning';s.status='cleaning'
+      this.#teardown.set(failure,{session:s,kind:'terminate'})
+      rejectPending(failure);throw failure
+    }finally{if(s.termination===pending)s.termination=undefined;s.terminating=false;s.suspendExit=false;finish()}
+    if(clean){s.retired=true;s.listeners.clear();s.terminationAttempted=false;s.ctl='exited';s.status='exited';this.#sessions.delete(s.id);return undefined}
     else throw cleanupError('原生记录仍保留，未确认可以回收')
   }
-  /** Reap a terminal that the native backend has reported as normally exited. */
-  async releaseExited(id:string){return this.reconcileExit(this.require(id))}
-  private async reconcileExit(s:Session){
+  /** Verify a reported normal exit, or a teardown whose confirmation is still
+   * unknown. Does not repeat an unproven termination for a reused PID. */
+  async releaseExited(id:string){
+    const s=this.require(id)
     if(s.retired)throw cleanupError('该终端已确认回收')
-    if(s.status==='cleaning')throw cleanupError('其他退出清理尚未结束，待原生核实')
-    if(!s.nativeExit||s.terminationAttempted)throw cleanupError('正常退出尚未进入可确认的回收状态，待原生核实')
-    s.ctl='cleaning';s.terminationAttempted=true
-    // An exit notification alone isn't confirmation. A failed callback (or an
-    // exit racing an active termination request) retains the session. The
-    // explicit host callback must perform and verify any OS/native release.
-    let releaseAttempted=false
+    if(s.termination)throw cleanupError('清理确认尚未结束')
+    s.terminating=true
     try{
-      let active=true
-      const confirmation=Promise.resolve().then(()=>{if(active&&this.config.releaseExited)return this.config.releaseExited(s.id,s.pid)})
-      s.ctl='cleaning';s.status='cleaning'
-      s.termination=confirmation
-      void confirmation.catch(()=>{})
-      try{releaseAttempted=true;await confirmation}catch(error){throw cleanupError('未确认已退出终端的回收',error)}
-      finally{active=false}
-      if(s.status!=='cleaning'||!s.nativeExit)throw cleanupError('终端退出或回收确认状态已变化')
-      try{const cleanup=s.releaseConnection;if(cleanup){s.releaseConnection=undefined;cleanup()}}catch(error){if(s.ctl==='cleaning')s.terminationAttempted=true;throw cleanupError('退出监听回收未确认',error)}
-      s.retired=true;s.listeners.clear();s.terminationAttempted=false;s.ctl='exited';this.#sessions.delete(s.id)
-    }finally{if(s.ctl==='cleaning'){s.ctl='exited';if(releaseAttempted)s.status='exited'}s.termination=undefined}
+      if(typeof this.config.releaseExited!=='function')throw cleanupError('未提供已退出终端的原生回收确认器')
+      // Reuse only a backend verification of the owned handle, never a new
+      // numerical PID lookup followed by terminate. The config hook can observe
+      // native exit and release handle resources only after proving teardown.
+      await this.config.releaseExited(s.id,s.pid,s.pty)
+      try{const cleanup=s.releaseConnection;if(cleanup){s.releaseConnection=undefined;cleanup()}}catch(error){
+        const failure=cleanupError('退出监听回收未确认',error)
+        s.ctl='cleaning';s.status='cleaning';s.terminationAttempted=true
+        this.#teardown.set(failure,{session:s,kind:'release-listener'})
+        throw failure
+      }
+      s.retired=true;s.listeners.clear();s.terminationAttempted=false;s.ctl='exited';s.status='exited';this.#sessions.delete(s.id)
+    }catch(error){
+      const failure=error instanceof TerminalCleanupError&&this.#teardown.has(error)?error:cleanupError('尚未确认已退出终端的回收',error)
+      if(!this.#teardown.has(failure))this.#teardown.set(failure,{session:s,kind:'native-exit'})
+      // If the owned native connection reports a real exit during the pending
+      // verification, release can now use an explicit native-exit reconciler.
+      // A failed callback is not evidence that a PID is dead or safe to reuse.
+      s.suspendExit=Boolean(s.termination)
+      s.ctl='cleaning';s.status='cleaning';s.terminationAttempted=true
+      throw failure
+    }finally{s.terminating=false}
   }
   async restartSession(id:string){if(this.require(id).nativeExit)throw cleanupError('普通退出后使用 releaseExited 核实回收，不可绕过');const s=this.require(id);if(s.status==='cleaning')throw new Error('终端仍在清理');const req=s.request;await this.stop(s);return this.createSession(req)}
   async dispose(){
@@ -155,7 +188,6 @@ export class NativeManagementPrototype {
     for(const id of ids){
       const s=this.require(id)
       if(s.termination){errors.push(cleanupError('清理仍在执行'));continue}
-      if(s.status==='cleaning'){errors.push(cleanupError('先前清理未确认'));continue}
       try{await this.stop(this.require(id));this.#sessions.delete(id)}catch(e){errors.push(e)}
     }
     if(errors.length)throw cleanupError('仍有未确认退出或清理中的原生进程',errors)

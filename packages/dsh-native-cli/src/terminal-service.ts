@@ -1,0 +1,178 @@
+/** Remote-only native CLI attachment. It owns no Chat/Agent loop and has no shell runner. */
+import { randomUUID } from 'node:crypto'
+import { Service } from '@deepseek-ai/cordis'
+import { Remote, bindTypertRemote } from '@deepseek-ai/dsh-typert-protocol'
+import { NativeManagementPrototype } from './native-management-proto.ts'
+import { nativePtyAdapter } from './session-lifecycle.ts'
+
+// Wire envelopes are validated at the authenticated gateway; data stays opaque
+// UTF-8 in the session log, outside the model-visible Session surface.
+type SessionRecord = { append(type: string, data: unknown): { seq: number } }
+type AgentLike = { id: string; session: SessionRecord }
+
+/** Attach at most one native terminal to an existing live host Session.
+ *  The managing PTY is separate from the Agent: closing the terminal never
+ *  disposes the Session or deposits terminal keystrokes into a model prompt. */
+export class NativeTerminalService extends Service {
+  static inject = ['agents', 'typert']
+  readonly typertRemote: ReturnType<typeof bindTypertRemote<this>>
+  readonly terminals: NativeManagementPrototype
+  // Ownership is instance-bound. A disposed/replaced Agent does not regain
+  // access to a process merely because a new Agent has the same persistent ID.
+  readonly #owners = new Map<string, { id: string; agent: AgentLike }>()
+
+  constructor(ctx: any, config: {ringBytes?: number; maxSessions?: number; graceMs?: number} = {}) {
+    super(ctx, 'nativeTerminals')
+    this.terminals = new NativeManagementPrototype(nativePtyAdapter, config)
+    // The gateway requires a visible binding backed by this Service instance.
+    // Its SRC JSON wire is not a client-reflectable JSON schema.
+    this.typertRemote = bindTypertRemote(this, 'nativeTerminals', { namespace: 'nativeTerminals' })
+    ctx.effect(() => () => this.terminals.dispose(), 'native terminal process cleanup')
+    ctx.on('agent/created', ({ agent }: { agent: AgentLike }) => {
+      if (ctx.agents.get(agent.id) === agent) this.#publish(agent)
+    })
+    ctx.on('agent/disposed', ({ agent }: { agent: AgentLike }) => {
+      const owned = this.#owners.get(agent.id)
+      if (!owned || owned.agent !== agent) return
+      if (ctx.agents.get(agent.id) !== undefined) return
+      // No calls are accepted for this disposed instance. Keep its record
+      // while cleanup is in flight or uncertain; release only on confirmed close.
+      void this.terminals.closeSession(owned.id).then(() => {
+        if (this.#owners.get(agent.id) === owned) this.#owners.delete(agent.id)
+      }, (error) => console.error('原生终端在会话退出后未能确认回收，保留记录', error))
+    })
+  }
+
+  #publish(agent: AgentLike): void {
+    const owned = this.#owners.get(agent.id)
+    if (!owned || owned.agent !== agent) return
+    agent.session.append('plugin:native-cli/terminal', { terminalId: owned.id })
+  }
+
+  #liveOwner(request: { sessionId: string; id: string }): { agent: AgentLike; pid: string } {
+    if (typeof request.sessionId !== 'string' || typeof request.id !== 'string') throw new Error('终端会话标识无效')
+    const owned = this.#owners.get(request.sessionId)
+    if (!owned || owned.id !== request.id) throw new Error('终端不属于当前会话')
+    if (this.ctx.agents.get(request.sessionId) !== owned.agent) throw new Error('终端不属于当前实时会话')
+    return { agent: owned.agent, pid: request.sessionId }
+  }
+
+  @Remote('list')
+  list(request: { sessionId?: string } = {}) {
+    if (request.sessionId !== undefined && typeof request.sessionId !== 'string') throw new Error('会话标识无效')
+    if (request?.sessionId !== undefined) {
+      const agent: AgentLike | undefined = this.ctx.agents.get(request.sessionId)
+      if (!agent) throw new Error('当前会话不存在')
+      const owned = this.#owners.get(agent.id)
+      if (owned && owned.agent !== agent) throw new Error('旧终端仍关联此会话标识；请在原真实会话中完成回收')
+      const id = owned?.id
+      const row = id ? this.terminals.getSession(id) : undefined
+      return row ? [{ ...row, terminalId: row.id, sessionId: agent.id }] : []
+    }
+    // Only owner-principal calls reach this branch. No arbitrary session or
+    // executable selection: nativeChildren are already-created terminal rows.
+    return this.terminals.listSessions()
+  }
+
+  @Remote('launch')
+  async launch(request: { sessionId: string; preset: 'claude' | 'codex' | 'agy'; cols: number; rows: number }) {
+    const agent: AgentLike | undefined = this.ctx.agents.get(request.sessionId)
+    if (!agent) throw new Error('原生终端必须关联当前存在的真实 Host 会话')
+    const existing = this.#owners.get(agent.id)
+    if (existing) throw new Error(existing.agent === agent ? '此会话已关联一个原生终端，请先关闭原终端' : '旧会话的终端尚需确认回收')
+    const cwd = agent.session?.['header']?.cwd
+    if (typeof cwd !== 'string') throw new Error('会话尚未指定项目目录，不能启动CLI')
+    // This is deliberately a terminal attachment, not an Agent preset route:
+    // Claude/Codex/Agy own their loops and tools.
+    if (request.preset !== 'claude' && request.preset !== 'codex' && request.preset !== 'agy') throw new Error('请选择 Claude / Codex / Agy')
+    if (!Number.isInteger(request.cols) || !Number.isInteger(request.rows) || request.cols < 1 || request.rows < 1 || request.cols > 4096 || request.rows > 4096) throw new Error('终端尺寸无效')
+    const row = await this.terminals.createSession({ preset: request.preset, cwd, cols: request.cols, rows: request.rows })
+    if (!row) throw new Error('宿主没有返回原生终端记录')
+    const owned = { id: row.id, agent }
+    this.#owners.set(agent.id, owned)
+    try {
+      agent.session.append('plugin:native-cli/terminal', { terminalId: row.id })
+    } catch (error) {
+      try {
+        await this.terminals.closeSession(row.id)
+        if (this.#owners.get(agent.id) === owned) this.#owners.delete(agent.id)
+      } catch (cleanupError) {
+        console.error('关联会话失败后未能确认原生终端回收', cleanupError)
+      }
+      throw error
+    }
+    // A launcher can create an already-dead process. Never let a client
+    // interpret a newly created shell as a healthy running CLI.
+    const state = this.terminals.getSession(row.id)
+    if (!state) throw new Error('终端已创建但无法读取进程状态，保留记录等待确认')
+    if (state.status === 'cleaning') throw new Error('原生终端已退出或正在等待清理确认，暂不能输入')
+    return { terminal: { ...state, terminalId: state.id, sessionId: agent.id } }
+  }
+
+  @Remote('input')
+  input(request: { sessionId: string; id: string; text: string }) {
+    // SRC JSON cannot carry Uint8Array. Use explicit Unicode text at the
+    // browser boundary; another codec for raw bytes requires its own adapter.
+    if (typeof request.text !== 'string') throw new Error('终端输入无效')
+    this.#liveOwner(request)
+    this.terminals.write(request.id, Buffer.from(request.text, 'utf8'))
+  }
+
+  @Remote('resize')
+  resize(request: { sessionId: string; id: string; cols: number; rows: number }) {
+    if (!Number.isInteger(request.cols) || !Number.isInteger(request.rows) || request.cols < 1 || request.rows < 1 || request.cols > 4096 || request.rows > 4096) throw new Error('终端尺寸无效')
+    this.#liveOwner(request)
+    this.terminals.resize(request.id, request.cols, request.rows)
+  }
+
+  @Remote({ name: 'stream', mode: 'stream' })
+  async *stream(request: { sessionId: string; id: string }) {
+    // Gateway reads the cancellation signal from ctx.invocation, not the
+    // business argument list. An optional parameter would still be reflected
+    // as a required SRC JSON argument by the real gateway.
+    const signal: AbortSignal | undefined = this.ctx.invocation?.signal
+    const id = request.id
+    this.#liveOwner(request)
+    // Opening confirms subscription is installed before returning any gap.
+    let queue: ({ type: 'ready'; id: string; snapshotBytes: number } | { type: 'chunk'; id: string; b64: string } | { type: 'exit'; id: string; exitCode: number | null })[] = []
+    let wake: (() => void) | undefined
+    let closed = false
+    let detach: (() => void) | undefined
+    const send = (item: typeof queue[number]) => { queue.push(item); wake?.(); wake = undefined }
+    try {
+      const history = this.terminals.replay(id)
+      queue.push({ type: 'ready', id, snapshotBytes: history.length })
+      if (history.length) send({ type: 'chunk', id, b64: Buffer.from(history).toString('base64') })
+      detach = this.terminals.subscribe(id, event => {
+        if (event.type === 'output') send({ type: 'chunk', id, b64: Buffer.from(event.bytes).toString('base64') })
+        else send({ type: 'exit', id, exitCode: event.exitCode })
+      })
+      for (;;) {
+        while (queue.length) yield queue.shift()!
+        if (closed || signal?.aborted) return
+        await new Promise<void>(resolve => { wake = resolve; signal?.addEventListener('abort', resolve, { once: true }) })
+      }
+    } finally {
+      closed = true
+      detach?.()
+      queue = []
+    }
+  }
+
+  @Remote('close')
+  async close(request: { sessionId: string; id: string }) {
+    const { pid: owner, agent } = this.#liveOwner(request)
+    // Retain ownership on a rejected confirmation. Expose the error instead of
+    // detaching the shell and silently losing the outstanding cleanup record.
+    const result = await this.terminals.closeSession(request.id)
+    if (typeof result?.exitCode !== 'number' && result?.exitCode !== null) throw new Error('宿主未返回终端回收结果')
+    if (this.terminals.getSession(request.id)) throw new Error('宿主尚未确认终端回收')
+    if (this.#owners.get(owner)?.agent === agent) this.#owners.delete(owner)
+    return { exitCode: result.exitCode }
+  }
+}
+
+
+// Export only the explicitly listed methods to the real DSH Gateway. The
+// invoking owner or a restricted call policy is checked before these methods;
+// `id` must then match a native process already owned by a live Session.
