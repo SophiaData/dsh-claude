@@ -58,7 +58,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm install --frozen-lockfile --ignore-scripts --config.minimumReleaseAge=0
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           pnpm test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -66,6 +66,7 @@ jobs:
       - name: Check foundation package
         if: runner.os != 'Windows'
         run: |
+          pnpm install --frozen-lockfile --ignore-scripts --config.minimumReleaseAge=0
           pnpm test
           pnpm exec vitest run --reporter=verbose --reporter=junit --outputFile=terminal-junit.xml
       - name: Upload terminal test evidence
