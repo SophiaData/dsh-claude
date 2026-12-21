@@ -68,7 +68,7 @@ export function nativeClientContribution(create = z) {
 
 /** Must be composed with an authenticated Client Connection. */
 export function nativeDesktopTransport(remote) {
-  if (!['list', 'launch', 'input', 'close', 'stream'].every(method => typeof remote?.[method] === 'function')) {
+  if (!['list', 'launch', 'input', 'resize', 'close', 'stream'].every(method => typeof remote?.[method] === 'function')) {
     throw new Error('真实终端 Remote 未挂载，不能启动或操作终端')
   }
 }
