@@ -144,10 +144,16 @@ export class NativeManagementPrototype {
   }
   /** Verify a reported normal exit, or a teardown whose confirmation is still
    * unknown. Does not repeat an unproven termination for a reused PID. */
-  async releaseExited(id:string){
-    const s=this.require(id)
-    if(s.retired)throw cleanupError('该终端已确认回收')
-    if(s.termination)throw cleanupError('清理确认尚未结束')
+  releaseExited(id:string):Promise<void>{
+    try{
+      const s=this.require(id)
+      if(s.retired)throw cleanupError('该终端已确认回收')
+      if(s.termination)throw cleanupError('清理确认尚未结束')
+      const confirmation=this.confirmExit(s)
+      return confirmation
+    }catch(error){return Promise.reject(error)}
+  }
+  private async confirmExit(s:Session){
     s.terminating=true
     try{
       if(typeof this.config.releaseExited!=='function')throw cleanupError('未提供已退出终端的原生回收确认器')
