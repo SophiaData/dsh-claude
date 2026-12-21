@@ -21,6 +21,7 @@ type TeardownKind='terminate'|'native-exit'|'release-listener'
 /** A nonzero logical ConPTY pid is a broker, not reliable termination proof. */
 export class NativeManagementPrototype {
   readonly #sessions=new Map<string,Session>()
+  readonly #uncertainRelease=new Set<Session>()
   readonly #teardown=new WeakMap<TerminalCleanupError,{session:Session;kind:TeardownKind}>()
   readonly adapter:PtyAdapter
   readonly config:{ringBytes?:number;maxSessions?:number;graceMs?:number;releaseExited?:(sessionId:string,pid:number,pty:PtyLike)=>Promise<void>;env?:Record<string,string>;codexPath?:string;claudePath?:string;agyPath?:string;presetOverride?:Partial<Record<Preset,import('./presets.ts').Preset>>}
@@ -28,9 +29,9 @@ export class NativeManagementPrototype {
     if(!Number.isSafeInteger(config.maxSessions??12)||(config.maxSessions??12)<1||!Number.isSafeInteger(config.ringBytes??262144)||(config.ringBytes??262144)<1||!Number.isSafeInteger(config.graceMs??1500)||(config.graceMs??1500)<0)throw new RangeError('invalid terminal limits')
   }
   listSessions(){return [...this.#sessions.values()].filter(s=>!s.retired).map(s=>this.current(s))}
-  // Terminal status is native liveness, not cleanup progress. Preserve a
-  // failed/ongoing cleanup even though the native connection reports exit.
-  private current(s:Session):SessionRow{const status=s.ctl==='cleaning'||s.terminating?'cleaning':s.nativeExit?'exited':s.status;if(!s.nativeExit&&Number.isSafeInteger(s.pty.pid)&&s.pty.pid>0)s.pid=s.pty.pid;return {id:s.id,preset:s.preset,cwd:s.cwd,cols:s.cols,rows:s.rows,pid:s.pid,status,exitCode:s.exitCode,startedAt:s.startedAt}}
+  // An observed exit is always an exit fact. Cleanup progress/evidence lives
+  // separately and must not hide it; release confirmation owns retiring it.
+  private current(s:Session):SessionRow{const status=s.nativeExit?'exited':s.terminating?'cleaning':s.status;if(!s.nativeExit&&Number.isSafeInteger(s.pty.pid)&&s.pty.pid>0)s.pid=s.pty.pid;return {id:s.id,preset:s.preset,cwd:s.cwd,cols:s.cols,rows:s.rows,pid:s.pid,status,exitCode:s.exitCode,startedAt:s.startedAt}}
   getSession(id:string){const s=this.#sessions.get(id);return s&&!s.retired?this.current(s):undefined}
 
   replay(id:string){return this.require(id).ring.snapshot()}
@@ -157,9 +158,9 @@ export class NativeManagementPrototype {
     }catch(error){return Promise.reject(error)}
   }
   private async confirmExit(s:Session){
-    if(!s.nativeExit&&s.terminationAttempted)
-      refusal(s,'先前清理未确认，不能以退出通知替代原生释放')
-    if(!s.nativeExit&&s.ctl!=='cleaning')throw cleanupError('尚未观察到原生退出，不能确认释放')
+    const confirmingPriorFailure=this.#uncertainRelease.has(s)
+    if(!s.nativeExit&&(!s.terminationAttempted||confirmingPriorFailure))refusal(s,'尚未观察到原生退出，不能确认释放')
+    if(s.ctl==='exited'&&s.terminationAttempted&&!confirmingPriorFailure)refusal(s,'先前的退出确认尚未完成，不能再次确认回收')
     s.terminating=true
     try{
       if(typeof this.config.releaseExited!=='function')throw cleanupError('未提供已退出终端的原生回收确认器')
@@ -173,15 +174,11 @@ export class NativeManagementPrototype {
         this.#teardown.set(failure,{session:s,kind:'release-listener'})
         throw failure
       }
-      s.retired=true;s.listeners.clear();s.terminationAttempted=false;s.ctl='exited';s.status='exited';this.#sessions.delete(s.id)
+      s.retired=true;this.#uncertainRelease.delete(s);s.listeners.clear();s.terminationAttempted=false;s.ctl='exited';s.status='exited';this.#sessions.delete(s.id)
     }catch(error){
       const failure=error instanceof TerminalCleanupError&&this.#teardown.has(error)?error:cleanupError('尚未确认已退出终端的回收',error)
-      if(!this.#teardown.has(failure))this.#teardown.set(failure,{session:s,kind:'native-exit'})
-      // If the owned native connection reports a real exit during the pending
-      // verification, release can now use an explicit native-exit reconciler.
-      // A failed callback is not evidence that a PID is dead or safe to reuse.
-      s.suspendExit=Boolean(s.termination)
-      s.ctl='cleaning';s.status='cleaning';s.terminationAttempted=true
+      if(!this.#teardown.has(failure)){this.#teardown.set(failure,{session:s,kind:'native-exit'});this.#uncertainRelease.add(s)}
+      s.ctl='cleaning'
       throw failure
     }finally{s.terminating=false}
   }
