@@ -39,7 +39,7 @@ try {
   // call is unavailable, the UI cannot yet reach the candidate over HTTP.
   const info = nativeClientContribution(z)
   const descriptor = info.resolve().methods['nativeTerminals/list']
-  const contributed = root.plugin((fiber) => {
+  const contributed = root.inject(['typert'], (fiber) => {
     const parsed = descriptor.parameters[0]
     const wire = descriptor.parameters.length === 1 && parsed.name === 'request' ? {
       name: 'request', wire: 'request', source: 'json', acceptsUndefined: true, codec: parsed.codec,
