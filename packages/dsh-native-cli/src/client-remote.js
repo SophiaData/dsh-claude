@@ -10,7 +10,8 @@ import { createTypertRemoteInfo } from '@deepseek-ai/dsh-typert-protocol/remote-
 const id = z.string().min(1).max(128)
 const sessionId = z.string().min(1).max(256)
 const text = z.string().max(1048576)
-const col = z.number().int().min(1).max(4096)
+const col = z.number().int().min(2).max(1000)
+const maxRow = z.number().int().min(1).max(500)
 const preset = z.enum(['claude', 'codex', 'agy'])
 const params = (shape) => {
   // Objects on the Host are SRC JSON. Close frontend inputs so a panic or
@@ -30,7 +31,7 @@ const methods = [
   ['list', { sessionId: sessionId.optional() }],
   ['launch', { sessionId, preset, cols: col, rows: col }],
   ['input', { sessionId, id, text }],
-  ['resize', { sessionId, id, cols: col, rows: col }],
+  ['resize', { sessionId, id, cols: col, rows: maxRow }],
   ['stream', { sessionId, id }],
   ['close', { sessionId, id }],
 ]
