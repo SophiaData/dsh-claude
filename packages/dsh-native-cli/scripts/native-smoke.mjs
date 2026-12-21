@@ -63,14 +63,17 @@ async function main(){
   }
   emit('create-returned',{id:row.id,pid:row.pid})
   s=m.getSession(row.id);if(s?.status!=='running'||!(s.pid>0))throw new Error('no native session')
-  const seen=[];unsubscribe=m.subscribe(row.id,e=>{if(e.type==='output')seen.push(Buffer.from(e.bytes))})
+  const seen=[],chunkRecords=[],writes=[],startedAt=Date.now()
+  unsubscribe=m.subscribe(row.id,e=>{if(e.type==='output'){const bytes=Buffer.from(e.bytes);seen.push(bytes);chunkRecords.push({at:Date.now()-startedAt,bytes:bytes.length})}})
   let deadline=Date.now()+7000;while(Date.now()<deadline&&!seen.some(readyMarker))await delay(25)
-  if(!seen.length)throw new Error('no native PTY output');evidence.controls.output={chunks:seen.length,totalBytes:seen.reduce((n,b)=>n+b.length,0)}
+  if(!seen.length)throw new Error('no native PTY output')
+  const received=Buffer.concat(seen)
+  evidence.controls.output={chunks:seen.length,totalBytes:received.length,truncated:received.length>4096,base64:received.subarray(0,4096).toString('base64'),chunkRecords:chunkRecords.slice(0,64)}
   if(!seen.some(readyMarker))throw new Error('native output did not reach ready before timeout; avoid sending into unresolved prompt')
   emit('ready-observed')
-  for(const input of ['a','\r']){await delay(80);m.write(row.id,Buffer.from(input))}
+  for(const input of ['a','\r']){await delay(80);writes.push({at:Date.now()-startedAt,hex:Buffer.from(input).toString('hex')});m.write(row.id,Buffer.from(input))}
   deadline=Date.now()+4000;while(Date.now()<deadline&&!(seen.some(marker)&&/echo=61(?:\r?\n|$)/.test(Buffer.concat(seen).toString('utf8'))&&m.getSession(row.id)?.status==='exited'))await delay(25)
-  const tail=Buffer.concat(seen).toString('utf8');evidence.controls.outputBytes=Buffer.concat(seen).length;evidence.controls.echoCompleted=/echo=61(?:\r?\n|$)/.test(tail);evidence.controls.exitObservation=m.getSession(row.id)?.status??null
+  const final=Buffer.concat(seen),tail=final.toString('utf8');evidence.controls.writes=writes;evidence.controls.output={chunks:seen.length,totalBytes:final.length,truncated:final.length>4096,base64:final.subarray(0,4096).toString('base64'),chunkRecords:chunkRecords.slice(0,64)};evidence.controls.outputBytes=final.length;evidence.controls.echoCompleted=/echo=61(?:\r?\n|$)/.test(tail);evidence.controls.exitObservation=m.getSession(row.id)?.status??null
   emit('stdin-observation',{utf8Bytes:tail.length,echoCompleted:evidence.controls.echoCompleted,exitObservation:evidence.controls.exitObservation})
   if(!/echo=61(?:\r?\n|$)/.test(tail))throw new Error('missing exact stdin echo evidence');evidence.controls.inputAck=true
   emit('exact-input-observed')

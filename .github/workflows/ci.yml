@@ -66,7 +66,7 @@ jobs:
       - name: Run each regression in an isolated process
         shell: pwsh
         run: |
-          $files = @('client-transport','native-exit-delivery','native-service-ownership','panel-state','core','control-contract','native-boundary-probe','adapter-lifecycle','native-subscription-lifetime','cleaning-events','terminal-cleanup','terminal-feedback-order')
+          $files = @('client-transport','native-exit-delivery','panel-state','core','control-contract','native-boundary-probe','adapter-lifecycle','native-subscription-lifetime','cleaning-events','terminal-cleanup','terminal-feedback-order')
           foreach ($test in $files) {
             pnpm exec vitest run "test/$test.test.ts" --reporter=verbose --reporter=junit --outputFile="terminal-$test.xml"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -87,6 +87,9 @@ jobs:
       - name: Probe native Host registration through the real API Gateway (in-memory, no CLI)
         shell: pwsh
         run: node --import ./scripts/register-typescript.mjs scripts/native-host-probe.mjs
+      - name: Probe native service ownership with real Cordis Service methods (synthetic agents and PTYs)
+        shell: pwsh
+        run: node --import ./scripts/register-typescript.mjs scripts/native-service-probe.mjs
       - name: Check native adapter distribution on a fresh independent graph (Windows)
         if: runner.os == 'Windows'
         working-directory: ./
