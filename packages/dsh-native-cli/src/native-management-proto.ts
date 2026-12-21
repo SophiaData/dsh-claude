@@ -119,7 +119,8 @@ export class NativeManagementPrototype {
   async releaseExited(id:string){return this.reconcileExit(this.require(id))}
   private async reconcileExit(s:Session){
     if(s.termination){await s.termination;return}
-    if(s.retired||s.ctl!=='idle'||!s.nativeExit||s.status!=='exited')throw cleanupError('仅可确认已经上报普通退出的终端，待原生核实')
+    if(s.retired)throw cleanupError('该终端已确认回收')
+    if(s.ctl!=='idle'||!s.nativeExit||s.status!=='exited')throw cleanupError('普通退出确认仅接受已上报退出的终端，待原生核实')
     s.ctl='cleaning';s.status='cleaning'
     // An exit notification alone isn't confirmation. A failed callback (or an
     // exit racing an active termination request) retains the session. The
@@ -132,7 +133,7 @@ export class NativeManagementPrototype {
       s.termination=confirmation.then(()=>undefined)
       try{releaseAttempted=true;await confirmation}catch(error){if(!releaseAttempted)throw error;throw cleanupError('未确认已退出终端的回收',error)}
       finally{active=false}
-      if(s.ctl!=='cleaning'||s.terminationAttempted||this.getSession(s.id)?.status!=='exited')throw cleanupError('终端退出或回收确认状态已变化')
+      if(s.ctl!=='cleaning'||s.terminationAttempted||this.getSession(s.id)?.status==='running'){if(s.ctl==='cleaning')s.terminationAttempted=true;throw cleanupError('终端退出或回收确认状态已变化')}
       s.retired=true;s.listeners.clear();this.#sessions.delete(s.id)
     }finally{if(s.ctl==='cleaning'){s.ctl='exited';if(releaseAttempted)s.terminationAttempted=true};s.termination=undefined}
   }
