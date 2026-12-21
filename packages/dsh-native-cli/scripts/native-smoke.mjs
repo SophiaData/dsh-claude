@@ -69,7 +69,9 @@ async function main(){
   emit('ready-observed')
   for(const input of ['a','\r']){await delay(80);m.write(row.id,Buffer.from(input))}
   deadline=Date.now()+4000;while(Date.now()<deadline&&!(seen.some(marker)&&/echo=61(?:\r?\n|$)/.test(Buffer.concat(seen).toString('utf8'))&&m.getSession(row.id)?.status==='exited'))await delay(25)
-  const tail=Buffer.concat(seen).toString('utf8');if(!/echo=61(?:\r?\n|$)/.test(tail))throw new Error('missing exact stdin echo evidence');evidence.controls.inputAck=true
+  const tail=Buffer.concat(seen).toString('utf8');evidence.controls.outputBytes=Buffer.concat(seen).length;evidence.controls.echoCompleted=/echo=61(?:\r?\n|$)/.test(tail);evidence.controls.exitObservation=m.getSession(row.id)?.status??null
+  emit('stdin-observation',{utf8Bytes:tail.length,echoCompleted:evidence.controls.echoCompleted,exitObservation:evidence.controls.exitObservation})
+  if(!/echo=61(?:\r?\n|$)/.test(tail))throw new Error('missing exact stdin echo evidence');evidence.controls.inputAck=true
   emit('exact-input-observed')
   if(m.getSession(row.id)?.status!=='exited'){evidence.controls.cleanup='unconfirmed';throw new Error('process has not reported exit; close may legitimately refuse unconfirmed cleanup')}
   await delay(250);if(m.getSession(row.id)?.status!=='exited')throw new Error('session did not stay exited before explicit release')
