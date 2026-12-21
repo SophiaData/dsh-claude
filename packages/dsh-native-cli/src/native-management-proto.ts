@@ -34,9 +34,9 @@ export class NativeManagementPrototype {
   private current(s:Session):SessionRow{const status=s.nativeExit&&!this.#uncertainRelease.has(s)?'exited':s.terminating||s.status==='cleaning'?'cleaning':s.status;if(!s.nativeExit&&Number.isSafeInteger(s.pty.pid)&&s.pty.pid>0)s.pid=s.pty.pid;return {id:s.id,preset:s.preset,cwd:s.cwd,cols:s.cols,rows:s.rows,pid:s.pid,status,exitCode:s.exitCode,startedAt:s.startedAt}}
   getSession(id:string){const s=this.#sessions.get(id);return s&&!s.retired?this.current(s):undefined}
 
-  replay(id:string){const s=this.require(id);if(s.retired)throw cleanupError('该终端已确认回收');if(s.termination||!s.nativeExit&&s.ctl==='cleaning')throw cleanupError('回收尚未确认，不能回放已退出原生的历史');return s.ring.snapshot()}
+  replay(id:string){const s=this.require(id);if(this.#uncertainRelease.has(s))throw new Error('终端会话不存在');return s.ring.snapshot()}
   /** Cleanup evidence is tracked separately from the native exit fact and viewing history. */
-  hasCleanupFailure(){return [...this.#sessions.values()].some(s=>!s.retired&&(s.ctl==='cleaning'||this.#uncertainRelease.has(s)||s.nativeExit&&s.terminationAttempted&&!s.termination||s.nativeExit&&s.terminating===true))}
+  hasCleanupFailure(){return [...this.#sessions.values()].some(s=>!s.retired&&(s.nativeExit||s.status==='cleaning'||s.ctl==='cleaning'||this.#uncertainRelease.has(s)))}
   async createSession(req:SessionRequest){
     const {request,executable,cwd,env}=this.prepare(req)
     if([...this.#sessions.values()].filter(s=>s.status!=='cleaning').length>=(this.config.maxSessions??12))throw new Error('终端会话已达上限')
