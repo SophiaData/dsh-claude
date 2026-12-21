@@ -7,7 +7,7 @@ const req={preset:'codex' as const,cwd:process.cwd(),cols:80,rows:24}
 function root(){
  const pty=new EventEmitter();let clean=false
  Object.assign(pty,{pid:1234,terminate:()=>new Promise<void>(()=>{}),write(){},resize(){},kill(){},onData(f){pty.on('data',f);return pty},onExit(f){pty.on('exit',f);return {dispose(){pty.off('exit',f)}}},onError(f){pty.on('error',f);return{dispose(){pty.off('error',f)}}}})
- const adapter=nativePtyAdapter({spawn(){return Object.assign(pty,{process:{pid:0}})}})
+ const adapter=nativePtyAdapter({spawn(){return Object.assign(pty,{process:{pid:0}})}},'win32')
  const m=new NativeTerminalManager(adapter,{env:{PATH:process.env.PATH??''},codexPath:process.execPath})
  return {pty,m}
 }
