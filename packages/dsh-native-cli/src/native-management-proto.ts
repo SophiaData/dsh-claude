@@ -136,7 +136,7 @@ export class NativeManagementPrototype {
       if(!s.nativeExit)throw cleanupError('其他清理正在进行，待原生核实')
       let active=true
       const confirmation=Promise.resolve().then(()=>{if(active&&this.config.releaseExited)return this.config.releaseExited(s.id,s.pid)})
-      s.termination=confirmation.then(()=>undefined)
+      s.termination=confirmation.then(()=>undefined,()=>undefined)
       if(s.ctl==='cleaning')s.status='cleaning'
       try{releaseAttempted=true;await confirmation}catch(error){if(!releaseAttempted)throw error;throw cleanupError('未确认已退出终端的回收',error)}
       finally{active=false}
