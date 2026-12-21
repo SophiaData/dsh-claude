@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { Context, Service } from '@deepseek-ai/cordis'
 import { TypertRegistry } from '@deepseek-ai/dsh-typert-registry'
 import TypertGatewayService from '@deepseek-ai/dsh-api-gateway'
+import { installConnection } from '@deepseek-ai/dsh-client-connection/client'
 import { z } from 'zod'
 import { createWebConnectionRpc, nativeClientContribution } from '../src/client-remote.js'
 import { NativeTerminalService } from '../src/terminal-service.ts'
@@ -62,6 +63,39 @@ try {
     console.info('native host probe: real Gateway returned', result.ok, result.ok ? result.value : result.error?.code)
     assert.equal(result.ok, true, 'the candidate list method needs HTTP-usable strict registration')
     assert.deepEqual(result.value, [])
+    // Now run our actual browser declaration through the installed Client.
+    // This is an offline, owner-only fixture, not an authenticated Desktop.
+    const browser = new Context()
+    browser.plugin((fiber) => {
+      fiber.typert.register({
+        package: info.package, face: 'client', schemas: [], model: info.package,
+        invocations: info.descriptors.map((d, index) => ({
+          id: `native-client-probe#${index}`,
+          ...d,
+          parameters: d.parameters.map((parameter) => ({
+            ...parameter, source: 'json', codec: parameter.strictCodec,
+          })),
+        })),
+      })
+      installConnection(fiber, {
+        interactions: 'none',
+        transport: {
+          rpc: {
+            call: (_channel, endpoint, payload, signal) => gateway.invokeRpc(endpoint, payload, signal ?? new AbortController().signal, peer),
+          },
+        },
+      })
+    })
+    await browser.start()
+    stage = 'client-mount'
+    const disposeRemote = await browser.remote.$mount(nativeClientContribution(z))
+    stage = 'client-list'
+    const mounted = await browser.get('remote.nativeTerminals').list({})
+    console.info('native host probe: real Client.list returned', mounted.ok, mounted.ok ? mounted.value : mounted.error?.code)
+    assert.equal(mounted.ok, true)
+    assert.deepEqual(mounted.value, [])
+    await disposeRemote()
+    await browser.stop()
   } finally {
     await contributed.dispose()
   }
