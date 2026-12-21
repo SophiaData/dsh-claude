@@ -84,6 +84,9 @@ jobs:
         run: |
           node --input-type=module -e "import {createRequire} from 'node:module';const req=createRequire(import.meta.url);console.log(process.version);for(const name of ['@deepseek-ai/cordis','@deepseek-ai/dsh-api-gateway','@deepseek-ai/dsh-client-connection','@deepseek-ai/dsh-typert-protocol','@deepseek-ai/dsh-typert-registry']){console.log(name,req(name+'/package.json').version)}"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Probe native Host registration through the real API Gateway (in-memory, no CLI)
+        shell: pwsh
+        run: node --experimental-strip-types scripts/native-host-probe.mjs
       - name: Check native adapter distribution on a fresh independent graph (Windows)
         if: runner.os == 'Windows'
         working-directory: ./
