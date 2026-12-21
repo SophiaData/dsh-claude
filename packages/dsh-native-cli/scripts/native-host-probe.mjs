@@ -30,37 +30,16 @@ try {
   peer = { principal: { kind: 'owner' }, signal: gatewayPeer.signal }
   const directCall = (endpoint, payload) =>
     gateway.invokeRpc(endpoint, payload, new AbortController().signal, peer)
-  stage = 'invoke-unregistered'
-  const unregistered = await directCall('nativeTerminals/list', { args: {} })
-  console.info('native host probe: unregistered RPC result', unregistered.ok, unregistered.ok ? unregistered.value : unregistered.error?.code)
-  assert.equal(unregistered.ok, false)
-  assert.equal(unregistered.error?.code, 'gateway/signature-invalid')
-  // The production service still exports SRC JSON. Install just its existing
-  // list signature (no new business method or authorization shortcut) into this
-  // isolated registry to see what a generated transport must provide. If this
-  // call is unavailable, the UI cannot yet reach the candidate over HTTP.
+  stage = 'invoke-host'
+  // DSH 0.3's Gateway resolves the visible SRC binding itself; the 0.2 probe's
+  // manual host registration is no longer part of the production path.
+  const direct = await directCall('nativeTerminals/list', { args: {} })
+  console.info('native host probe: real Gateway returned', direct.ok, direct.ok ? direct.value : direct.error?.code)
+  assert.equal(direct.ok, true)
+  assert.deepEqual(direct.value, [])
   const info = nativeClientContribution(z)
-  const descriptor = info.resolve().methods['nativeTerminals/list']
-  const contributed = root.inject(['typert'], (fiber) => {
-    const parsed = descriptor.parameters[0]
-    const wire = descriptor.parameters.length === 1 && parsed.name === 'request' ? {
-      name: 'request', wire: 'request', source: 'json', acceptsUndefined: true, codec: parsed.codec,
-    } : undefined
-    if (!wire) throw new Error('native probe: host parameter is not the expected single request object')
-    fiber.typert.register({ package: info.package, face: 'host', model: descriptor, schemas: [],
-      invocations: [{
-        ...descriptor, id: `native-probe#${descriptor.namespace}/${descriptor.method}`,
-        parameters: [wire], result: { mode: 'src-json' },
-      }],
-    })
-  })
-  await contributed
-  stage = 'invoke-registered'
+  stage = 'client-mount'
   try {
-    const result = await directCall('nativeTerminals/list', { args: {} })
-    console.info('native host probe: real Gateway returned', result.ok, result.ok ? result.value : result.error?.code)
-    assert.equal(result.ok, true, 'the candidate list method needs HTTP-usable strict registration')
-    assert.deepEqual(result.value, [])
     // Now run our actual browser declaration through the installed Client.
     // This is an offline, owner-only fixture, not an authenticated Desktop.
     const browserPeer = new AbortController()
@@ -77,18 +56,7 @@ try {
           },
         })
       })
-      await browser.inject(['typert'], (fiber) => fiber.typert.register({
-        package: info.package, face: 'client', schemas: [], model: info.package,
-        invocations: info.descriptors.map((d, index) => ({
-          id: `native-client-probe#${index}`,
-          ...d,
-          parameters: d.parameters.map((parameter) => ({
-            ...parameter, source: 'json', codec: parameter.strictCodec,
-          })),
-        })),
-      }))
       await browser.plugin(gatewayClient)
-      stage = 'client-mount'
       const remoteClient = browser.get('remote')
       if (!remoteClient) throw new Error('native probe: real ClientRemote was not installed')
       const disposeRemote = await remoteClient.$mount(nativeClientContribution(z))
@@ -101,9 +69,7 @@ try {
     } finally {
       await browser.fiber.dispose()
     }
-  } finally {
-    await contributed.dispose()
-  }
+  } finally {}
 } catch (error) {
   console.info('native host probe failed at', stage, error.code ?? error.name, error.message)
   throw error
