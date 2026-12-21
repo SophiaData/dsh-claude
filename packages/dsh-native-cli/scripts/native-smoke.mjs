@@ -13,14 +13,15 @@ const realpath=realpathSync(mkdtempSync(path.join(root,'probe-')))
 const evidence={scope:'Windows ConPTY adapter, isolated console child and fake CLI arguments; no Desktop or installed CLI',controls:{},ok:false}
 const emit=(name,detail)=>console.log('NATIVE_DIAG_STAGE '+name+' '+JSON.stringify(detail??{}))
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms))
-const snapshot=()=>({exports:Object.keys(pty??{}).sort(),alias:pty?.spawn===pty?.fork,terminalPid:pty?.process?.pid,exits,platform:process.platform})
-function save(status){const controls={...evidence.controls,...snapshot()};mkdirSync(reportDir,{recursive:true});writeFileSync(path.join(reportDir,'native-console-evidence.json'),JSON.stringify({...evidence,controls},null,2)+'\n');console.log(JSON.stringify({...evidence,controls}));process.exit(status)}
+let snapshot=()=>({exports:[],platform:process.platform})
+function save(status){const controls={...evidence.controls};mkdirSync(reportDir,{recursive:true});writeFileSync(path.join(reportDir,'native-console-evidence.json'),JSON.stringify({...evidence,controls},null,2)+'\n');console.log(JSON.stringify({...evidence,controls}));process.exit(status)}
 async function main(){
  let row,s,unsubscribe,pty,backend,m,creating=Boolean(process.env.GITHUB_ACTIONS)
  try{
   pty=createRequire(import.meta.url)('node-pty')
   if(typeof pty.spawn!=='function'||typeof pty.fork!=='function'||typeof pty.open!=='function')throw new Error('native fork binding unavailable; do not launch through a partial adapter')
   let exits=0
+  snapshot=()=>({exports:Object.keys(pty??{}).sort(),alias:pty?.spawn===pty?.fork,terminalPid:pty?.process?.pid,exits,platform:process.platform})
   const backend={
    spawn(argv,cwd,env,cols,rows){return pty.fork(argv[0],argv.slice(1),{name:'xterm-256color',cols,rows,cwd,env})},
    async terminate(p,ms){
