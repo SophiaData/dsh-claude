@@ -31,7 +31,7 @@ export class NativeManagementPrototype {
   listSessions(){return [...this.#sessions.values()].filter(s=>!s.retired).map(s=>this.current(s))}
   // An observed exit is always an exit fact. Cleanup progress/evidence lives
   // separately and must not hide it; release confirmation owns retiring it.
-  private current(s:Session):SessionRow{const status=s.nativeExit?'exited':s.terminating?'cleaning':s.status;if(!s.nativeExit&&Number.isSafeInteger(s.pty.pid)&&s.pty.pid>0)s.pid=s.pty.pid;return {id:s.id,preset:s.preset,cwd:s.cwd,cols:s.cols,rows:s.rows,pid:s.pid,status,exitCode:s.exitCode,startedAt:s.startedAt}}
+  private current(s:Session):SessionRow{const status=s.nativeExit&&!s.termination&&s.ctl!=='cleaning'?'exited':s.terminating||s.status==='cleaning'?'cleaning':s.status;if(!s.nativeExit&&Number.isSafeInteger(s.pty.pid)&&s.pty.pid>0)s.pid=s.pty.pid;return {id:s.id,preset:s.preset,cwd:s.cwd,cols:s.cols,rows:s.rows,pid:s.pid,status,exitCode:s.exitCode,startedAt:s.startedAt}}
   getSession(id:string){const s=this.#sessions.get(id);return s&&!s.retired?this.current(s):undefined}
 
   replay(id:string){return this.require(id).ring.snapshot()}
@@ -180,7 +180,7 @@ export class NativeManagementPrototype {
       const failure=error instanceof TerminalCleanupError&&this.#teardown.has(error)?error:cleanupError('尚未确认已退出终端的回收',error)
       if(!this.#teardown.has(failure))this.#teardown.set(failure,{session:s,kind:'native-exit'})
       this.#uncertainRelease.add(s)
-      s.ctl='cleaning'
+      s.ctl='cleaning';s.status='cleaning';this.#uncertainRelease.add(s)
       throw failure
     }finally{s.terminating=false}
   }
