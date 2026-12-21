@@ -57,7 +57,7 @@ export function NativeTerminalTab({ sessionId, createNative }) {
   React.useEffect(() => {
     if (!view) return
     void view.refresh()
-    return () => view.dispose()
+    return () => { view.dispose() }
   }, [view])
   return h('div', { 'data-native-cli-page': true, style: { padding: 12 } },
     h(NativeCliDock, { sessionId, createNative, parentView: view, initialOpen: true }))

@@ -100,26 +100,57 @@ export function nativePanelTransport(remote) {
         stream?.dispose?.()
         return () => {}
       }
-      void (async () => {
-        let ended = false
+      let iterator
+      try { iterator = stream[Symbol.asyncIterator]() } catch (error) {
+        onFailure(error)
+        return () => {}
+      }
+      if (!iterator || typeof iterator.next !== 'function') {
+        onFailure(new Error('终端流没有可消费的迭代器'))
+        return () => {}
+      }
+      let released = false
+      let releasing
+      // Consume the iterator we opened, and close that same iterator. The
+      // generated ClientStreamHandle has no handle-level return(): its
+      // iterator.return() (not await dispose(): void) owns teardown.
+      const release = () => {
+        if (released) return releasing
+        released = true
         try {
-          for await (const item of stream) {
+          let result
+          if (typeof iterator.return === 'function') result = iterator.return()
+          else if (typeof stream.return === 'function') result = stream.return()
+          else if (typeof stream.dispose === 'function') result = stream.dispose()
+          releasing = Promise.resolve(result).then(() => undefined)
+        } catch (error) {
+          releasing = Promise.reject(error)
+        }
+        return releasing
+      }
+      void (async () => {
+        let exhausted = false
+        try {
+          for (;;) {
+            const next = await iterator.next()
             if (abort.signal.aborted) break
-            onItem(item)
+            if (next.done) { exhausted = true; released = true; break }
+            onItem(next.value)
+            if (abort.signal.aborted) break
           }
-          ended = true
         } catch (error) { if (!abort.signal.aborted) onFailure(error) } finally {
-          try { await stream.dispose?.() } catch (error) {
-            if (!abort.signal.aborted) onFailure(error)
+          if (!exhausted) {
+            try { await release() } catch (error) {
+              if (!abort.signal.aborted) onFailure(error)
+            }
           }
-          if (ended && !abort.signal.aborted) onFailure(new Error('终端流已结束，未能确认退出或回收'))
+          if (exhausted && !abort.signal.aborted) onFailure(new Error('终端流已结束，未能确认退出或回收'))
         }
       })()
       return () => {
         abort.abort()
         try {
-          const closed = stream.return?.()
-          if (typeof closed?.then === 'function') closed.then(undefined, () => {})
+          release()?.catch(() => {})
         } catch {
           // The caller is already cancelled; do not turn teardown into a
           // healthy exit or an unhandled asynchronous rejection.

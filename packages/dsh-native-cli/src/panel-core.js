@@ -38,6 +38,8 @@ export function nativePanelState({ transport, sessionId }) {
   let clearing = false
   let clearPending = false
   let launchPending = false
+  let afterDispose
+  let finishAfterDispose
   const snapshot = { phase: 'idle', text: '', exitCode: null, error: null, snapshotBytes: 0 }
   const listeners = new Set()
   const publish = () => { for (const listener of listeners) listener() }
@@ -94,8 +96,16 @@ export function nativePanelState({ transport, sessionId }) {
         if (disposed) {
           // The request already reached the Host. Cleanup cannot use call():
           // that helper correctly rejects every new operation after unmount.
-          try { await transport.close({ sessionId, id: row.id }) } catch (error) {
-            console.error('原生终端在面板卸载后未能确认回收', error)
+          // Keep the attempt observable until the Host's close result arrives.
+          snapshot.phase = 'clearing'; snapshot.error = null; publish()
+          try {
+            const closed = await transport.close({ sessionId, id: row.id })
+            snapshot.phase = closed?.exitCode === null ? 'unknown' : 'idle'
+            snapshot.text = ''
+            publish()
+          } catch (error) {
+            snapshot.phase = 'failed'
+            fail(error)
           }
           return
         }
@@ -136,7 +146,11 @@ export function nativePanelState({ transport, sessionId }) {
         if (!disposed && !clearing && snapshot.phase !== 'exited') snapshot.phase = 'unknown'
         publish()
       } catch (e) { snapshot.phase = 'failed'; fail(e) }
-      finally { launchPending = false }
+      finally {
+        launchPending = false
+        finishAfterDispose?.()
+        finishAfterDispose = undefined
+      }
     },
     async input(text) {
       if (disposed || !active || snapshot.phase !== 'running') return
@@ -168,12 +182,19 @@ export function nativePanelState({ transport, sessionId }) {
       }
     },
     dispose() {
+      if (disposed) return afterDispose ?? Promise.resolve()
       disposed = true
       const stop = stopOutput; stopOutput = undefined
       stop?.()
       listeners.clear()
-      // A Host may need time to confirm its own cleanup. Do not promise
-      // this browser acknowledgement is OS teardown.
+      // Awaiting this only waits for a late launch's Host close attempt. It is
+      // not proof that native teardown finished; inspect phase/error for that
+      // attempt's outcome.
+      if (launchPending) {
+        afterDispose = new Promise(resolve => { finishAfterDispose = resolve })
+        return afterDispose
+      }
+      return Promise.resolve()
     },
   }
 }

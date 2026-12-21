@@ -3,9 +3,11 @@ import { nativePanelState } from '../src/panel-core.js'
 
 function deferred<T>() {
   let resolve!: (value: T) => void
-  const promise = new Promise<T>(r => { resolve = r })
-  return { promise, resolve }
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((r, j) => { resolve = r; reject = j })
+  return { promise, resolve, reject }
 }
+const tick = () => new Promise(resolve => setTimeout(resolve, 0))
 
 describe('native panel lifecycle without a real browser or PTY', () => {
   it('does not start a second terminal while the first launch is pending', async () => {
@@ -41,12 +43,38 @@ describe('native panel lifecycle without a real browser or PTY', () => {
     }
     const panel = nativePanelState({ transport, sessionId: 'session-a' })
     const starting = panel.launch('agy')
-    panel.dispose()
+    const disposed = panel.dispose()
     pending.resolve({ sessionId: 'session-a', terminal: { id: 'late-terminal' } })
-    await starting
+    await Promise.all([starting, disposed])
     expect(close).toHaveBeenCalledTimes(1)
     expect(close).toHaveBeenCalledWith({ sessionId: 'session-a', id: 'late-terminal' })
     expect(transport.stream).not.toHaveBeenCalled()
-    expect(panel.getSnapshot().phase).toBe('starting')
+    expect(panel.getSnapshot().phase).toBe('idle')
+  })
+
+  it('keeps a late Host close observable until it settles and reports its rejection', async () => {
+    const pending = deferred<any>(), closing = deferred<any>()
+    const close = vi.fn(() => closing.promise)
+    const transport = {
+      list: async () => [],
+      launch: vi.fn(() => pending.promise),
+      input: async () => undefined,
+      close,
+      stream: vi.fn(() => () => {}),
+    }
+    const panel = nativePanelState({ transport, sessionId: 'session-a' })
+    const starting = panel.launch('codex')
+    const disposed = panel.dispose()
+    let settled = false
+    void disposed.then(() => { settled = true })
+    pending.resolve({ sessionId: 'session-a', terminal: { id: 'late-terminal' } })
+    await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(1))
+    expect(panel.getSnapshot().phase).toBe('clearing')
+    await tick()
+    expect(settled).toBe(false)
+    closing.reject(new Error('Host refused cleanup'))
+    await Promise.all([starting, disposed])
+    expect(panel.getSnapshot().phase).toBe('failed')
+    expect(panel.getSnapshot().error).toContain('Host refused cleanup')
   })
 })
