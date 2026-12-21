@@ -58,7 +58,7 @@ jobs:
           }
       - name: Install native package dependencies and real SDKs
         working-directory: ./
-        run: pnpm install --dir packages/dsh-native-cli --ignore-scripts --config.minimumReleaseAge=0 --config.minimum-release-age=0 --reporter=append-only
+        run: pnpm install --dir packages/dsh-native-cli --ignore-scripts --no-frozen-lockfile --config.minimumReleaseAge=0 --reporter=append-only
       - name: Typecheck the native transport candidate
         shell: pwsh
         run: pnpm exec tsc --noEmit --pretty false
