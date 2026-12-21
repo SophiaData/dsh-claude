@@ -105,7 +105,14 @@ jobs:
         shell: pwsh
         env:
           NATIVE_SMOKE_CONSOLE: ci
-        run: node --experimental-strip-types scripts/native-smoke.mjs
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          $watch = [Diagnostics.Stopwatch]::StartNew()
+          & node --experimental-strip-types scripts/native-smoke.mjs
+          $rc = $LASTEXITCODE
+          Write-Output "Native smoke returned $rc after $($watch.Elapsed.TotalSeconds)s"
+          if ($rc -ne 0) { exit $rc }
       - name: Upload terminal test evidence
         if: always()
         uses: actions/upload-artifact@v4
