@@ -19,6 +19,7 @@ async function main(){
  try{
   pty=createRequire(import.meta.url)('node-pty');backend=nativePtyAdapter(pty,'win32')
   emit('load',{exports:Object.keys(pty).sort(),platform:process.platform})
+  const readyMarker=chunk=>Buffer.from(chunk).toString('utf8').includes('ready')
   const marker=chunk=>Buffer.from(chunk).toString('utf8').includes('echo=')&&!(/[\u0000-\u0008]/.test(Buffer.from(chunk).toString('utf8').split('echo=').at(-1)))
   const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms))
   m=new NativeTerminalManager(backend,{claudePath:process.execPath,codexPath:process.execPath,agyPath:process.execPath,graceMs:6000,
@@ -39,9 +40,9 @@ async function main(){
   emit('create-returned',{id:row.id,pid:row.pid})
   s=m.getSession(row.id);if(s?.status!=='running'||!(s.pid>0))throw new Error('no native session')
   const seen=[];unsubscribe=m.subscribe(row.id,e=>{if(e.type==='output')seen.push(Buffer.from(e.bytes))})
-  let deadline=Date.now()+7000;while(Date.now()<deadline&&!seen.some(marker))await delay(25)
+  let deadline=Date.now()+7000;while(Date.now()<deadline&&!seen.some(readyMarker))await delay(25)
   if(!seen.length)throw new Error('no native PTY output');evidence.controls.output={chunks:seen.length,totalBytes:seen.reduce((n,b)=>n+b.length,0)}
-  if(!seen.some(marker))throw new Error('native output did not reach ready before timeout; avoid sending into unresolved prompt')
+  if(!seen.some(readyMarker))throw new Error('native output did not reach ready before timeout; avoid sending into unresolved prompt')
   emit('ready-observed')
   for(const input of ['a','\r']){await delay(80);m.write(row.id,Buffer.from(input))}
   deadline=Date.now()+4000;while(Date.now()<deadline&&!(seen.some(marker)&&m.getSession(row.id)?.status==='exited'))await delay(25)
