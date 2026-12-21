@@ -10,6 +10,8 @@ import {nativePtyAdapter} from '../src/session-lifecycle.ts'
 if(process.platform!=='win32'||process.env.NATIVE_SMOKE_CONSOLE!=='ci')throw new Error('explicit Windows CI-only console smoke required')
 if(!process.env.RUNNER_TEMP)throw new Error('requires the ephemeral CI runner directory')
 const root=path.join(process.env.RUNNER_TEMP,'native-console-probe');const reportDir=path.join(root,'report')
+if(!process.env.GITHUB_ACTIONS&&process.env.NATIVE_SMOKE_LOCAL_CONFIRMED!=='only-isolated-console')throw new Error('explicit confirmation required')
+mkdirSync(root,{recursive:true})
 const dir=realpathSync(mkdtempSync(path.join(root,'probe-'))),req=createRequire(import.meta.url)
 const pty=req('node-pty'),backend=nativePtyAdapter(pty,'win32'),m=new NativeTerminalManager(backend,{
  claudePath:process.execPath,codexPath:process.execPath,agyPath:process.execPath,graceMs:6000,
