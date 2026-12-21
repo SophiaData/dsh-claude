@@ -102,7 +102,7 @@ export class NativeManagementPrototype {
     if(s.retired)return
     if(s.termination){await s.termination;return}
     if(s.terminationAttempted){s.status='cleaning';throw cleanupError('先前清理未确认')}
-    if(s.status==='cleaning'||s.terminationAttempted){s.ctl='exited';s.terminationAttempted=true;throw cleanupError('普通退出事件不能替代 native process 回收确认')}
+    if(s.nativeExit){s.ctl='exited';s.terminationAttempted=true;throw cleanupError('普通退出事件不能替代 native process 回收确认')}
     s.ctl='cleaning'
     // A rejected attempt clears its wait before releasing callers.
     s.status='cleaning';s.terminationAttempted=true
