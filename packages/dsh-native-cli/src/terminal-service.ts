@@ -21,9 +21,14 @@ export class NativeTerminalService extends Service {
   // access to a process merely because a new Agent has the same persistent ID.
   readonly #owners = new Map<string, { id: string; agent: AgentLike }>()
 
-  constructor(ctx: any, config: {ringBytes?: number; maxSessions?: number; graceMs?: number} = {}) {
+  constructor(ctx: any, config: {
+    ringBytes?: number; maxSessions?: number; graceMs?: number
+    backend?: Parameters<typeof NativeManagementPrototype>[0]
+    releaseExited?: NonNullable<ConstructorParameters<typeof NativeManagementPrototype>[1]['releaseExited']>
+  } = {}) {
     super(ctx, 'nativeTerminals')
-    this.terminals = new NativeManagementPrototype(nativePtyAdapter, config)
+    const { backend, ...limits } = config
+    this.terminals = new NativeManagementPrototype(backend ?? nativePtyAdapter, limits)
     // The gateway requires a visible binding backed by this Service instance.
     // Its SRC JSON wire is not a client-reflectable JSON schema.
     this.typertRemote = bindTypertRemote(this, 'nativeTerminals', { namespace: 'nativeTerminals' })
@@ -37,9 +42,18 @@ export class NativeTerminalService extends Service {
       if (ctx.agents.get(agent.id) !== undefined) return
       // No calls are accepted for this disposed instance. Keep its record
       // while cleanup is in flight or uncertain; release only on confirmed close.
-      void this.terminals.closeSession(owned.id).then(() => {
-        if (this.#owners.get(agent.id) === owned) this.#owners.delete(agent.id)
-      }, (error) => console.error('原生终端在会话退出后未能确认回收，保留记录', error))
+      const stop = async () => {
+        // A reported normal exit requires the backend's explicit verification.
+        // No calls to closeSession here: the adapter contract forbids treating
+        // that report itself as permission to terminate again.
+        if (this.terminals.getSession(owned.id)?.status === 'exited') {
+          await this.terminals.releaseExited(owned.id)
+        } else {
+          await this.terminals.closeSession(owned.id)
+        }
+        if (this.#owners.get(agent.id) === owned && !this.terminals.getSession(owned.id)) this.#owners.delete(agent.id)
+      }
+      void stop().catch(error => console.error('原生终端在会话退出后未能确认回收，保留记录', error))
     })
   }
 
@@ -136,9 +150,13 @@ export class NativeTerminalService extends Service {
     // Opening confirms subscription is installed before returning any gap.
     let queue: ({ type: 'ready'; id: string; snapshotBytes: number } | { type: 'chunk'; id: string; b64: string } | { type: 'exit'; id: string; exitCode: number | null })[] = []
     let wake: (() => void) | undefined
+    let onAbort: (() => void) | undefined
     let closed = false
     let detach: (() => void) | undefined
-    const send = (item: typeof queue[number]) => { queue.push(item); wake?.(); wake = undefined }
+    const send = (item: typeof queue[number]) => {
+      if (closed) return
+      queue.push(item); wake?.(); wake = undefined
+    }
     try {
       const history = this.terminals.replay(id)
       queue.push({ type: 'ready', id, snapshotBytes: history.length })
@@ -148,13 +166,24 @@ export class NativeTerminalService extends Service {
         else send({ type: 'exit', id, exitCode: event.exitCode })
       })
       for (;;) {
+        if (closed || signal?.aborted) return
         while (queue.length) yield queue.shift()!
         if (closed || signal?.aborted) return
-        await new Promise<void>(resolve => { wake = resolve; signal?.addEventListener('abort', resolve, { once: true }) })
+        await new Promise<void>(resolve => {
+          wake = resolve
+          onAbort = () => { wake = undefined; resolve() }
+          signal?.addEventListener('abort', onAbort, { once: true })
+          if (signal?.aborted) onAbort()
+        }).finally(() => {
+          if (signal && onAbort) signal.removeEventListener('abort', onAbort)
+          wake = undefined; onAbort = undefined
+        })
       }
     } finally {
       closed = true
       detach?.()
+      wake?.()
+      if (signal && onAbort) signal.removeEventListener('abort', onAbort)
       queue = []
     }
   }
