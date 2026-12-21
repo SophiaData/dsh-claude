@@ -83,13 +83,12 @@ jobs:
         run: |
           node --input-type=module -e "import {createRequire} from 'node:module';const req=createRequire(import.meta.url);console.log(process.version);for(const name of ['@deepseek-ai/cordis','@deepseek-ai/dsh-api-gateway','@deepseek-ai/dsh-client-connection','@deepseek-ai/dsh-typert-protocol','@deepseek-ai/dsh-typert-registry']){console.log(name,req(name+'/package.json').version)}"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Real ConPTY input and cleanup check (Windows only, isolated console)
+      - name: Real ConPTY input and cleanup check (Windows only, isolated console; native prebuild required)
         if: runner.os == 'Windows'
         shell: pwsh
         env:
           NATIVE_SMOKE_CONSOLE: ci
         run: node --experimental-strip-types scripts/native-smoke.mjs
-        continue-on-error: true
       - name: Upload terminal test evidence
         if: always()
         uses: actions/upload-artifact@v4
