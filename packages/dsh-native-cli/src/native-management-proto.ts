@@ -36,7 +36,7 @@ export class NativeManagementPrototype {
 
   replay(id:string){return this.require(id).ring.snapshot()}
   /** Cleanup evidence is tracked separately from the native exit fact and viewing history. */
-  hasCleanupFailure(){return [...this.#sessions.values()].some(s=>!s.retired&&(s.terminationAttempted&&!s.terminating||s.nativeExit&&s.terminating===true))}
+  hasCleanupFailure(){return [...this.#sessions.values()].some(s=>!s.retired&&(s.terminationAttempted&&!s.terminating||s.nativeExit&&s.terminationAttempted&&!s.termination||s.nativeExit&&s.terminating===true))}
   async createSession(req:SessionRequest){
     const {request,executable,cwd,env}=this.prepare(req)
     if([...this.#sessions.values()].filter(s=>s.status!=='cleaning').length>=(this.config.maxSessions??12))throw new Error('终端会话已达上限')
