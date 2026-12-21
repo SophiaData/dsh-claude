@@ -64,11 +64,11 @@ export class NativeManagementPrototype {
         // The exit is still an observed event even while the control waits
         // for its promise or acknowledgement. Never let it become a success.
         if(!s.nativeExit){s.nativeExit=true;s.exitCode=exitCode??null}
-        // Do not clear the cleanup-failure evidence here. An independent
-        // release may still be pending, but callers will reject another one.
-        if(!s.termination){s.status='exited'}
+        // Record the observed fact without a fresh exit notification while
+        // a termination attempt owns the observation lifecycle.
+        if(s.termination)return
+        s.status='exited'
         for(const f of s.listeners)f({type:'exit',exitCode:s.exitCode})
-        return
       })
       if(typeof exitRegistration!=='object'||exitRegistration===null||typeof (exitRegistration as {dispose?:unknown}).dispose!=='function')return this.current(s)
       s.releaseConnection=()=>(exitRegistration as {dispose():void}).dispose()

@@ -3,25 +3,31 @@ import React from 'react'
 import { presets } from './panel-core.js'
 
 const h = React.createElement
+const noSubscribe = () => () => {}
+const noSnapshot = () => null
 
-/** Mounting the panel is opt-in; it never runs a CLI on conversation open.
- *  `useNative` is a client composition dependency, not a model-chat command. */
-export function NativeCliDock({ sessionId, useNative, createNative, parentView, initialOpen = false }) {
+/** The view owns its subscription. A parent does not have to inject a hook. */
+function useTerminalView(view) {
+  return React.useSyncExternalStore(
+    view ? view.subscribe : noSubscribe,
+    view ? view.getSnapshot : noSnapshot,
+  )
+}
+
+/** Mounting the panel is opt-in; it never runs a CLI on conversation open. */
+export function NativeCliDock({ sessionId, createNative, parentView, initialOpen = false }) {
   const [open, setOpen] = React.useState(initialOpen)
-  const [view, setView] = React.useState(null)
+  const [ownedView, setOwnedView] = React.useState(null)
   const [draft, setDraft] = React.useState('')
-  // Rerender when the shared snapshot updates. The injected selector also
-  // survives client host remounts without leaking a second native terminal.
-  const state = view && useNative ? useNative(view) : null
+  const view = parentView ?? ownedView
+  const state = useTerminalView(view)
   React.useEffect(() => {
-    if (!createNative || parentView || !useNative || !open || !sessionId) return
+    if (!createNative || parentView || !open || !sessionId) return
     const panel = createNative(sessionId)
-    const unsubscribe = panel.subscribe(() => setView(panel))
-    setView(panel)
+    setOwnedView(panel)
     void panel.refresh()
     return () => {
-      unsubscribe()
-      setView(current => current === panel ? null : current)
+      setOwnedView(current => current === panel ? null : current)
       panel.dispose()
     }
   }, [open, sessionId, createNative, parentView])
@@ -44,29 +50,17 @@ export function NativeCliDock({ sessionId, useNative, createNative, parentView, 
   )
 }
 
-/** An independent right-side tab, not the existing shell terminal or Chat.
- *  Native Tabs are opened explicitly by the user through the real UI service.
- *  Node-only build output may re-export this with a real React runtime.
- */
+/** An independent right-side tab, not the existing shell terminal or Chat. */
 export const NATIVE_PAGE_ID = 'native-cli.terminal'
-export function NativeTerminalTab({ sessionId, useNative, createNative }) {
-  // Only React/Vite exposes window.document. The real browser resolves this
-  // dependency through the product's client module graph, not a node global.
+export function NativeTerminalTab({ sessionId, createNative }) {
   const view = React.useMemo(() => createNative ? createNative(sessionId) : null, [sessionId, createNative])
   React.useEffect(() => {
     if (!view) return
     void view.refresh()
     return () => view.dispose()
   }, [view])
-  const output = view && useNative ? useNative(view) : null
   return h('div', { 'data-native-cli-page': true, style: { padding: 12 } },
-    !output && h('p', { role: 'status' }, '正在连接终端面板'),
-    output && h('div', null,
-      h('p', { role: 'status' }, output.error ?? ({ idle: '未启动', starting: '正在启动', clearing: '正在等待宿主确认进程回收', running: '原生终端运行中', exited: `CLI 已退出：${output.exitCode ?? '未知'}`, failed: '操作未完成或失败，确认后方可重新操作' }[output.phase] ?? output.phase)),
-      h('pre', { 'data-native-cli-output': true, style: { whiteSpace: 'pre-wrap', maxHeight: '40vh', overflow: 'auto' } }, output.text || '尚无终端输出'),
-    ),
-    h(NativeCliDock, { sessionId, useNative, parentView: view, initialOpen: true }),
-  )
+    h(NativeCliDock, { sessionId, createNative, parentView: view, initialOpen: true }))
 }
 
 function NativeOutput({ state }) {

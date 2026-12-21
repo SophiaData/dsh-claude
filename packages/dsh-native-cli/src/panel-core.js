@@ -37,6 +37,7 @@ export function nativePanelState({ transport, sessionId }) {
   const decoder = new TextDecoder()
   let clearing = false
   let clearPending = false
+  let launchPending = false
   const snapshot = { phase: 'idle', text: '', exitCode: null, error: null, snapshotBytes: 0 }
   const listeners = new Set()
   const publish = () => { for (const listener of listeners) listener() }
@@ -82,21 +83,23 @@ export function nativePanelState({ transport, sessionId }) {
       } catch (e) { fail(e) }
     },
     async launch(preset) {
-      if (disposed || active) return
+      if (disposed || active || launchPending) return
+      launchPending = true
       try {
         if (!presets.some(p => p.id === preset)) throw new Error('请选择 Claude / Codex / Agy')
         snapshot.phase = 'starting'; snapshot.error = null; publish()
         const result = await call('launch', { preset, cols: 100, rows: 28 })
         const row = result?.terminal
         if (!row?.id || result.sessionId !== sessionId) throw new Error('启动响应无效或不属于当前会话')
-        active = row
         if (disposed) {
-          // A pending launch may complete after unmount. Close it explicitly.
-          try { await call('close', { id: row.id }); active = undefined } catch (error) {
+          // The request already reached the Host. Cleanup cannot use call():
+          // that helper correctly rejects every new operation after unmount.
+          try { await transport.close({ sessionId, id: row.id }) } catch (error) {
             console.error('原生终端在面板卸载后未能确认回收', error)
           }
           return
         }
+        active = row
         let first = true
         stopOutput = transport.stream({ sessionId, id: row.id }, (item) => {
           // A Host stream can end after its client detaches from a terminal:
@@ -133,6 +136,7 @@ export function nativePanelState({ transport, sessionId }) {
         if (!disposed && !clearing && snapshot.phase !== 'exited') snapshot.phase = 'unknown'
         publish()
       } catch (e) { snapshot.phase = 'failed'; fail(e) }
+      finally { launchPending = false }
     },
     async input(text) {
       if (disposed || !active || snapshot.phase !== 'running') return

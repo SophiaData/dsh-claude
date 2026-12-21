@@ -8,12 +8,12 @@ import { nativeClientContribution, nativePanelTransport } from './client-remote.
 // defines the loopback transport for an authenticated disposable preview.
 export const inject = ['slots', 'remote', 'sidebarRightTabs']
 
-export function apply(ctx) {
+export async function apply(ctx) {
   const pageId = '@sophiadata-ai/dsh-native-cli/terminal'
   if (pageId !== NATIVE_PAGE_ID) throw new Error('原生终端页标识不一致')
   const kind = 'native-cli-terminal'
   const keyedSessions = new Map()
-  let transport, permission
+  let transport
   const createView = (sessionId) => {
     const invalidation = new AbortController()
     const source = nativePanelState({ transport: {
@@ -81,11 +81,15 @@ export function apply(ctx) {
       }
     } })
   }
-  const useNative = (view) => {
-    return React.useSyncExternalStore(view.subscribe, view.getSnapshot)
-  }
+  let stopMount
   try {
-    permission = ctx.remote.$mount(nativeClientContribution())
+    // $mount is async and resolves to the exact disposer for this mount.
+    // Do not register controls until the namespace and its transport exist.
+    stopMount = await ctx.remote.$mount(nativeClientContribution())
+    if (ctx.scope?.isActive === false) { await stopMount(); return }
+    const service = ctx.get('remote.nativeTerminals')
+    if (!service) throw new Error('原生终端Remote命名空间不可用')
+    transport = nativePanelTransport(service)
     disposers.push(ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
       name: 'sidebar.right.pane.tab', key: pageId,
       // A real session-scoped inject receives the rendered Session ID.
@@ -95,7 +99,7 @@ export function apply(ctx) {
     }, props => React.createElement(NativeTerminalTab, {
       ...props,
       sessionId: props.nativeSessionId,
-      useNative, createNative,
+      createNative,
     }))))
     disposers.push(ctx.slots.inject('sidebar.right.pane.tab.title', () => ctx.slots.register({
       name: 'sidebar.right.pane.tab.title', key: pageId,
@@ -109,30 +113,22 @@ export function apply(ctx) {
     // `sidebarRight.openTab(kind)` remains available to the guide's chooser.
     // Unmount detaches observations and revokes this mount's leases. Do not
     // detach the shared state controller while another panel still owns it.
-    disposers.push(ctx.effect(() => () => {
+    disposers.push(ctx.effect(() => async () => {
       mountRetired = true
       for (const item of keyedSessions.values()) item.dispose()
       keyedSessions.clear()
-      permission?.then(stop => stop(), () => {}).catch(error => console.error('原生终端Remote回收未确认', error))
+      const stop = stopMount; stopMount = undefined
+      if (stop) await stop()
     }, 'native-cli: drop view leases'))
   } catch (error) {
-    for (const dispose of disposers.reverse()) dispose()
+    mountRetired = true
+    for (const dispose of disposers.splice(0).reverse()) {
+      try { await dispose() } catch (cleanupError) { console.error('原生终端清理挂载资源失败', cleanupError) }
+    }
+    const stop = stopMount; stopMount = undefined
+    if (stop) {
+      try { await stop() } catch (cleanupError) { console.error('原生终端清理Remote挂载失败', cleanupError) }
+    }
     throw error
   }
-  // The public namespace service exists only after remote.$mount resolves.
-  // Keep the UI dependencies in the Host composition; this entry does not
-  // synthesise a fake Connection or alter the principal.
-  void (async () => {
-    try {
-      await permission
-      if (mountRetired || ctx.scope?.isActive === false) return
-      const service = ctx.get('remote.nativeTerminals')
-      if (!service) throw new Error('原生终端Remote命名空间不可用')
-      transport = nativePanelTransport(service)
-    } catch (error) { console.error('原生终端未完成界面挂载', error) }
-  })()
-  return permission.then(stop => {
-    if (mountRetired || ctx.scope?.isActive === false) return stop()
-    disposers.push(stop)
-  }, error => { permission = undefined; throw error })
 }

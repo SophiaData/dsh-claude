@@ -117,7 +117,16 @@ export function nativePanelTransport(remote) {
           if (ended && !abort.signal.aborted) onFailure(new Error('终端流已结束，未能确认退出或回收'))
         }
       })()
-      return () => { abort.abort(); void stream.return?.() }
+      return () => {
+        abort.abort()
+        try {
+          const closed = stream.return?.()
+          if (typeof closed?.then === 'function') closed.then(undefined, () => {})
+        } catch {
+          // The caller is already cancelled; do not turn teardown into a
+          // healthy exit or an unhandled asynchronous rejection.
+        }
+      }
     },
   }
 }
