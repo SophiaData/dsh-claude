@@ -132,7 +132,7 @@ export class NativeManagementPrototype {
       s.termination=confirmation.then(()=>undefined)
       try{releaseAttempted=true;await confirmation}catch(error){if(!releaseAttempted)throw error;throw cleanupError('未确认已退出终端的回收',error)}
       finally{active=false}
-      if(s.ctl!=='cleaning'||s.terminationAttempted||this.getSession(id)?.status!=='exited')throw cleanupError('终端退出或回收确认状态已变化')
+      if(s.ctl!=='cleaning'||s.terminationAttempted||this.getSession(s.id)?.status!=='exited')throw cleanupError('终端退出或回收确认状态已变化')
       s.retired=true;s.listeners.clear();this.#sessions.delete(s.id)
     }finally{if(s.ctl==='cleaning'){s.ctl='exited';if(releaseAttempted)s.terminationAttempted=true};s.termination=undefined}
   }
