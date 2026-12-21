@@ -105,7 +105,6 @@ jobs:
         shell: pwsh
         env:
           NATIVE_SMOKE_CONSOLE: ci
-        shell: pwsh
         timeout-minutes: 3
         run: |
           $watch = [Diagnostics.Stopwatch]::StartNew()
