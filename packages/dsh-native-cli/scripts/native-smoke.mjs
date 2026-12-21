@@ -68,10 +68,11 @@ async function main(){
   if(!seen.some(readyMarker))throw new Error('native output did not reach ready before timeout; avoid sending into unresolved prompt')
   emit('ready-observed')
   for(const input of ['a','\r']){await delay(80);m.write(row.id,Buffer.from(input))}
-  deadline=Date.now()+4000;while(Date.now()<deadline&&!(seen.some(marker)&&m.getSession(row.id)?.status==='exited'))await delay(25)
-  const tail=Buffer.concat(seen).toString('utf8');if(!tail.includes('echo=61'))throw new Error('missing exact stdin echo evidence');evidence.controls.inputAck=true
+  deadline=Date.now()+4000;while(Date.now()<deadline&&!(seen.some(marker)&&/echo=61(?:\r?\n|$)/.test(Buffer.concat(seen).toString('utf8'))&&m.getSession(row.id)?.status==='exited'))await delay(25)
+  const tail=Buffer.concat(seen).toString('utf8');if(!/echo=61(?:\r?\n|$)/.test(tail))throw new Error('missing exact stdin echo evidence');evidence.controls.inputAck=true
   emit('exact-input-observed')
   if(m.getSession(row.id)?.status!=='exited'){evidence.controls.cleanup='unconfirmed';throw new Error('process has not reported exit; close may legitimately refuse unconfirmed cleanup')}
+  await delay(250);if(m.getSession(row.id)?.status!=='exited')throw new Error('session did not stay exited before explicit release')
   emit('exit-reported')
   let closing
   try{closing=m.releaseExited?m.releaseExited(row.id):m.closeSession(row.id)}catch(error){closing=Promise.reject(error)}
