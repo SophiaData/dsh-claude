@@ -145,7 +145,7 @@ export class NativeManagementPrototype {
       s.retired=true;s.listeners.clear();s.terminationAttempted=false;s.ctl='exited';this.#sessions.delete(s.id)
     }finally{if(s.ctl==='cleaning'){s.ctl='exited';if(releaseAttempted)s.status='cleaning'};s.termination=undefined}
   }
-  async restartSession(id:string){const s=this.require(id);if(s.status==='cleaning')throw new Error('终端仍在清理');if(s.nativeExit)throw cleanupError('普通退出后使用 releaseExited 核实回收，不可绕过');const req=s.request;await this.stop(s);return this.createSession(req)}
+  async restartSession(id:string){if(this.require(id).nativeExit)throw cleanupError('普通退出后使用 releaseExited 核实回收，不可绕过');const s=this.require(id);if(s.status==='cleaning')throw new Error('终端仍在清理');const req=s.request;await this.stop(s);return this.createSession(req)}
   async dispose(){
     const errors:unknown[]=[]
     const ids=[...this.#sessions.keys()]
