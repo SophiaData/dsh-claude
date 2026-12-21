@@ -4,7 +4,7 @@ import {mkdirSync,mkdtempSync,realpathSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import path from 'node:path'
 import {NativeTerminalManager} from '../src/terminal-manager.ts'
-import {nativePtyAdapter} from '../src/session-lifecycle.ts'
+import {nativePtyAdapter,waitProcessAbsent} from '../src/session-lifecycle.ts'
 
 if(process.platform!=='win32'||process.env.NATIVE_SMOKE_CONSOLE!=='ci')throw new Error('explicit Windows CI-only console smoke required')
 if(!process.env.RUNNER_TEMP)throw new Error('requires the ephemeral CI runner directory')
@@ -23,7 +23,8 @@ async function main(){
   const marker=chunk=>Buffer.from(chunk).toString('utf8').includes('echo=')&&!(/[\u0000-\u0008]/.test(Buffer.from(chunk).toString('utf8').split('echo=').at(-1)))
   const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms))
   m=new NativeTerminalManager(backend,{claudePath:process.execPath,codexPath:process.execPath,agyPath:process.execPath,graceMs:6000,
-   presetOverride:{claude:{args:['-e','process.stdout.write("ready\\r\\n");process.stdin.on("data",d=>{process.stdout.write("echo="+d.toString("hex")+"\\r\\n");process.exit(0)})']}}})
+   presetOverride:{claude:{args:['-e','process.stdout.write("ready\\r\\n");process.stdin.on("data",d=>{process.stdout.write("echo="+d.toString("hex")+"\\r\\n");process.exit(0)})']}},
+   releaseExited:async(id,pid)=>{evidence.controls.releaseObservation='only-observed-CI-terminal-pid';emit('reap-started',{id,pid});await waitProcessAbsent(pid,1000);let port=null;try{port=pty.open(pid,100,24);await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error('port closed')),1000);port.onExit(()=>{clearTimeout(timer);resolve()});port.onData(()=>{});port.onError(error=>{clearTimeout(timer);reject(error)});port.kill()});port=null;evidence.controls.nativePortRelease='released'}catch(error){evidence.controls.nativePortRelease='unconfirmed';try{port?.kill?.()}catch{};throw error}}})
   emit('init',{manager:true})
   const reqs={claude:{cwd:realpath,cols:80,rows:24},codex:{cwd:realpath,cols:80,rows:24},agy:{cwd:realpath,cols:80,rows:24}}
   let row
@@ -50,7 +51,9 @@ async function main(){
   emit('exact-input-observed')
   if(m.getSession(row.id)?.status!=='exited'){evidence.controls.cleanup='unconfirmed';throw new Error('process has not reported exit; close may legitimately refuse unconfirmed cleanup')}
   emit('exit-reported')
-  try{await m.closeSession(row.id);unsubscribe?.();unsubscribe=undefined;if(m.getSession(row.id))throw new Error('session remained after confirmed close');evidence.controls.cleanup='confirmed';evidence.ok=true}
+  let closing
+  try{closing=m.releaseExited?m.releaseExited(row.id):m.closeSession(row.id)}catch(error){closing=Promise.reject(error)}
+  try{await closing;unsubscribe?.();unsubscribe=undefined;if(m.getSession(row.id))throw new Error('session remained after confirmed close');evidence.controls.cleanup='confirmed';evidence.ok=true}
   catch(error){const retained=m.hasCleanupFailure()&&Boolean(m.getSession(row.id));evidence.controls.cleanup=retained?'unconfirmed-retained':'unexpected-close-failure';evidence.error=String(error?.message??error)}
  }catch(error){evidence.error=String(error?.message??error);if(row&&m.getSession(row.id)){unsubscribe?.();unsubscribe=undefined;evidence.controls.cleanup='requires native inspection';evidence.pid=m.getSession(row.id)?.pid}}
  const watchdog=evidence.error?.startsWith('CI watchdog:')||(creating&&evidence.error)

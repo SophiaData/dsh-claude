@@ -19,7 +19,7 @@ interface Session extends SessionRow{pty:PtyLike;request:SessionRequest;ring:Out
 export class NativeManagementPrototype {
   readonly #sessions=new Map<string,Session>()
   readonly adapter:PtyAdapter
-  readonly config:{ringBytes?:number;maxSessions?:number;graceMs?:number;env?:Record<string,string>;codexPath?:string;claudePath?:string;agyPath?:string;presetOverride?:Partial<Record<Preset,import('./presets.ts').Preset>>}
+  readonly config:{ringBytes?:number;maxSessions?:number;graceMs?:number;releaseExited?:(sessionId:string,pid:number)=>Promise<void>;env?:Record<string,string>;codexPath?:string;claudePath?:string;agyPath?:string;presetOverride?:Partial<Record<Preset,import('./presets.ts').Preset>>}
   constructor(adapter:PtyAdapter,config:NativeManagementPrototype['config']={}){this.config=config;this.adapter=adapter
     if(!Number.isSafeInteger(config.maxSessions??12)||(config.maxSessions??12)<1||!Number.isSafeInteger(config.ringBytes??262144)||(config.ringBytes??262144)<1||!Number.isSafeInteger(config.graceMs??1500)||(config.graceMs??1500)<0)throw new RangeError('invalid terminal limits')
   }
@@ -115,7 +115,27 @@ export class NativeManagementPrototype {
     if(clean){s.retired=true;s.listeners.clear();s.ctl='exited';s.status='exited';this.#sessions.delete(s.id)}
     else throw cleanupError('原生记录仍保留，未确认可以回收')
   }
-  async restartSession(id:string){const s=this.require(id);if(s.status==='cleaning')throw new Error('终端仍在清理');const req=s.request;await this.stop(s);return this.createSession(req)}
+  /** Reap a terminal that the native backend has reported as normally exited. */
+  async releaseExited(id:string){
+    const s=this.require(id)
+    if(s.termination){await s.termination;return}
+    if(s.ctl!=='idle'||!s.nativeExit||s.status!=='exited')throw cleanupError('仅可确认已经上报普通退出的终端，待原生核实')
+    s.ctl='cleaning';s.status='cleaning'
+    // An exit notification alone isn't confirmation. A failed callback (or an
+    // exit racing an active termination request) retains the session. The
+    // explicit host callback must perform and verify any OS/native release.
+    try{
+      if(s.ctl!=='cleaning'||s.terminationAttempted)throw cleanupError('退出与回收状态发生竞争，待原生核实')
+      let active=true
+      const confirmation=Promise.resolve().then(()=>{if(active&&this.config.releaseExited)return this.config.releaseExited(s.id,s.pid)})
+      s.termination=confirmation.then(()=>undefined)
+      try{await confirmation}catch(error){throw cleanupError('未确认已退出终端的回收',error)}
+      finally{active=false}
+      if(s.ctl!=='cleaning'||s.terminationAttempted||this.getSession(id)?.status!=='exited')throw cleanupError('终端退出或回收确认状态已变化')
+      s.retired=true;s.listeners.clear();this.#sessions.delete(s.id)
+    }finally{if(s.ctl==='cleaning')s.ctl='exited';s.termination=undefined}
+  }
+  async restartSession(id:string){const s=this.require(id);if(s.status==='cleaning')throw new Error('终端仍在清理');if(s.nativeExit)throw cleanupError('普通退出后使用 releaseExited 核实回收，不可绕过');const req=s.request;await this.stop(s);return this.createSession(req)}
   async dispose(){
     const errors:unknown[]=[]
     const ids=[...this.#sessions.keys()]
