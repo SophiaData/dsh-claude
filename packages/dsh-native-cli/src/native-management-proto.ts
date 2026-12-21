@@ -115,9 +115,9 @@ export class NativeManagementPrototype {
   private async stop(s:Session){
     if(s.retired)return
     if(s.termination){s.terminationAttempted=true;await s.termination;return}
-    // A native-exit report is a request to verify teardown, not proof. A
-    // recognized prior failure leaves the owned handle reachable for a fresh
-    // bounded confirmation. No second operation can enter while terminating.
+    // Normal exit is not permission to terminate again. Only explicit release
+    // can confirm native cleanup (its callback owns the right backend proof).
+    if(s.nativeExit)refusal(s,'普通退出事件不能替代 native process 回收确认')
     if(s.terminationAttempted)refusal(s,'先前清理未确认')
     s.terminating=true;s.ctl='cleaning'
     // A rejected attempt clears its wait before releasing callers.
@@ -130,16 +130,8 @@ export class NativeManagementPrototype {
     s.termination=pending
     let clean=false
     try{
-      if(s.nativeExit&&typeof this.config.releaseExited==='function'){
-        // The process may already be gone. Verify its backend handle first,
-        // never send a second termination to a reused numeric pid.
-        await this.config.releaseExited(s.id,s.pid,s.pty)
-      }else{
-        // On normal termination a platform-specific proof must come from the
-        // transport's own termination contract. No generic kill return is proof.
-        if(s.nativeExit)throw cleanupError('普通退出事件尚无核对回收手段')
-        await this.adapter.terminate(s.pty,this.config.graceMs??1500)
-      }
+      if(s.nativeExit)throw cleanupError('退出状态改变，已取消终止并等待显式核实回收')
+      await this.adapter.terminate(s.pty,this.config.graceMs??1500)
       clean=true
     }catch(e){
       const failure=cleanupError('未能确认原生进程退出',e)
