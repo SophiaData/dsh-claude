@@ -139,7 +139,7 @@ export class NativeManagementPrototype {
       finally{active=false}
       if(s.ctl!=='cleaning'||s.terminationAttempted||this.getSession(s.id)?.status==='running'){if(s.ctl==='cleaning')s.terminationAttempted=true;throw cleanupError('终端退出或回收确认状态已变化')}
       s.releaseConnection?.();s.releaseConnection=undefined
-      s.retired=true;s.listeners.clear();this.#sessions.delete(s.id)
+      s.retired=true;s.listeners.clear();s.ctl='exited';s.status='exited';this.#sessions.delete(s.id)
     }finally{if(s.ctl==='cleaning'){s.ctl='exited';if(releaseAttempted)s.terminationAttempted=true};s.termination=undefined}
   }
   async restartSession(id:string){const s=this.require(id);if(s.status==='cleaning')throw new Error('终端仍在清理');if(s.nativeExit)throw cleanupError('普通退出后使用 releaseExited 核实回收，不可绕过');const req=s.request;await this.stop(s);return this.createSession(req)}
