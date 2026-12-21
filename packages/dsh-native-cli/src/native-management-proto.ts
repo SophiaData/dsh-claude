@@ -119,7 +119,7 @@ export class NativeManagementPrototype {
   async closeSession(id:string){await this.stop(this.require(id))}
   private async stop(s:Session){
     if(s.retired)return
-    if(s.termination){s.terminationAttempted=true;await s.termination;return}
+    if(s.termination){await s.termination;return}
     // Normal exit is not permission to terminate again. Only explicit release
     // can confirm native cleanup (its callback owns the right backend proof).
     if(s.nativeExit)refusal(s,'普通退出事件不能替代 native process 回收确认')
