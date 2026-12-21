@@ -20,10 +20,9 @@ const root = new Context()
 let stage = 'composition'
 let service, peer
 try {
-  root.plugin(TypertRegistry)
-  root.plugin(AgentDirectory)
-  service = root.plugin(NativeTerminalService, {})
-  await root.start()
+  await root.plugin(TypertRegistry)
+  await root.plugin(AgentDirectory)
+  service = await root.plugin(NativeTerminalService, {})
   const gateway = new TypertGatewayService(root, TypertGatewayService.Config({}))
   const gatewayPeer = new AbortController()
   peer = { principal: { kind: 'owner' }, signal: gatewayPeer.signal }
@@ -53,7 +52,7 @@ try {
       }],
     })
   })
-  await root.start()
+  await contributed
   stage = 'invoke-registered'
   try {
     const result = await directCall('nativeTerminals/list', { args: {} })
@@ -64,7 +63,7 @@ try {
     // This is an offline, owner-only fixture, not an authenticated Desktop.
     const browserPeer = new AbortController()
     const browser = new Context()
-    browser.plugin((fiber) => {
+  const browserFiber = browser.plugin((fiber) => {
       fiber.typert.register({
         package: info.package, face: 'client', schemas: [], model: info.package,
         invocations: info.descriptors.map((d, index) => ({
@@ -84,7 +83,7 @@ try {
         },
       })
     })
-    await browser.start()
+  await browserFiber
     stage = 'client-mount'
     const disposeRemote = await browser.remote.$mount(nativeClientContribution(z))
     stage = 'client-list'
@@ -93,7 +92,7 @@ try {
     assert.equal(mounted.ok, true)
     assert.deepEqual(mounted.value, [])
     await disposeRemote()
-    await browser.stop()
+  await browser.fiber.dispose()
   } finally {
     await contributed.dispose()
   }
@@ -101,7 +100,5 @@ try {
   console.info('native host probe failed at', stage, error.code ?? error.name, error.message)
   throw error
 } finally {
-  await root.stop()
-  await service?.dispose?.()
-  await root.get('nativeTerminals')?.terminals.dispose()
+  await root.fiber.dispose()
 }
