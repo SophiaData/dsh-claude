@@ -60,22 +60,11 @@ export class NativeManagementPrototype {
       })
       const exitRegistration=pty.onExit(({exitCode}:{exitCode:number})=>{
         if(s.retired||s.suspendExit)return
+        // Native teardown can begin before its shared promise is published.
+        // Only the teardown confirms its result; the exit retains its fact.
+        if(s.terminating)return
         if(!s.nativeExit){s.nativeExit=true;s.exitCode=exitCode??null}
-        // Cleanup has its own promise to report failure to all waiters. The
-        // ordinary-exit signal remains observable, but must not invent a
-        // second rejection into a termination that is still awaiting proof.
-        if(s.termination||s.terminating){
-          // The active attempt owns the exit while still awaiting proof. Its
-          // callback cannot establish which native teardown succeeded.
-          if(s.nativeExit)s.retirementAcknowledged=true
-          for(const f of s.listeners)f({type:'exit',exitCode:s.exitCode});return
-        }
-        // The registration can observe a process that exited before the
-        // subscription completed. An active attempt alone owns detach/blocks;
-        // an ordinary exit always reports its fact, even if cleanup refused it.
-        if(!s.termination&&!s.terminating){s.status='exited';for(const f of s.listeners)f({type:'exit',exitCode:s.exitCode});return}
-        // A native exit during an active attempt belongs to that attempt.
-        // Initial exit observation records its own evidence below instead.
+        if(!s.termination){s.status='exited'}
         for(const f of s.listeners)f({type:'exit',exitCode:s.exitCode})
       })
       if(typeof exitRegistration!=='object'||exitRegistration===null||typeof (exitRegistration as {dispose?:unknown}).dispose!=='function')return this.current(s)
