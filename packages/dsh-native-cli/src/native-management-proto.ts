@@ -154,6 +154,8 @@ export class NativeManagementPrototype {
     }catch(error){return Promise.reject(error)}
   }
   private async confirmExit(s:Session){
+    if(!s.nativeExit&&s.terminationAttempted)throw cleanupError('先前清理未确认，不能以退出通知替代原生释放')
+    if(!s.nativeExit&&s.ctl!=='cleaning')throw cleanupError('尚未观察到原生退出，不能确认释放')
     s.terminating=true
     try{
       if(typeof this.config.releaseExited!=='function')throw cleanupError('未提供已退出终端的原生回收确认器')
