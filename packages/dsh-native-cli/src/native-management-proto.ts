@@ -133,7 +133,7 @@ export class NativeManagementPrototype {
     // explicit host callback must perform and verify any OS/native release.
     let releaseAttempted=false
     try{
-      if(!s.nativeExit||s.status==='cleaning')throw cleanupError('其他清理正在进行，待原生核实')
+      if(!s.nativeExit)throw cleanupError('其他清理正在进行，待原生核实')
       let active=true
       const confirmation=Promise.resolve().then(()=>{if(active&&this.config.releaseExited)return this.config.releaseExited(s.id,s.pid)})
       s.termination=confirmation.then(()=>undefined)
