@@ -159,12 +159,22 @@ export class NativeTerminalService extends Service {
     }
     try {
       const history = this.terminals.replay(id)
+      const opening = this.terminals.getSession(id)
+      if (!opening) throw new Error('当前原生终端不存在')
       queue.push({ type: 'ready', id, snapshotBytes: history.length })
       if (history.length) send({ type: 'chunk', id, b64: Buffer.from(history).toString('base64') })
-      detach = this.terminals.subscribe(id, event => {
-        if (event.type === 'output') send({ type: 'chunk', id, b64: Buffer.from(event.bytes).toString('base64') })
-        else send({ type: 'exit', id, exitCode: event.exitCode })
-      })
+      if (opening.nativeExit) {
+        // An exit already observed before this subscriber arrived remains an
+        // exit fact. It must not wait for another event that cannot occur.
+        send({ type: 'exit', id, exitCode: opening.exitCode })
+      } else if (opening.status === 'cleaning') {
+        throw new Error('终端正在清理，不能订阅新的终端事件')
+      } else {
+        detach = this.terminals.subscribe(id, event => {
+          if (event.type === 'output') send({ type: 'chunk', id, b64: Buffer.from(event.bytes).toString('base64') })
+          else send({ type: 'exit', id, exitCode: event.exitCode })
+        })
+      }
       for (;;) {
         if (closed || signal?.aborted) return
         while (queue.length) yield queue.shift()!
