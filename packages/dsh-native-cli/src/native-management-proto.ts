@@ -119,8 +119,8 @@ export class NativeManagementPrototype {
   async releaseExited(id:string){
     const s=this.require(id)
     if(s.termination){await s.termination;return}
-    if(s.ctl!=='idle'||!s.nativeExit||s.status!=='exited')throw cleanupError('仅可确认已经上报普通退出的终端，待原生核实')
-    s.ctl='cleaning';s.status='cleaning'
+    if(s.ctl==='idle'&&s.status==='exited'&&s.nativeExit){s.ctl='cleaning';s.status='cleaning'}
+    if(s.ctl!=='cleaning'||!s.nativeExit||s.status!=='cleaning')throw cleanupError('仅可确认已经上报普通退出的终端，待原生核实')
     // An exit notification alone isn't confirmation. A failed callback (or an
     // exit racing an active termination request) retains the session. The
     // explicit host callback must perform and verify any OS/native release.
