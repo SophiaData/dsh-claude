@@ -77,17 +77,25 @@ jobs:
         if: runner.os == 'Windows'
         with:
           python-version: '3.13'
+      - name: Provision node-gyp in the ephemeral Windows runner
+        if: runner.os == 'Windows'
+        working-directory: ./
+        shell: pwsh
+        run: |
+          $roots = @((Join-Path $env:RUNNER_TEMP 'native-python-tools'))
+          $tools = $roots[0]
+          New-Item -ItemType Directory -Path $tools -Force | Out-Null
+          python -m pip --disable-pip-version-check install --only-binary=:all: --no-input --no-cache-dir --target $tools node-gyp@12.1.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (!(Test-Path -LiteralPath (Join-Path $tools 'node-gyp\bin\node-gyp.js'))) { Write-Error 'node-gyp entry point missing'; exit 2 }
       - name: Build the pinned node-pty native module in the ephemeral CI directory (Windows only)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $ptyRoot = Join-Path (Get-Location) 'node_modules\node-pty'
           if (!(Test-Path -LiteralPath (Join-Path $ptyRoot 'binding.gyp'))) { Write-Error 'node-pty source missing'; exit 1 }
-          $candidates = @('C:\\hostedtoolcache\\windows\\Python\\3.13.17\\x64\\Scripts\\gyp.cmd')
-          $nodeGyp = ($candidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1)
-          if (!$nodeGyp -and (Test-Path -LiteralPath 'C:\\hostedtoolcache\\windows\\Python\\3.13.17\\x64\\Scripts\\pip.exe')) { $nodeGyp = Get-ChildItem -LiteralPath 'C:\\hostedtoolcache\\windows\\Python\\3.13.17\\x64\\Scripts' -Filter 'gyp.cmd' -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName }
-          if (!$nodeGyp) { Write-Error 'no node-gyp executable from the selected Python'; exit 2 }
-          & $nodeGyp rebuild --directory $ptyRoot --nodedir "$env:RUNNER_TEMP\native-node-headers" --release
+          $nodeGyp = Join-Path $env:RUNNER_TEMP 'native-python-tools\node-gyp\bin\node-gyp.js'
+          & node $nodeGyp rebuild --directory $ptyRoot --nodedir "$env:RUNNER_TEMP\native-node-headers" --release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Check portable installed connections against the pinned native package
         shell: pwsh
