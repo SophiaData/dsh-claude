@@ -160,7 +160,7 @@ export class NativeManagementPrototype {
   private async confirmExit(s:Session){
     const confirmingPriorFailure=this.#uncertainRelease.has(s)
     if(!s.nativeExit&&(!s.terminationAttempted||confirmingPriorFailure))refusal(s,'尚未观察到原生退出，不能确认释放')
-    if(s.ctl==='cleaning'&&s.terminationAttempted&&!s.terminating&&!confirmingPriorFailure)refusal(s,'先前的退出确认尚未完成，不能再次确认回收')
+    if(!s.nativeExit&&s.ctl==='cleaning'&&s.terminationAttempted&&!s.terminating&&!confirmingPriorFailure)refusal(s,'先前的退出确认尚未完成，不能再次确认回收')
     s.terminating=true
     try{
       if(typeof this.config.releaseExited!=='function')throw cleanupError('未提供已退出终端的原生回收确认器')
@@ -177,7 +177,8 @@ export class NativeManagementPrototype {
       s.retired=true;this.#uncertainRelease.delete(s);s.listeners.clear();s.terminationAttempted=false;s.ctl='exited';s.status='exited';this.#sessions.delete(s.id)
     }catch(error){
       const failure=error instanceof TerminalCleanupError&&this.#teardown.has(error)?error:cleanupError('尚未确认已退出终端的回收',error)
-      if(!this.#teardown.has(failure)){this.#teardown.set(failure,{session:s,kind:'native-exit'});this.#uncertainRelease.add(s)}
+      if(!this.#teardown.has(failure))this.#teardown.set(failure,{session:s,kind:'native-exit'})
+      this.#uncertainRelease.add(s)
       s.ctl='cleaning'
       throw failure
     }finally{s.terminating=false}
