@@ -3,7 +3,7 @@ import {randomUUID} from 'node:crypto'
 import {realpathSync,statSync} from 'node:fs'
 import {type PtyAdapter,type PtyLike} from './session-lifecycle.ts'
 import {OutputRing} from './ring.ts'
-import type {TerminalCleanupError} from './terminal.ts'
+import {TerminalCleanupError} from './terminal.ts'
 function refusal(s:Session,reason:string){s.ctl='exited';s.terminationAttempted=true;throw cleanupError(reason)}
 const cleanupError = (message:string,cause?:unknown):TerminalCleanupError => Object.assign(new Error(message,{cause}),{code:'TERMINAL_CLEANUP_UNCONFIRMED' as const})
 
