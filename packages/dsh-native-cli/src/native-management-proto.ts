@@ -24,7 +24,7 @@ export class NativeManagementPrototype {
     if(!Number.isSafeInteger(config.maxSessions??12)||(config.maxSessions??12)<1||!Number.isSafeInteger(config.ringBytes??262144)||(config.ringBytes??262144)<1||!Number.isSafeInteger(config.graceMs??1500)||(config.graceMs??1500)<0)throw new RangeError('invalid terminal limits')
   }
   listSessions(){return [...this.#sessions.values()].filter(s=>!s.retired).map(s=>this.current(s))}
-  private current(s:Session){const stopped=s.nativeExit&&s.terminationAttempted===true&&s.ctl==='exited';const failure=stopped?s.status==='cleaning':s.status==='cleaning'||s.terminationAttempted&&!s.retired;if(!failure&&Number.isSafeInteger(s.pty.pid)&&s.pty.pid>0)s.pid=s.pty.pid;return {id:s.id,preset:s.preset,cwd:s.cwd,cols:s.cols,rows:s.rows,pid:s.pid,status:(s.nativeExit&&!failure?'exited':failure?'cleaning':s.status) as SessionRow['status'],exitCode:s.exitCode,startedAt:s.startedAt}}
+  private current(s:Session){const stopped=s.nativeExit&&s.ctl==='cleaning'&&s.terminationAttempted===true;const failure=stopped?s.status==='cleaning':s.status==='cleaning'||s.terminationAttempted&&!s.retired;if(!failure&&Number.isSafeInteger(s.pty.pid)&&s.pty.pid>0)s.pid=s.pty.pid;return {id:s.id,preset:s.preset,cwd:s.cwd,cols:s.cols,rows:s.rows,pid:s.pid,status:(stopped||s.nativeExit&&!failure?'exited':failure?'cleaning':s.status) as SessionRow['status'],exitCode:s.exitCode,startedAt:s.startedAt}}
   getSession(id:string){const s=this.#sessions.get(id);return s&&!s.retired?this.current(s):undefined}
   replay(id:string){return this.require(id).ring.snapshot()}
   hasCleanupFailure(){return [...this.#sessions.values()].some(s=>!s.retired&&(s.status==='cleaning'||s.terminationAttempted))}
@@ -101,7 +101,8 @@ export class NativeManagementPrototype {
   private async stop(s:Session){
     if(s.retired)return
     if(s.termination){await s.termination;return}
-    if(s.nativeExit){s.ctl='exited';s.terminationAttempted=true;throw cleanupError('普通退出事件不能替代 native process 回收确认')}
+    if(s.nativeExit){if(s.ctl==='cleaning'){s.ctl='exited'}if(!s.terminationAttempted){s.terminationAttempted=true}throw cleanupError('普通退出事件不能替代 native process 回收确认')}
+    // Direct stop records only this refusal; don't hide a later terminate failure behind its witness.
     if(s.terminationAttempted){s.status='cleaning';throw cleanupError('先前清理未确认')}
     s.ctl='cleaning'
     // A rejected attempt clears its wait before releasing callers.
@@ -116,7 +117,7 @@ export class NativeManagementPrototype {
     try{await this.adapter.terminate(s.pty,this.config.graceMs??1500);clean=true}
     catch(e){const failure=cleanupError('未能确认原生进程退出',e);rejectPending(failure);throw failure}
     finally{if(s.termination===pending)s.termination=undefined;finish()}
-    if(clean){s.retired=true;s.listeners.clear();s.ctl='exited';s.status='exited';this.#sessions.delete(s.id)}
+    if(clean){s.retired=true;s.listeners.clear();s.terminationAttempted=false;s.ctl='exited';s.status='exited';this.#sessions.delete(s.id)}
     else throw cleanupError('原生记录仍保留，未确认可以回收')
   }
   /** Reap a terminal that the native backend has reported as normally exited. */
@@ -131,14 +132,13 @@ export class NativeManagementPrototype {
     // explicit host callback must perform and verify any OS/native release.
     let releaseAttempted=false
     try{
-      if(s.ctl==='cleaning'){s.terminationAttempted=true;throw cleanupError('终端清理与正常退出确认发生竞争，待原生核实')}
+      if(!s.nativeExit||s.status==='cleaning')throw cleanupError('其他清理正在进行，待原生核实')
       let active=true
       const confirmation=Promise.resolve().then(()=>{if(active&&this.config.releaseExited)return this.config.releaseExited(s.id,s.pid)})
       s.termination=confirmation.then(()=>undefined)
       try{releaseAttempted=true;await confirmation}catch(error){if(!releaseAttempted)throw error;throw cleanupError('未确认已退出终端的回收',error)}
       finally{active=false}
-      if(s.nativeExit&&s.terminationAttempted&&s.ctl==='cleaning'){s.terminationAttempted=false;s.status='exited'}
-      if(s.ctl!=='cleaning'||this.getSession(s.id)?.status!=='cleaning')throw cleanupError('终端退出或回收确认状态已变化')
+      if(!s.nativeExit||s.status!=='cleaning'||this.getSession(s.id)?.status!=='cleaning')throw cleanupError('终端退出或回收确认状态已变化')
       try{const cleanup=s.releaseConnection;if(cleanup){s.releaseConnection=undefined;cleanup()}}catch(error){if(s.ctl==='cleaning')s.terminationAttempted=true;throw cleanupError('退出监听回收未确认',error)}
       s.retired=true;s.listeners.clear();s.ctl='exited';s.status='exited';this.#sessions.delete(s.id)
     }finally{if(s.ctl==='cleaning'){s.ctl='exited';if(releaseAttempted)s.status='cleaning'};s.termination=undefined}
