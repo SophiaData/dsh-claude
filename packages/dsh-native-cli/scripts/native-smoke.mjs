@@ -13,12 +13,12 @@ const root=path.join(process.env.RUNNER_TEMP,'native-console-probe');const repor
 if(!process.env.GITHUB_ACTIONS&&process.env.NATIVE_SMOKE_LOCAL_CONFIRMED!=='only-isolated-console')throw new Error('explicit confirmation required')
 mkdirSync(root,{recursive:true})
 const dir=realpathSync(mkdtempSync(path.join(root,'probe-'))),req=createRequire(import.meta.url)
+const stage=(name,detail)=>console.log('NATIVE_DIAG_STAGE '+name+' '+JSON.stringify(detail??{}))
 try{pty=req('node-pty');backend=nativePtyAdapter(pty,'win32');m=new NativeTerminalManager(backend,{
  claudePath:process.execPath,codexPath:process.execPath,agyPath:process.execPath,graceMs:6000,
  presetOverride:{claude:{args:['-e','process.stdout.write("ready\\r\\n");process.stdin.on("data",d=>{process.stdout.write("echo="+d.toString("hex")+"\\r\\n");process.exit(0)})']}}
 });stage('load',{exports:Object.keys(pty).sort(),platform:process.platform})}catch(loadError){console.error(String(loadError?.message??loadError));process.exit(1)}
 const reqs={claude:{cwd:dir,cols:80,rows:24},codex:{cwd:dir,cols:80,rows:24},agy:{cwd:dir,cols:80,rows:24}}
-const stage=(name,detail)=>console.log('NATIVE_DIAG_STAGE '+name+' '+JSON.stringify(detail??{}))
 if(process.env.GITHUB_ACTIONS)setInterval(()=>stage('heartbeat',{creation:creating,active:row?m.getSession(row.id)?.status??null:null,resources:typeof process.getActiveResourcesInfo==='function'?process.getActiveResourcesInfo():null}),1000).unref()
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 const marker=chunk=>Buffer.from(chunk).toString('utf8').includes('echo=')&&!(/[\u0000-\u0008]/.test(Buffer.from(chunk).toString('utf8').split('echo=').at(-1)))
