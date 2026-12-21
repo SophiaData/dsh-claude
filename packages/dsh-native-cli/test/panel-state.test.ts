@@ -77,4 +77,23 @@ describe('native panel lifecycle without a real browser or PTY', () => {
     expect(panel.getSnapshot().phase).toBe('failed')
     expect(panel.getSnapshot().error).toContain('Host refused cleanup')
   })
+
+  it('adopts a Host-reported cleaning record after launch fails so the user can confirm close', async () => {
+    const launch = vi.fn(async () => { throw new Error('native exit subscription failed') })
+    const list = vi.fn(async () => [{ id: 'failed-terminal', sessionId: 'session-a', status: 'cleaning' }])
+    const close = vi.fn(async () => ({ exitCode: null }))
+    const stream = vi.fn(() => () => {})
+    const panel = nativePanelState({
+      transport: { list, launch, input: async () => undefined, close, stream },
+      sessionId: 'session-a',
+    })
+    await panel.launch('codex')
+    expect(list).toHaveBeenCalledTimes(1)
+    expect(panel.getSnapshot()).toMatchObject({ phase: 'cleaning', error: 'native exit subscription failed' })
+    expect(stream).not.toHaveBeenCalled()
+    await panel.close()
+    expect(close).toHaveBeenCalledWith({ sessionId: 'session-a', id: 'failed-terminal' })
+    expect(panel.getSnapshot().phase).toBe('unknown')
+    expect(stream).not.toHaveBeenCalled()
+  })
 })

@@ -43,7 +43,11 @@ async function main(){
   }
   emit('load',{exports:Object.keys(pty).sort(),platform:process.platform})
   const readyMarker=chunk=>Buffer.from(chunk).toString('utf8').includes('ready')
-  const marker=chunk=>Buffer.from(chunk).toString('utf8').includes('echo=')&&!(/[\u0000-\u0008\ue000-\uf8ff]/.test(Buffer.from(chunk).toString('utf8').split('echo=').at(-1)))
+  // ConPTY delivered the typed a + Enter as the canonical UTF-8 text line
+  // "a\r\n", so the fake CLI's hex output is 610d0a (not the raw key bytes).
+  // Check the ordered concatenation; PTY chunk boundaries are not protocol
+  // frame boundaries. This remains an exact input match, not a loose echo.
+  const expectedEcho=/echo=610d0a(?:\r?\n|$)/
   const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms))
   m=new NativeTerminalManager(backend,{claudePath:process.execPath,codexPath:process.execPath,agyPath:process.execPath,graceMs:6000,
    presetOverride:{claude:{args:['-e','process.stdout.write("ready\\r\\n");process.stdin.on("data",d=>{process.stdout.write("echo="+d.toString("hex")+"\\r\\n");process.exit(0)})']}},
@@ -72,10 +76,10 @@ async function main(){
   if(!seen.some(readyMarker))throw new Error('native output did not reach ready before timeout; avoid sending into unresolved prompt')
   emit('ready-observed')
   for(const input of ['a','\r']){await delay(80);writes.push({at:Date.now()-startedAt,hex:Buffer.from(input).toString('hex')});m.write(row.id,Buffer.from(input))}
-  deadline=Date.now()+4000;while(Date.now()<deadline&&!(seen.some(marker)&&/echo=61(?:\r?\n|$)/.test(Buffer.concat(seen).toString('utf8'))&&m.getSession(row.id)?.status==='exited'))await delay(25)
-  const final=Buffer.concat(seen),tail=final.toString('utf8');evidence.controls.writes=writes;evidence.controls.output={chunks:seen.length,totalBytes:final.length,truncated:final.length>4096,base64:final.subarray(0,4096).toString('base64'),chunkRecords:chunkRecords.slice(0,64)};evidence.controls.outputBytes=final.length;evidence.controls.echoCompleted=/echo=61(?:\r?\n|$)/.test(tail);evidence.controls.exitObservation=m.getSession(row.id)?.status??null
+  deadline=Date.now()+4000;while(Date.now()<deadline&&!(expectedEcho.test(Buffer.concat(seen).toString('utf8'))&&m.getSession(row.id)?.status==='exited'))await delay(25)
+  const final=Buffer.concat(seen),tail=final.toString('utf8');evidence.controls.writes=writes;evidence.controls.output={chunks:seen.length,totalBytes:final.length,truncated:final.length>4096,base64:final.subarray(0,4096).toString('base64'),chunkRecords:chunkRecords.slice(0,64)};evidence.controls.outputBytes=final.length;evidence.controls.echoCompleted=expectedEcho.test(tail);evidence.controls.exitObservation=m.getSession(row.id)?.status??null
   emit('stdin-observation',{utf8Bytes:tail.length,echoCompleted:evidence.controls.echoCompleted,exitObservation:evidence.controls.exitObservation})
-  if(!/echo=61(?:\r?\n|$)/.test(tail))throw new Error('missing exact stdin echo evidence');evidence.controls.inputAck=true
+  if(!expectedEcho.test(tail))throw new Error('missing exact stdin echo evidence');evidence.controls.inputAck=true
   emit('exact-input-observed')
   if(m.getSession(row.id)?.status!=='exited'){evidence.controls.cleanup='unconfirmed';throw new Error('process has not reported exit; close may legitimately refuse unconfirmed cleanup')}
   await delay(250);if(m.getSession(row.id)?.status!=='exited')throw new Error('session did not stay exited before explicit release')

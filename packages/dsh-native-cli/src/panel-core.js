@@ -145,7 +145,25 @@ export function nativePanelState({ transport, sessionId }) {
         })
         if (!disposed && !clearing && snapshot.phase !== 'exited') snapshot.phase = 'unknown'
         publish()
-      } catch (e) { snapshot.phase = 'failed'; fail(e) }
+      } catch (e) {
+        snapshot.phase = 'failed'; fail(e)
+        if (!disposed) {
+          try {
+            const rows = await transport.list({ sessionId })
+            const row = Array.isArray(rows) ? rows.find(candidate => candidate?.sessionId === sessionId && typeof candidate?.id === 'string' && candidate.id.length > 0) : undefined
+            if (!disposed && !active && row) {
+              // Only a fresh Host list response makes the failed attempt
+              // addressable to this view; the launch error alone is not proof.
+              active = row
+              snapshot.phase = ['running', 'exited', 'cleaning', 'failed'].includes(row.status) ? row.status : 'unknown'
+              publish()
+            }
+          } catch {
+            // Keep the original launch failure; no list receipt means the
+            // view cannot claim or close a particular terminal.
+          }
+        }
+      }
       finally {
         launchPending = false
         finishAfterDispose?.()

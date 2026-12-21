@@ -78,7 +78,8 @@ async function firstSubscriptionFailure() {
     const first = h.service.launch(request)
     const overlapping = h.service.launch(request).then(() => null, failed => failed)
     const error = await first.then(() => null, failed => failed)
-    assert.equal(error?.code, 'TERMINAL_CLEANUP_UNCONFIRMED')
+    console.info('native service probe: first launch result', error?.name, error?.code, error?.message)
+    assert.equal(error?.code, 'TERMINAL_CLEANUP_UNCONFIRMED', `unexpected launch result: ${error ? `${error.name}: ${error.message}` : 'resolved'}`)
     assert.equal((await overlapping)?.message, '该会话的终端正在启动，请等待当前请求结果')
     const failedId = error.terminalId
     assert.equal(typeof failedId, 'string')
