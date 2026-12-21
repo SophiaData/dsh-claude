@@ -1,0 +1,20 @@
+{
+  "name": "@sophiadata-ai/dsh-native-cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Native terminal byte foundation for DSH",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.1",
+    "typescript": "5.9.3",
+    "vitest": "4.1.11"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "license": "MIT"
+}

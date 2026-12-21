@@ -24,6 +24,47 @@ jobs:
           node-version: 22
       - run: node scripts/check-agent-governance.mjs
 
+  native-cli:
+    name: Native CLI check (${{ matrix.os }}, Node ${{ matrix.node }})
+    if: ${{ hashFiles('packages/dsh-native-cli/package.json') != '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            node: 22
+          - os: windows-latest
+            node: 22
+          - os: ubuntu-latest
+            node: 24
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: packages/dsh-native-cli
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.28.5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm check
+      - name: Verify terminal runtime regression suite
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm exec vitest run --reporter=verbose --reporter=junit --outputFile=terminal-junit.xml
+      - name: Upload terminal test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-cli-junit-${{ matrix.os }}-node-${{ matrix.node }}
+          path: packages/dsh-native-cli/terminal-junit.xml
+          if-no-files-found: warn
+
   check:
     name: check (${{ matrix.os }}, Node ${{ matrix.node }})
     strategy:
