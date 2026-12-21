@@ -32,7 +32,7 @@ try {
   const unregistered = await directCall('nativeTerminals/list', { args: {} })
   console.info('native host probe: unregistered RPC result', unregistered.ok, unregistered.ok ? unregistered.value : unregistered.error?.code)
   assert.equal(unregistered.ok, false)
-  assert.equal(unregistered.error.code, 'gateway/invocation-unavailable')
+  assert.equal(unregistered.error?.code, 'gateway/signature-invalid')
   // The production service still exports SRC JSON. Install just its existing
   // list signature (no new business method or authorization shortcut) into this
   // isolated registry to see what a generated transport must provide. If this
