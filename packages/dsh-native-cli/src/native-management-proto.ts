@@ -50,11 +50,12 @@ export class NativeManagementPrototype {
       })
       const exitRegistration=pty.onExit(({exitCode}:{exitCode:number})=>{
         if(s.retired)return
-        if(s.ctl!=='idle'||s.terminationAttempted)return
+        if(s.terminationAttempted&&s.ctl==='idle')return
         s.nativeExit=true
         s.exitCode=exitCode??null
-        s.ctl='cleaning';s.status='exited'
-        for(const f of [...s.listeners])f({type:'exit',exitCode:s.exitCode})
+        s.status='exited'
+        if(s.ctl==='idle')s.ctl='cleaning'
+        for(const f of s.listeners)f({type:'exit',exitCode:s.exitCode})
       })
       if(typeof exitRegistration!=='object'||exitRegistration===null||typeof (exitRegistration as {dispose?:unknown}).dispose!=='function')return this.current(s)
       s.releaseConnection=()=>(exitRegistration as {dispose():void}).dispose()
