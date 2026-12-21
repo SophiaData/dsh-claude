@@ -69,7 +69,8 @@ export class NativeManagementPrototype {
         // subscription completed. An active attempt alone owns detach/blocks;
         // an ordinary exit always reports its fact, even if cleanup refused it.
         if(!s.termination&&!s.terminating){s.status='exited';for(const f of s.listeners)f({type:'exit',exitCode:s.exitCode});return}
-        s.terminationAttempted=true
+        // A native exit during an active attempt belongs to that attempt.
+        // Initial exit observation records its own evidence below instead.
         for(const f of s.listeners)f({type:'exit',exitCode:s.exitCode})
       })
       if(typeof exitRegistration!=='object'||exitRegistration===null||typeof (exitRegistration as {dispose?:unknown}).dispose!=='function')return this.current(s)
