@@ -101,7 +101,7 @@ export class NativeManagementPrototype {
   private async stop(s:Session){
     if(s.retired)return
     if(s.termination){await s.termination;return}
-    if(s.nativeExit)return
+    if(s.nativeExit){s.ctl='exited';s.terminationAttempted=true;throw cleanupError('普通退出事件不能替代 native process 回收确认')}
     // A refusal is a stop outcome, not a cleanup attempt; terminal state preserves real failed teardown.
     if(s.terminationAttempted){s.status='cleaning';throw cleanupError('先前清理未确认')}
     if(s.ctl==='cleaning'){s.ctl='exited';throw cleanupError('普通退出事件不能替代 native process 回收确认')}
