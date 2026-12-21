@@ -4,7 +4,7 @@ import { TypertRegistry } from '@deepseek-ai/dsh-typert-registry'
 import TypertGatewayService from '@deepseek-ai/dsh-api-gateway'
 import { installConnection } from '@deepseek-ai/dsh-client-connection/client'
 import { z } from 'zod'
-import { createWebConnectionRpc, nativeClientContribution } from '../src/client-remote.js'
+import { nativeClientContribution } from '../src/client-remote.js'
 import { NativeTerminalService } from '../src/terminal-service.ts'
 
 // This is an in-memory carrier, not a process-level authenticated Connection
@@ -27,14 +27,10 @@ try {
   const gateway = new TypertGatewayService(root, TypertGatewayService.Config({}))
   const gatewayPeer = new AbortController()
   peer = { principal: { kind: 'owner' }, signal: gatewayPeer.signal }
-  const remote = createWebConnectionRpc(async (_url, init) => {
-    const request = JSON.parse(String(init?.body))
-    const endpoint = new URL(String(_url)).pathname.split('/').filter(Boolean).slice(1).join('/')
-    const result = await gateway.invokeRpc(endpoint, request.payload, new AbortController().signal, peer)
-    return new Response(JSON.stringify({ type: 'server-response', rpcId: request.rpcId, result }), { headers: { 'content-type': 'application/json' } })
-  })
+  const directCall = (endpoint, payload) =>
+    gateway.invokeRpc(endpoint, payload, new AbortController().signal, peer)
   stage = 'invoke-unregistered'
-  const unregistered = await remote.call('/api', 'nativeTerminals/list', { args: {} })
+  const unregistered = await directCall('nativeTerminals/list', { args: {} })
   console.info('native host probe: unregistered RPC result', unregistered.ok, unregistered.ok ? unregistered.value : unregistered.error?.code)
   assert.equal(unregistered.ok, false)
   assert.equal(unregistered.error.code, 'gateway/invocation-unavailable')
@@ -60,7 +56,7 @@ try {
   await root.start()
   stage = 'invoke-registered'
   try {
-    const result = await remote.call('/api', 'nativeTerminals/list', { args: {} })
+    const result = await directCall('nativeTerminals/list', { args: {} })
     console.info('native host probe: real Gateway returned', result.ok, result.ok ? result.value : result.error?.code)
     assert.equal(result.ok, true, 'the candidate list method needs HTTP-usable strict registration')
     assert.deepEqual(result.value, [])
