@@ -86,7 +86,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Probe native Host registration through the real API Gateway (in-memory, no CLI)
         shell: pwsh
-        run: node --experimental-strip-types scripts/native-host-probe.mjs
+        run: node --import ./scripts/register-typescript.mjs scripts/native-host-probe.mjs
       - name: Check native adapter distribution on a fresh independent graph (Windows)
         if: runner.os == 'Windows'
         working-directory: ./
