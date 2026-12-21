@@ -49,21 +49,18 @@ export function nativeClientContribution(create = z) {
   // codec is currently permissive, not a generated, complete result decoder.
   // Production use requires verifying every result kind in CI and tightening
   // this schema; do not present the contract as typechecked or deployed.
-  const spec = { package: common.package, methods: Object.fromEntries(methods.map(([method, shape]) => [
-    `nativeTerminals/${method}`,
-    {
+  const spec = { package: common.package, methods: Object.fromEntries(methods.map(([method, shape]) => {
+    const request = params(shape)
+    return [`nativeTerminals/${method}`, {
       service: 'nativeTerminals', ...(method === 'stream' ? { mode: 'stream' } : {}),
       invocation: { kind: 'direct' },
-      parameters: Object.keys(shape).map(name => {
-        const codec = params({ [name]: shape[name] })
-        // This adapter does not mount a connection or select a principal.
-      return { name, wire: name, source: 'json', codec, strictCodec: codec }
-      }),
-      // The remote-info factory creates the method-wide strict input codec.
-      // Return decoding still needs a real generated contract (not {} schema).
+      // NativeTerminalService receives one `request` object. Named wire fields
+      // would call it with several positional arguments instead.
+      parameters: [{ name: 'request', wire: 'request', source: 'json', codec: request, strictCodec: request }],
+      // Return decoding still needs a real generated contract (not unknown schema).
       result: { mode: 'strict', typeSymbol: 'native-cli/result', create: () => z.unknown() },
-    },
-  ])) }
+    }]
+  })) }
   return createTypertRemoteInfo(spec, create)
 }
 
