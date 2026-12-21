@@ -2,7 +2,9 @@ import assert from 'node:assert/strict'
 import { Context, Service } from '@deepseek-ai/cordis'
 import { TypertRegistry } from '@deepseek-ai/dsh-typert-registry'
 import TypertGatewayService from '@deepseek-ai/dsh-api-gateway'
-import { installConnection } from '@deepseek-ai/dsh-client-connection/client'
+import * as gatewayClient from '@deepseek-ai/dsh-api-gateway/client'
+import * as connectionClient from '@deepseek-ai/dsh-client-connection/client'
+import * as registryClient from '@deepseek-ai/dsh-typert-registry/client'
 import { z } from 'zod'
 import { nativeClientContribution } from '../src/client-remote.js'
 import { NativeTerminalService } from '../src/terminal-service.ts'
@@ -63,8 +65,19 @@ try {
     // This is an offline, owner-only fixture, not an authenticated Desktop.
     const browserPeer = new AbortController()
     const browser = new Context()
-  const browserFiber = browser.plugin((fiber) => {
-      fiber.typert.register({
+    try {
+      await browser.plugin(registryClient)
+      await browser.plugin((fiber) => {
+        connectionClient.installConnection(fiber, {
+          interactions: 'none',
+          transport: {
+            rpc: {
+              call: (_channel, endpoint, payload, signal) => gateway.invokeRpc(endpoint, payload, signal ?? new AbortController().signal, { principal: peer.principal, signal: browserPeer.signal }),
+            },
+          },
+        })
+      })
+      await browser.inject(['typert'], (fiber) => fiber.typert.register({
         package: info.package, face: 'client', schemas: [], model: info.package,
         invocations: info.descriptors.map((d, index) => ({
           id: `native-client-probe#${index}`,
@@ -73,26 +86,21 @@ try {
             ...parameter, source: 'json', codec: parameter.strictCodec,
           })),
         })),
-      })
-      installConnection(fiber, {
-        interactions: 'none',
-        transport: {
-          rpc: {
-            call: (_channel, endpoint, payload, signal) => gateway.invokeRpc(endpoint, payload, signal ?? new AbortController().signal, { principal: peer.principal, signal: browserPeer.signal }),
-          },
-        },
-      })
-    })
-  await browserFiber
-    stage = 'client-mount'
-    const disposeRemote = await browser.remote.$mount(nativeClientContribution(z))
-    stage = 'client-list'
-    const mounted = await browser.get('remote.nativeTerminals').list({})
-    console.info('native host probe: real Client.list returned', mounted.ok, mounted.ok ? mounted.value : mounted.error?.code)
-    assert.equal(mounted.ok, true)
-    assert.deepEqual(mounted.value, [])
-    await disposeRemote()
-  await browser.fiber.dispose()
+      }))
+      await browser.plugin(gatewayClient)
+      stage = 'client-mount'
+      const remoteClient = browser.get('remote')
+      if (!remoteClient) throw new Error('native probe: real ClientRemote was not installed')
+      const disposeRemote = await remoteClient.$mount(nativeClientContribution(z))
+      stage = 'client-list'
+      const mounted = await browser.get('remote.nativeTerminals').list({})
+      console.info('native host probe: real Client.list returned', mounted.ok, mounted.ok ? mounted.value : mounted.error?.code)
+      assert.equal(mounted.ok, true)
+      assert.deepEqual(mounted.value, [])
+      await disposeRemote()
+    } finally {
+      await browser.fiber.dispose()
+    }
   } finally {
     await contributed.dispose()
   }
