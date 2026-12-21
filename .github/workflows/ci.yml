@@ -102,14 +102,14 @@ jobs:
             Write-Host 'Resolved node-pty package; the adapter smoke check must verify actual binary availability'
           } finally { Pop-Location }
       - name: Stage diagnostics for the native adapter (Windows Runner only)
-        if: runner.os == 'Windows' && steps.native_install.outcome == 'success'
+        if: ${{ runner.os == 'Windows' && steps.native_install.outcome == 'success' && !cancelled() }}
         timeout-minutes: 2
         shell: pwsh
         run: |
           & node --experimental-strip-types scripts/native-stage-diagnostic.mjs --create-workspace
           Write-Output "Stage diagnostic returned $LASTEXITCODE"
       - name: Real ConPTY input and cleanup check (Windows only, isolated console; native prebuild required)
-        if: runner.os == 'Windows' && steps.native_install.outcome == 'success'
+        if: ${{ runner.os == 'Windows' && steps.native_install.outcome == 'success' && !cancelled() }}
         shell: pwsh
         env:
           NATIVE_SMOKE_CONSOLE: ci
