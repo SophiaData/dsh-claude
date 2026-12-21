@@ -55,10 +55,8 @@ export class NativeManagementPrototype {
         if(s.ctl==='idle'&&!s.terminationAttempted){s.status='exited';for(const f of s.listeners)f({type:'exit',exitCode:s.exitCode})}
         if(s.ctl==='idle')s.ctl='exited'
       })
-      // Some real PTYs use an immediate emitter as their connection method.
-      // For those, keep onExit subscription permanent, exactly as before.
-      // Explicit disposal handles are completed by the host's release proof.
-      s.releaseConnection=typeof exitRegistration==='object'&&exitRegistration!==null&&typeof (exitRegistration as {dispose?:unknown}).dispose==='function'?()=>(exitRegistration as {dispose():void}).dispose():undefined
+      if(typeof exitRegistration!=='object'||exitRegistration===null||typeof (exitRegistration as {dispose?:unknown}).dispose!=='function')return this.current(s)
+      s.releaseConnection=()=>(exitRegistration as {dispose():void}).dispose()
       return this.current(s)
     }catch(e){
       const failed=this.#sessions.get(id)
