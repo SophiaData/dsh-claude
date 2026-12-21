@@ -133,7 +133,7 @@ export class NativeManagementPrototype {
     try{
       if(s.ctl!=='cleaning'||s.terminationAttempted)throw cleanupError('退出与回收状态发生竞争，待原生核实')
       let active=true
-      const confirmation=Promise.resolve().then(()=>{if(active&&this.config.releaseExited)return this.config.releaseExited(s.id,s.actualPid)})
+      const confirmation=Promise.resolve().then(()=>{if(active&&this.config.releaseExited)return this.config.releaseExited(s.id,s.pid)})
       s.termination=confirmation.then(()=>undefined)
       try{releaseAttempted=true;await confirmation}catch(error){if(!releaseAttempted)throw error;throw cleanupError('未确认已退出终端的回收',error)}
       finally{active=false}
