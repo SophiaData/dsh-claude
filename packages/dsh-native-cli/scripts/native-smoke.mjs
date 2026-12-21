@@ -4,7 +4,7 @@ import {mkdirSync,mkdtempSync,realpathSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import path from 'node:path'
 import {NativeTerminalManager} from '../src/terminal-manager.ts'
-import {nativePtyAdapter,waitProcessAbsent} from '../src/session-lifecycle.ts'
+import {waitProcessAbsent} from '../src/session-lifecycle.ts'
 
 if(process.platform!=='win32'||process.env.NATIVE_SMOKE_CONSOLE!=='ci')throw new Error('explicit Windows CI-only console smoke required')
 if(!process.env.RUNNER_TEMP)throw new Error('requires the ephemeral CI runner directory')
@@ -13,14 +13,36 @@ const realpath=realpathSync(mkdtempSync(path.join(root,'probe-')))
 const evidence={scope:'Windows ConPTY adapter, isolated console child and fake CLI arguments; no Desktop or installed CLI',controls:{},ok:false}
 const emit=(name,detail)=>console.log('NATIVE_DIAG_STAGE '+name+' '+JSON.stringify(detail??{}))
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms))
-function save(status){mkdirSync(reportDir,{recursive:true});writeFileSync(path.join(reportDir,'native-console-evidence.json'),JSON.stringify(evidence,null,2)+'\n');console.log(JSON.stringify(evidence));process.exit(status)}
+const snapshot=()=>({exports:Object.keys(pty??{}).sort(),alias:pty?.spawn===pty?.fork,terminalPid:pty?.process?.pid,exits,platform:process.platform})
+function save(status){const controls={...evidence.controls,...snapshot()};mkdirSync(reportDir,{recursive:true});writeFileSync(path.join(reportDir,'native-console-evidence.json'),JSON.stringify({...evidence,controls},null,2)+'\n');console.log(JSON.stringify({...evidence,controls}));process.exit(status)}
 async function main(){
  let row,s,unsubscribe,pty,backend,m,creating=Boolean(process.env.GITHUB_ACTIONS)
  try{
-  pty=createRequire(import.meta.url)('node-pty');backend=nativePtyAdapter(pty,'win32')
+  pty=createRequire(import.meta.url)('node-pty')
+  if(typeof pty.spawn!=='function'||typeof pty.fork!=='function'||typeof pty.open!=='function')throw new Error('native fork binding unavailable; do not launch through a partial adapter')
+  let exits=0
+  const backend={
+   spawn(argv,cwd,env,cols,rows){return pty.fork(argv[0],argv.slice(1),{name:'xterm-256color',cols,rows,cwd,env})},
+   async terminate(p,ms){
+    if(typeof p.terminate!=='function'||p.listenerCount?.('error')===0&&typeof p.onError!=='function')throw new Error('native termination callbacks unavailable')
+    if(typeof p.pid!=='number'||!Number.isSafeInteger(p.pid)||p.pid<=0)throw new Error('native terminal lacks a positive pid')
+    p.terminate(true)
+    if(typeof p.onExit==='function'&&p.pid!==p.process?.pid)throw new Error('fork exit is not bound to kill pid; retain evidence')
+    return new Promise((resolve,reject)=>{
+     let settled=false,timer=null
+     const settle=error=>{if(settled)return;settled=true;if(timer!==null)clearTimeout(timer);p.off('exit',onStop);if(!error){p.removeAllListeners('error');p.removeAllListeners('data');p.removeAllListeners('exit')};error?reject(new Error('native fork did not acknowledge termination',{cause:error})):resolve()}
+     const onStop=({exitCode})=>{if(exitCode!==0){settle(new Error('native fork reported a nonzero exit'));return}const result=pty.open(p.pid,100,24);let released=false
+      result.onExit(()=>{if(released)return;released=true;try{result.kill()}catch{}settle()})
+      result.onData(()=>{});result.onError(settle)
+     }
+     exits++;p.on('exit',onStop)
+     timer=setTimeout(()=>settle(new Error('native fork acknowledgement timed out')),ms)
+    })
+   }
+  }
   emit('load',{exports:Object.keys(pty).sort(),platform:process.platform})
   const readyMarker=chunk=>Buffer.from(chunk).toString('utf8').includes('ready')
-  const marker=chunk=>Buffer.from(chunk).toString('utf8').includes('echo=')&&!(/[\u0000-\u0008]/.test(Buffer.from(chunk).toString('utf8').split('echo=').at(-1)))
+  const marker=chunk=>Buffer.from(chunk).toString('utf8').includes('echo=')&&!(/[\u0000-\u0008\ue000-\uf8ff]/.test(Buffer.from(chunk).toString('utf8').split('echo=').at(-1)))
   const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms))
   m=new NativeTerminalManager(backend,{claudePath:process.execPath,codexPath:process.execPath,agyPath:process.execPath,graceMs:6000,
    presetOverride:{claude:{args:['-e','process.stdout.write("ready\\r\\n");process.stdin.on("data",d=>{process.stdout.write("echo="+d.toString("hex")+"\\r\\n");process.exit(0)})']}},
