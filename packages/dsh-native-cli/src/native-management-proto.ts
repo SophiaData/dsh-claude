@@ -15,7 +15,7 @@ export interface SessionRequest{preset:Preset;cwd:string;cols:number;rows:number
 export interface SessionRow{id:string;preset:Preset;cwd:string;cols:number;rows:number;pid:number;status:'running'|'exited'|'cleaning';exitCode:number|null;startedAt:string}
 export type StreamEvent={type:'output';bytes:Uint8Array}|{type:'exit';exitCode:number|null}
 export type StreamListener=(event:StreamEvent)=>void
-interface Session{id:string;preset:Preset;cwd:string;cols:number;rows:number;pid:number;status:'running'|'exited'|'cleaning';exitCode:number|null;startedAt:string;pty:PtyLike;request:SessionRequest;ring:OutputRing;retired:boolean;termination?:Promise<void>;terminationAttempted:boolean;terminating?:boolean;suspendExit?:boolean;ctl:'idle'|'cleaning'|'exited';listeners:Set<StreamListener>;actualPid:number;nativeExit:boolean;releaseConnection?:()=>void}
+interface Session{id:string;preset:Preset;cwd:string;cols:number;rows:number;pid:number;status:'running'|'exited'|'cleaning';exitCode:number|null;startedAt:string;pty:PtyLike;request:SessionRequest;ring:OutputRing;retired:boolean;termination?:Promise<void>;terminationAttempted:boolean;terminating?:boolean;suspendExit?:boolean;ctl:'idle'|'cleaning'|'exited';listeners:Set<StreamListener>;actualPid:number;nativeExit:boolean;retirementAcknowledged?:boolean;releaseConnection?:()=>void}
 type TeardownKind='terminate'|'native-exit'|'release-listener'
 
 /** A nonzero logical ConPTY pid is a broker, not reliable termination proof. */
@@ -31,7 +31,7 @@ export class NativeManagementPrototype {
   listSessions(){return [...this.#sessions.values()].filter(s=>!s.retired).map(s=>this.current(s))}
   // An observed exit is always an exit fact. Cleanup progress/evidence lives
   // separately and must not hide it; release confirmation owns retiring it.
-  private current(s:Session):SessionRow{const status=s.nativeExit&&!this.#uncertainRelease.has(s)&&!s.termination?'exited':s.terminating||s.status==='cleaning'?'cleaning':s.status;if(!s.nativeExit&&Number.isSafeInteger(s.pty.pid)&&s.pty.pid>0)s.pid=s.pty.pid;return {id:s.id,preset:s.preset,cwd:s.cwd,cols:s.cols,rows:s.rows,pid:s.pid,status,exitCode:s.exitCode,startedAt:s.startedAt}}
+  private current(s:Session):SessionRow{const status=s.nativeExit&&(!s.termination&&!s.terminating&&!this.#uncertainRelease.has(s)||s.retirementAcknowledged)?'exited':s.terminating||s.status==='cleaning'?'cleaning':s.status;if(!s.nativeExit&&Number.isSafeInteger(s.pty.pid)&&s.pty.pid>0)s.pid=s.pty.pid;return {id:s.id,preset:s.preset,cwd:s.cwd,cols:s.cols,rows:s.rows,pid:s.pid,status,exitCode:s.exitCode,startedAt:s.startedAt}}
   getSession(id:string){const s=this.#sessions.get(id);return s&&!s.retired?this.current(s):undefined}
 
   replay(id:string){return this.require(id).ring.snapshot()}
@@ -64,7 +64,12 @@ export class NativeManagementPrototype {
         // Cleanup has its own promise to report failure to all waiters. The
         // ordinary-exit signal remains observable, but must not invent a
         // second rejection into a termination that is still awaiting proof.
-        if(s.termination){for(const f of s.listeners)f({type:'exit',exitCode:s.exitCode});return}
+        if(s.termination||s.terminating){
+          // The active attempt owns the exit while still awaiting proof. Its
+          // callback cannot establish which native teardown succeeded.
+          if(s.nativeExit)s.retirementAcknowledged=true
+          for(const f of s.listeners)f({type:'exit',exitCode:s.exitCode});return
+        }
         // The registration can observe a process that exited before the
         // subscription completed. An active attempt alone owns detach/blocks;
         // an ordinary exit always reports its fact, even if cleanup refused it.
@@ -135,7 +140,9 @@ export class NativeManagementPrototype {
     s.termination=pending
     let clean=false
     try{
-      if(s.nativeExit)throw cleanupError('退出状态改变，已取消终止并等待显式核实回收')
+      if(s.nativeExit)
+        if(s.terminating)s.retirementAcknowledged=true
+        else throw cleanupError('退出状态改变，已取消终止并等待显式核实回收')
       await this.adapter.terminate(s.pty,this.config.graceMs??1500)
       clean=true
     }catch(e){
@@ -144,7 +151,7 @@ export class NativeManagementPrototype {
       this.#teardown.set(failure,{session:s,kind:'terminate'})
       rejectPending(failure);throw failure
     }finally{if(s.termination===pending)s.termination=undefined;s.terminating=false;s.suspendExit=false;finish()}
-    if(clean){s.retired=true;s.listeners.clear();s.terminationAttempted=false;s.ctl='exited';s.status='exited';this.#sessions.delete(s.id);return undefined}
+    if(clean){s.retired=true;s.listeners.clear();s.terminationAttempted=false;s.retirementAcknowledged=false;s.ctl='exited';s.status='exited';this.#sessions.delete(s.id);return undefined}
     else throw cleanupError('原生记录仍保留，未确认可以回收')
   }
   /** Verify a reported normal exit, or a teardown whose confirmation is still
