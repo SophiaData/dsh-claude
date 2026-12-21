@@ -13,7 +13,7 @@ export interface SessionRequest{preset:Preset;cwd:string;cols:number;rows:number
 export interface SessionRow{id:string;preset:Preset;cwd:string;cols:number;rows:number;pid:number;status:'running'|'exited'|'cleaning';exitCode:number|null;startedAt:string}
 export type StreamEvent={type:'output';bytes:Uint8Array}|{type:'exit';exitCode:number|null}
 export type StreamListener=(event:StreamEvent)=>void
-interface Session extends SessionRow{pty:PtyLike;request:SessionRequest;ring:OutputRing;retired:boolean;termination?:Promise<void>;terminationAttempted:boolean;ctl:'idle'|'cleaning'|'exited';listeners:Set<StreamListener>;actualPid:number;nativeExit:boolean}
+interface Session extends SessionRow{pty:PtyLike;request:SessionRequest;ring:OutputRing;retired:boolean;termination?:Promise<void>;terminationAttempted:boolean;ctl:'idle'|'cleaning'|'exited';listeners:Set<StreamListener>;actualPid:number;nativeExit:boolean;releaseConnection?:()=>void}
 
 /** A nonzero logical ConPTY pid is a broker, not reliable termination proof. */
 export class NativeManagementPrototype {
@@ -48,13 +48,17 @@ export class NativeManagementPrototype {
         s.ring.append(bytes)
         for(const f of s.listeners)f({type:'output',bytes})
       })
-      pty.onExit(({exitCode}:{exitCode:number})=>{
+      const exitRegistration=pty.onExit(({exitCode}:{exitCode:number})=>{
         if(s.retired)return
         s.nativeExit=true
         s.exitCode=exitCode??null
         if(s.ctl==='idle'&&!s.terminationAttempted){s.status='exited';for(const f of s.listeners)f({type:'exit',exitCode:s.exitCode})}
         if(s.ctl==='idle')s.ctl='exited'
       })
+      // Some real PTYs use an immediate emitter as their connection method.
+      // For those, keep onExit subscription permanent, exactly as before.
+      // Explicit disposal handles are completed by the host's release proof.
+      s.releaseConnection=typeof exitRegistration==='object'&&exitRegistration!==null&&typeof (exitRegistration as {dispose?:unknown}).dispose==='function'?()=>(exitRegistration as {dispose():void}).dispose():undefined
       return this.current(s)
     }catch(e){
       const failed=this.#sessions.get(id)
@@ -134,6 +138,7 @@ export class NativeManagementPrototype {
       try{releaseAttempted=true;await confirmation}catch(error){if(!releaseAttempted)throw error;throw cleanupError('未确认已退出终端的回收',error)}
       finally{active=false}
       if(s.ctl!=='cleaning'||s.terminationAttempted||this.getSession(s.id)?.status==='running'){if(s.ctl==='cleaning')s.terminationAttempted=true;throw cleanupError('终端退出或回收确认状态已变化')}
+      s.releaseConnection?.();s.releaseConnection=undefined
       s.retired=true;s.listeners.clear();this.#sessions.delete(s.id)
     }finally{if(s.ctl==='cleaning'){s.ctl='exited';if(releaseAttempted)s.terminationAttempted=true};s.termination=undefined}
   }
