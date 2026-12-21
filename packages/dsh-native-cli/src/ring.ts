@@ -1,4 +1,9 @@
-/** Stores bounded terminal bytes without imposing text decoding on the PTY. */
+/**
+ * Bounded terminal bytes. Do not decode and re-encode PTY frames: this can
+ * corrupt a multi-byte character split between frames or on ring eviction.
+ * The byte ring is lossless within capacity; a consumer can drop its oldest
+ * partial UTF-8 sequence when rendering a retained snapshot.
+ */
 export class OutputRing {
   readonly capacity:number
   #bytes=Buffer.alloc(0)
@@ -8,12 +13,11 @@ export class OutputRing {
   get sequence(){return this.#sequence}
   append(input:Uint8Array):number{
     this.#sequence+=1
-    if(input.length>=this.capacity){this.#bytes=Buffer.from(input.subarray(input.length-this.capacity));return this.#sequence}
-    const next=this.#bytes.length+input.length
-    const bytes=Buffer.alloc(Math.min(this.capacity,next))
-    if(this.#bytes.length+input.length<=this.capacity){bytes.set(this.#bytes);bytes.set(input,this.#bytes.length)}
-    else {const previousKept=Math.min(this.capacity-input.length,this.#bytes.length);bytes.set(this.#bytes.subarray(this.#bytes.length-previousKept),0);bytes.set(input,previousKept)}
-    this.#bytes=bytes
+    const next=Buffer.concat([this.#bytes,Buffer.from(input)])
+    const start=Math.max(0,next.length-this.capacity)
+    // Keep the exact bytes. Skipped bytes at the start of the snapshot are
+    // the oldest bytes, not necessarily a complete terminal sequence.
+    this.#bytes=Buffer.from(next.subarray(start))
     return this.#sequence
   }
   snapshot(){return {sequence:this.#sequence,bytes:Buffer.from(this.#bytes)}}
