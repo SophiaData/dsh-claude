@@ -18,6 +18,7 @@ const params = (shape) => {
   // ambiguity is rejected before reaching an actual Host service.
   const schema = z.strictObject(shape)
   return {
+    mode: 'strict',
     typeSymbol: `native-cli/${Object.keys(shape).join('-')}`,
     create: () => schema,
     jsonSchema: { type: 'object', additionalProperties: false,
