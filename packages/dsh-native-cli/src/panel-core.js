@@ -471,7 +471,6 @@ export function nativePanelState({ transport, sessionId }) {
         throw new Error('终端尺寸无效')
       }
       if (disposed || !active || snapshot.phase !== 'running') return false
-      if (!resizePending && snapshot.cols === cols && snapshot.rows === rows && snapshot.resizeError === null) return true
       const target = active
       const op = operation
       const epoch = resizeEpoch

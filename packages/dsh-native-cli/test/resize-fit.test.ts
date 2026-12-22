@@ -37,14 +37,16 @@ describe('native panel PTY size confirmation', () => {
       expect(transport.resize).toHaveBeenCalledWith({ sessionId: 'session-a', id: 'terminal-a', cols: 80, rows: 24 })
       expect(panel.getSnapshot()).toMatchObject({ cols: 80, rows: 24, resizeError: null })
       await expect(panel.resize(80, 24)).resolves.toBe(true)
-      expect(transport.resize).toHaveBeenCalledTimes(1)
+      // The local snapshot is not authoritative for a peer's later resize.
+      // An explicit repeat reaches the Host so the same grid can be restored.
+      expect(transport.resize).toHaveBeenCalledTimes(2)
       for (const [cols, rows] of [[1,24],[1001,24],[80,0],[80,501],[80.5,24]]) {
         await expect(panel.resize(cols as number, rows as number)).rejects.toThrow('终端尺寸无效')
       }
-      expect(transport.resize).toHaveBeenCalledTimes(1)
+      expect(transport.resize).toHaveBeenCalledTimes(2)
       expect(onItem({ type: 'exit', id: 'terminal-a', exitCode: 7 })).toBe(true)
       await expect(panel.resize(90, 30)).resolves.toBe(false)
-      expect(transport.resize).toHaveBeenCalledTimes(1)
+      expect(transport.resize).toHaveBeenCalledTimes(2)
       expect(panel.getSnapshot()).toMatchObject({ phase: 'exited', exitCode: 7, resizeError: null })
     } finally { panel.dispose() }
   })
