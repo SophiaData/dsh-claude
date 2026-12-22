@@ -29,9 +29,11 @@
   },
   "description": "Experimental Windows native CLI workspace for DSH Web: optional Claude, Codex or Agy PTY at new-session creation; uses the main canvas, not a replacement Chat",
   "scripts": {
+    "client:build": "tsdown --config tsdown.config.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "pack:verify": "node ./scripts/verify-native-pack.mjs"
+    "pack:verify": "node ./scripts/verify-native-pack.mjs",
+    "smoke:pack": "node ./scripts/smoke-native-pack.mjs"
   },
   "dependencies": {
     "@deepseek-ai/cordis": "4.2.1",
@@ -52,6 +54,7 @@
     "@types/react-dom": "18.3.7",
     "react": "18.2.0",
     "react-dom": "18.2.0",
+    "tsdown": "0.22.14",
     "typescript": "5.9.3",
     "vitest": "4.1.11"
   },

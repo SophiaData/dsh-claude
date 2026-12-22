@@ -8,24 +8,17 @@ import { readFileSync, existsSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { dirname, resolve } from 'node:path'
+import {
+  EXPECTED_EXPORTS,
+  EXPECTED_PACKED_FILES,
+  PACKAGE_NAME,
+  RUNTIME_BUNDLES,
+  isAllowedPackedFile,
+  requiredPackedFiles,
+} from './native-pack-policy.mjs'
 
-const PACKAGE_NAME = '@sophiadata-ai/dsh-native-cli'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const manifest = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'))
-
-const EXPECTED_EXPORTS = {
-  '.': './lib/index.mjs',
-  './client': './lib/client.js',
-  './package.json': './package.json',
-}
-const normalizePackedPath = value => typeof value === 'string' ? value.replace(/^\.\//u, '') : value
-const REQUIRED_FILES = [
-  'package.json',
-  'THIRD_PARTY_NOTICES.md',
-  ...new Set([manifest.main, ...Object.values(EXPECTED_EXPORTS)].map(normalizePackedPath)),
-]
-const RUNTIME_BUNDLES = ['lib/index.mjs', 'lib/client.js']
-const ALLOWED_FILES = /^(?:package\.json|THIRD_PARTY_NOTICES\.md|lib\/[A-Za-z0-9@._/-]+)$/
 
 function fail(message) {
   console.error(`Native package verification failed: ${message}`)
@@ -58,6 +51,11 @@ for (const [key, value] of Object.entries(EXPECTED_EXPORTS)) {
 }
 if (manifest.main !== './lib/index.mjs') fail(`main must be ./lib/index.mjs (got ${String(manifest.main)})`)
 
+const REQUIRED_FILES = requiredPackedFiles(manifest)
+if (JSON.stringify(REQUIRED_FILES) !== JSON.stringify([...EXPECTED_PACKED_FILES])) {
+  fail('required packed files do not match the exact package contract')
+}
+
 // On Windows npm.cmd is a batch shim; invoke it only through cmd.exe.
 const args = ['pack', '--dry-run', '--json', '--ignore-scripts', '--offline']
 const windows = process.platform === 'win32'
@@ -85,7 +83,7 @@ for (const entry of packs[0].files) {
   const path = entry?.path
   if (typeof path !== 'string' || path.length === 0 || path.includes('\\')
     || path.split('/').some(part => !part || part === '.' || part === '..')
-    || !ALLOWED_FILES.test(path)) {
+    || !isAllowedPackedFile(path, manifest)) {
     fail(`unexpected file outside the declared native package allowlist: ${String(path)}`)
   }
   if (packed.has(path)) fail(`duplicate packed path: ${path}`)
@@ -93,6 +91,9 @@ for (const entry of packs[0].files) {
 }
 for (const required of REQUIRED_FILES) {
   if (!packed.has(required)) fail(`missing required packed file: ${required}`)
+}
+if (packed.size !== EXPECTED_PACKED_FILES.length) {
+  fail(`packed file count must equal the exact ${EXPECTED_PACKED_FILES.length}-file contract`)
 }
 for (const bundle of RUNTIME_BUNDLES) {
   if (!packed.has(bundle)) fail(`missing runtime bundle: ${bundle}`)

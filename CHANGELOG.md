@@ -18,6 +18,13 @@ as `@sophiadata-ai/dsh-claude` and built for the DSH `0.2.1-rc.5` package line.
   read-only `pack:verify` script using offline `npm pack --dry-run --json`
   manifest checks plus `node --check` on the committed Host/Client bundles.
   The `native-cli` CI matrix runs it on Ubuntu Node 22/24 and Windows Node 22.
+- The native Client bundle is now generated from `src/panel-mount.js` by the
+  package-owned tsdown configuration with path-independent output. CI rejects
+  generated-lib drift on all three native matrix legs, and `Check generated lib
+  drift` verifies it on `master`. Package preflight accepts only the exact four
+  runtime files, and a Windows CI smoke installs the real tarball into a fresh
+  consumer and checks that the installed Host and Client modules load. The
+  package remains private and unpublished.
 
 ## [0.3.3] - 2026-12-19
 

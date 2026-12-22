@@ -108,6 +108,23 @@ jobs:
           } finally { Pop-Location }
       - name: Verify native package tarball allowlist and bundle syntax
         run: pnpm run pack:verify
+      - name: Build generated native client from source
+        run: pnpm run client:build
+      - name: Check committed native client matches source
+        shell: pwsh
+        run: |
+          $drift = @(git status --porcelain=v1 --untracked-files=all -- lib/)
+          if ($drift.Count -gt 0) {
+            Write-Host ($drift -join "`n")
+            git --no-pager diff --stat -- lib/
+            Write-Error 'Generated native client differs from committed output. Run pnpm run client:build, review the diff, and commit lib/client.js.'
+            exit 1
+          }
+          Write-Host 'Generated native client matches committed output.'
+      - name: Smoke-test the installed native package tarball (Windows only)
+        if: runner.os == 'Windows'
+        timeout-minutes: 5
+        run: pnpm run smoke:pack
       - name: Stage diagnostics for the native adapter (Windows Runner only)
         if: ${{ runner.os == 'Windows' && steps.native_install.outcome == 'success' && !cancelled() }}
         timeout-minutes: 2

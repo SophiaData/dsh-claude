@@ -46,3 +46,31 @@ jobs:
             exit 1
           fi
           echo "Generated runtime and declaration files match committed output."
+
+  native-client:
+    name: Verify generated native client matches source
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 11.28.5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Install locked native package dependencies
+        run: pnpm install --dir packages/dsh-native-cli --frozen-lockfile --ignore-scripts
+      - name: Build and check committed native client
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm --dir packages/dsh-native-cli run client:build
+          changed="$(git status --porcelain=v1 --untracked-files=all -- packages/dsh-native-cli/lib/ || true)"
+          if [[ -n "$changed" ]]; then
+            echo "::error::Generated native client under packages/dsh-native-cli/lib/ differs from committed output. Run pnpm --dir packages/dsh-native-cli run client:build, review the diff, and commit lib/client.js."
+            printf '%s\n' "$changed"
+            git diff --stat -- packages/dsh-native-cli/lib/
+            exit 1
+          fi
+          echo "Generated native client matches committed output."

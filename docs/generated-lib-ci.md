@@ -31,11 +31,22 @@ Source maps embed the checked-out source text. Git may normalize committed CRLF 
 
 If the job reports drift, regenerate `lib/` from the matching source in a reviewed change and commit the rebuilt artifacts with it. To rerun the scan, push to `master` or use **Run workflow** for **Check generated lib drift**.
 
-## Experimental `packages/dsh-native-cli`: package preflight, no independent build config
+## Experimental `packages/dsh-native-cli`: generated client and installed smoke
 
-Root `lib/` is enforced by **Check generated lib drift**. The experimental subpackage `@sophiadata-ai/dsh-native-cli` is gated separately by **`native-cli`** in `.github/workflows/ci.yml` running `pnpm run pack:verify` on Ubuntu Node 22/24 and Windows Node 22. It has committed `lib/index.mjs` and `lib/client.js` bundles but no independent tsdown/esbuild/webpack build config in this repository, so **Check generated lib drift** does not run it.
+The experimental subpackage `@sophiadata-ai/dsh-native-cli` owns its browser client build in `packages/dsh-native-cli/tsdown.config.ts`. The canonical entry is `src/panel-mount.js`; run:
 
-The subpackage's `files` allowlist ships `lib/`, `package.json`, and `THIRD_PARTY_NOTICES.md` only; its `README.md` is the root repository README, which is not copied into the native package. `pnpm run pack:verify` uses `npm pack --dry-run --json --ignore-scripts --offline` with no tarball creation or publication, checks that `main` and `exports` (`.`, `./client`, `./package.json`) are present in the pack list, syntax-checks both committed bundles with `node --check`, and fails on undeclared `test/`, `terminal-*.xml`, `*.tsbuildinfo`, or other unexpected files. The package stays `private: true`; this is delivery readiness only, not a production Desktop install or published release.
+```bash
+pnpm install --dir packages/dsh-native-cli --frozen-lockfile --ignore-scripts
+pnpm --dir packages/dsh-native-cli run client:build
+```
+
+Commit the resulting `packages/dsh-native-cli/lib/client.js` together with its source change. The build wraps the browser bundle for the DSH module loader and strips path-bearing region comments, so checkout location does not affect the output. `lib/index.mjs` is the separately committed Host bundle. The **CI** `native-cli` matrix on Ubuntu Node 22/24 and Windows Node 22 builds the client from source and rejects any modified, deleted, or untracked file under `packages/dsh-native-cli/lib/`. On `master`, **Check generated lib drift** also runs a read-only `native-client` job using the locked native package dependencies and the same comparison; it never repairs or pushes generated output.
+
+The subpackage's `files` allowlist ships `lib/`, `package.json`, and `THIRD_PARTY_NOTICES.md` only; its `README.md` is the root repository README, which is not copied into the native package. `pack:verify` uses `npm pack --dry-run --json --ignore-scripts --offline` with no tarball creation or publication. It requires exactly four normalized, deduplicated entries: `package.json`, `THIRD_PARTY_NOTICES.md`, `lib/index.mjs`, and `lib/client.js`. There is no broad `lib/` filename regex: `main` and all `exports` entries must be in that exact set, and both committed bundles must pass `node --check`.
+
+On Windows Node 22, the `native-cli` job then runs `pnpm run smoke:pack`. That command creates a real tarball in the OS temp directory, installs it in a fresh consumer with `npm install --ignore-scripts`, and checks the installed Host exports plus loading the Client bundle through a minimal module-loader/React stub. It exercises the packed artifact outside the monorepo, not PTY binary loading or a real CLI session. The temporary consumer is removed after the check. The package stays `private: true`; these gates are delivery readiness only, not a production Desktop install or published release.
+
+Before removing `private: true` for a separately authorized release, the minimum admission gates are: the generated client matches source on CI, the exact allowlist and both bundle syntax checks pass, and the isolated installed-tarball smoke passes on Windows. A future release decision also needs its own publication, license and Host acceptance review.
 
 ## Security boundary
 
