@@ -7,14 +7,15 @@ const GENERATED_MARKER =
 
 /**
  * Wrap the browser entry in the DSH Client module-loader envelope. Strip
- * Rolldown's code-region comments: they contain checkout paths, which would
- * make the committed bundle vary with the build directory.
+ * Rolldown's module labels contain checkout or pnpm store paths. Those paths
+ * differ by runner and platform and are not runtime code.
  */
 export function wrapNativeClientModule(code: string): string {
   const body = code
     .replace(/\r\n?/g, '\n')
     .replace(/^\/\/#region .*\n?/gm, '')
     .replace(/^\/\/#endregion\n?/gm, '')
+    .replace(/^\/\/ ?(?=\S*[\\/])\S+\.(?:[cm]?js|tsx?)\s*\n?/gm, '')
     .trimEnd()
   return [
     GENERATED_MARKER,
