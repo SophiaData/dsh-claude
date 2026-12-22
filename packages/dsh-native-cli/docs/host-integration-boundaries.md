@@ -18,7 +18,7 @@
 
 | 宿主公开面 | 运行中能力的含义 | 与本包的关系 |
 | --- | --- | --- |
-| Gateway RPC 与 `remoteAccess` | Gateway 在方法执行前按调用 principal、action 和资源做部署策略裁决；owner 隐式获准，非 owner 取决于部署策略。 | 本包通过真实 Gateway 的 `nativeTerminals/list/launch/input/resize/close/stream` 工作，不替换授权策略。`list({})` 可返回获准的全局归属；`stream`、`input` 分别按 action 经过 `remoteAccess`，放行后服务校验原始 session/terminal 与实时 Agent 的 `liveOwner` 关系，不区分调用者身份。只获 list 放行的 guest 请求 stream 被真实 Gateway 拒绝；若部署策略也明确允许它 stream/input，其可观察/写入该终端。非 owner 边界是部署策略，不是本服务独立的 owner-only 隔离；UI 接管输入不新增或继承 Gateway 权限。 |
+| Gateway RPC 与 `remoteAccess` | Gateway 在方法执行前按调用 principal、action 和资源做部署策略裁决；owner 隐式获准，非 owner 取决于部署策略。 | 本包通过真实 Gateway 的 `nativeTerminals/list/launch/input/resize/close/stream` 工作，不替换授权策略。`list({})` 可返回获准的全局归属；`stream`、`input` 分别按 action 经过 `remoteAccess`，放行后服务校验原始 session/terminal 与实时 Agent 的 `liveOwner` 关系，不区分调用者身份。真实内存探针验证只获 list 放行的 guest 请求 stream 被拒；另已验证获 list+stream 放行但未获 input 的 guest 请求写入也返回 `remote-access/denied`、合成 PTY 写入为空。若部署策略也明确允许它 stream/input，其可观察/写入该终端。非 owner 边界是部署策略，不是本服务独立的 owner-only 隔离；UI 接管输入不新增或继承 Gateway 权限。 |
 | `agents` / `typert` | 宿主 Agent 与 Remote schema/方法与插件注册的接线。 | Host 侧包入口注入它们，注册自己的 `NativeTerminalService`；不修改安装目录或宿主源码。 |
 | `terminals` | 官方进程内可替换 PTY 后端注册、按精确 Agent 的 spawn/read/send/signal/kill。 | **本包未复用**这项服务。原生 CLI 实验走自己的 `NativeTerminalService`、PTY 适配和输出环，独立管理双会话归属与清理确认。 |
 | `terminalController` | 官方内置终端的内建会话工作台：按 Session/Agent 的列表、创建、attach/watch/retain、关闭与交还等 Remote。 | **本包未接入或替换**官方内置终端；运行时 Slots 中仍可见其独立的 `@deepseek-ai/dsh-client-ui-sidebar-terminal` 注册。不能把本包的共享清单当成内置终端清单。 |

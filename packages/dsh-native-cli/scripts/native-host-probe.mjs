@@ -139,6 +139,22 @@ try {
   guestAbort.abort()
   assert.equal(policy.calls.length, 4)
   console.info('native host probe: separately allowed stream action reaches live owner-bound terminal; policy, not caller identity, gates guest observation')
+  stage = 'invoke-host-input-without-input-action-denied'
+  const guestWriteText = 'guest-must-not-reach-pty'
+  const writeAbort = new AbortController()
+  const inputDenied = await gateway.invokeRpc('nativeTerminals/input',
+    { args: { request: { sessionId: 'session-a', id: terminalA.id, text: guestWriteText } } },
+    new AbortController().signal, { principal: guest, signal: writeAbort.signal })
+  assert.equal(inputDenied.ok, false)
+  assert.equal(inputDenied.error?.code, 'remote-access/denied')
+  assert.equal(JSON.stringify(inputDenied).includes(terminalA.id), false)
+  assert.equal(JSON.stringify(inputDenied).includes(guestWriteText), false)
+  assert.deepEqual(writes, [], 'a guest allowed to list and stream must not write without the input action')
+  assert.equal(policy.calls.length, 5)
+  assert.equal(policy.calls[4].action, 'nativeTerminals/input')
+  assert.equal(policy.calls[4].principal, guest)
+  writeAbort.abort()
+  console.info('native host probe: guest allowed list and stream but not input was refused; synthetic PTY writes stayed empty')
   const info = nativeClientContribution(z)
   stage = 'client-mount'
   try {
