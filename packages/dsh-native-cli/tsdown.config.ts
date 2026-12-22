@@ -6,9 +6,9 @@ const GENERATED_MARKER =
   '/* Generated from src/panel-mount.js by `pnpm run client:build`; do not edit by hand. */'
 
 /**
- * Wrap the browser entry in the DSH Client module-loader envelope. Strip
- * Rolldown's module labels contain checkout or pnpm store paths. Those paths
- * differ by runner and platform and are not runtime code.
+ * Wrap the browser entry in the DSH Client module-loader envelope and strip
+ * Rolldown's module labels. Those labels contain checkout or pnpm store paths
+ * that differ by runner and platform and are not runtime code.
  */
 export function wrapNativeClientModule(code: string): string {
   const body = code
