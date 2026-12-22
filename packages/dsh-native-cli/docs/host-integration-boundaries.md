@@ -1,0 +1,33 @@
+# 宿主集成边界
+
+本文记录 `@sophiadata-ai/dsh-native-cli` 在已安装的 DSH **0.3.0-rc.4** Desktop Web composition 中实际使用的公开面、与宿主既有终端能力的关系，以及尚未交付的壳层范围。事实依据是运行时 Client/Host Service 与 Slots 检索、已安装包的 `README.md`/`src/client/service.ts`，以及本包的探针和回归；不是完整官方插件目录，也不表示已安装或发布本包。
+
+## Client 公开面与本包使用
+
+| 宿主公开面 | 实际契约 | 本包如何使用 |
+| --- | --- | --- |
+| `slots.register` 的 `sidebar.right.pane.tab` | 右侧栏每个标签的 session-scoped 内容，携带 `nativeSessionId`；tab 标题在 `.title` 槽注册。 | 注册实验性的原生 CLI 标签，按传入的真实会话创建控制器；租约属于标签，不属于单次折叠。 |
+| `sidebarRightTabs.register` / `sidebarRight.openTab` | 标签类型注册表；已注册 kind 可被右侧栏指南打开，页面显示由右侧栏控制器负责。 | 用 `sidebarRightTabs.register` 以 `native-cli-terminal` 注册页面，提供 Claude、Codex、Agy 的本会话入口；不替换内置 Chat 或其他终端。跳回原会话后由 `sidebarRight.openTab` 显示它。 |
+| `uiWorkspace.openSession(target)` | 选择一个已知 Session 并显示其 Conversation；当前实现同步返回 `void`。 | 只读清单的“转到所属会话”将原始 `row.sessionId` 交给它，不直接写会话选择状态。 |
+| `sidebarRight.mounted.getSnapshot()` | 当前屏幕上的 Session 的可观察快照；全局面板替代会话时可为空。 | 仅在值等于目标 Session 时再调用页面打开；捕获同步异常并有限重试，用户切走后不抢导航。 |
+| `sidebarRight.openTab(kind, options?)` | 官方右侧栏页面打开、揭示/聚焦或展开；命令作用于当前屏幕 Session 的 adopted store，不存在/未就绪时抛错。 | 在目标 Session 就绪后显示 `native-cli-terminal`，不写私有布局存储，不调用终端控制。该服务按可选能力取得，缺失时保留导航但不调度。 |
+
+右侧栏布局仍由官方插件拥有，按 Session 分开持久化；原生 CLI 页面不是全局常驻窗口。折叠内容、切换会话与标签/租约释放以实际挂载、宿主进程和生命周期回归为准，不自行假设一个桌面窗口模型。
+
+## Host 公开面与本包关系
+
+| 宿主公开面 | 运行中能力的含义 | 与本包的关系 |
+| --- | --- | --- |
+| Gateway RPC 与 `remoteAccess` | Gateway 在方法执行前按调用 principal、action 和资源做部署策略裁决；owner 隐式获准，非 owner 取决于部署策略。 | 本包通过真实 Gateway 的 `nativeTerminals/list/launch/input/resize/close/stream` 工作，不替换授权策略。`list({})` 可返回获准的全局归属；`input/resize/close` 还要求实时会话归属。 |
+| `agents` / `typert` | 宿主 Agent 与 Remote schema/方法与插件注册的接线。 | Host 侧包入口注入它们，注册自己的 `NativeTerminalService`；不修改安装目录或宿主源码。 |
+| `terminals` | 官方进程内可替换 PTY 后端注册、按精确 Agent 的 spawn/read/send/signal/kill。 | **本包未复用**这项服务。原生 CLI 实验走自己的 `NativeTerminalService`、PTY 适配和输出环，独立管理双会话归属与清理确认。 |
+| `terminalController` | 官方内置终端的内建会话工作台：按 Session/Agent 的列表、创建、attach/watch/retain、关闭与交还等 Remote。 | **本包未接入或替换**官方内置终端；运行时 Slots 中仍可见其独立的 `@deepseek-ai/dsh-client-ui-sidebar-terminal` 注册。不能把本包的共享清单当成内置终端清单。 |
+| `cliAccounts` / `upstreamSkills` / `claudeCodeMods` | Host 中与 CLI 应用集成、账户界面或能力注册相关的公开服务。 | 原生 CLI 页面目前只以本地 preset 启动 Claude/Codex/Agy；不读取或修改这些账户注册，也不宣称完成这些 CLI 的官方插件替代。 |
+
+## 对“共享桌面管理壳”的约束
+
+- 当前交付是 **DSH Web 右侧栏中的实验性终端 + 宿主全局只读归属清单 + 回原会话的原生终端显示**。它利用真实宿主公开面，但没有独立多窗口壳、安装器或发布渠道。
+- “转到所属会话”只是官方会话导航与原生终端标签显示；它不把其他会话的终端输出嵌入当前视图，也不向它们发送 launch/input/resize/close。获得全局 `list` 权限不等于获得终端写权限。
+- 若要实现清单内直接管理其他会话终端或统一替代内置终端，需要另行设计并验证全局控制/观察的授权、生命周期、输出隔离与状态冲突处理，不能仅凭现有 `list({})` 或把 `sessionId` 换成 `terminalId` 推导。该能力不在当前实现内。
+
+[![](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)
