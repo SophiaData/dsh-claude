@@ -4,6 +4,12 @@ import { isRawModeExitShortcut, nativePanelState, terminalKeyData } from '../src
 type Item = (item: unknown) => boolean
 const key = (value: string, modifiers: Record<string, unknown> = {}) => ({ key: value, ...modifiers })
 const terminal = { id: 'terminal-a', status: 'running', exitCode: null }
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((ok, fail) => { resolve = ok; reject = fail })
+  return { promise, resolve, reject }
+}
 
 async function runningPanel(input: (request: any) => Promise<unknown>) {
   let onItem!: Item
@@ -122,7 +128,7 @@ describe('ordered raw writes through the native panel view', () => {
     const input = vi.fn(async (request: { text: string }) => {
       if (!failed) { failed = true; throw new Error('native write failed') }
     })
-    const { panel, transport } = await runningPanel(input)
+    const { panel, transport, onItem } = await runningPanel(input)
     try {
       await panel.input('a')
       expect(panel.getSnapshot()).toMatchObject({ phase: 'running', inputPaused: true, inputError: 'native write failed' })
@@ -132,7 +138,51 @@ describe('ordered raw writes through the native panel view', () => {
       await panel.input('confirmed')
       expect(input).toHaveBeenCalledTimes(2)
       expect(input.mock.calls[1][0]).toMatchObject({ sessionId: 'session-a', id: 'terminal-a', text: 'confirmed' })
+      // The list response is a fresh object for the same Host id. It must not
+      // replace the row captured by the still-installed stream observer.
+      expect(onItem({ type: 'chunk', id: 'terminal-a', b64: Buffer.from('after-resume').toString('base64') })).toBe(false)
+      expect(panel.getSnapshot()).toMatchObject({ phase: 'running', text: 'after-resume', inputPaused: false })
+      expect(onItem({ type: 'exit', id: 'terminal-a', exitCode: 7 })).toBe(true)
+      expect(panel.getSnapshot()).toMatchObject({ phase: 'exited', exitCode: 7, error: null })
+      await panel.input('after-exit')
+      expect(input).toHaveBeenCalledTimes(2)
     } finally { panel.dispose() }
+  })
+
+  it('ignores stale resume replies after a later exit or a newer failed write', async () => {
+    let failures = 0
+    const input = vi.fn(async () => { failures++; throw new Error(`write failed ${failures}`) })
+    const { panel, transport, onItem } = await runningPanel(input)
+    const firstList = deferred<any[]>()
+    const secondList = deferred<any[]>()
+    const thirdList = deferred<any[]>()
+    try {
+      await panel.input('first')
+      expect(panel.getSnapshot()).toMatchObject({ phase: 'running', inputPaused: true, inputError: 'write failed 1' })
+      transport.list.mockReturnValueOnce(firstList.promise).mockReturnValueOnce(secondList.promise)
+      const firstResume = panel.resumeInput()
+      const secondResume = panel.resumeInput()
+      await vi.waitFor(() => expect(transport.list).toHaveBeenCalledTimes(2))
+      firstList.resolve([{ ...terminal, sessionId: 'session-a' }])
+      await expect(firstResume).resolves.toBe(true)
+      // A new write can fail again while the second, older resume is pending.
+      await panel.input('second')
+      expect(panel.getSnapshot()).toMatchObject({ phase: 'running', inputPaused: true, inputError: 'write failed 2' })
+      secondList.resolve([{ ...terminal, sessionId: 'session-a' }])
+      await expect(secondResume).resolves.toBe(false)
+      expect(panel.getSnapshot()).toMatchObject({ phase: 'running', inputPaused: true, inputError: 'write failed 2', error: null })
+      // A pending resume reply also cannot revive the panel after a real exit.
+      transport.list.mockReturnValueOnce(thirdList.promise)
+      const exitResume = panel.resumeInput()
+      await vi.waitFor(() => expect(transport.list).toHaveBeenCalledTimes(3))
+      expect(onItem({ type: 'exit', id: 'terminal-a', exitCode: 7 })).toBe(true)
+      thirdList.resolve([{ ...terminal, sessionId: 'session-a' }])
+      await expect(exitResume).resolves.toBe(false)
+      expect(panel.getSnapshot()).toMatchObject({ phase: 'exited', exitCode: 7, inputPaused: false, error: null })
+    } finally {
+      firstList.resolve([]); secondList.resolve([]); thirdList.resolve([])
+      panel.dispose()
+    }
   })
 
   it('keeps input paused if the Host cannot confirm that the same terminal is running', async () => {

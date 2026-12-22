@@ -238,9 +238,9 @@ function nativePanelState({ transport, sessionId }) {
 			...payload
 		});
 	};
-	const reconcileFromHost = async (allowSameRunning, op) => {
+	const reconcileFromHost = async (allowSameRunning, op, expectedInputEpoch) => {
 		const rows = await call("list", {});
-		if (disposed || clearing || !active || op !== operation) return {
+		if (disposed || clearing || !active || op !== operation || expectedInputEpoch !== void 0 && expectedInputEpoch !== inputEpoch) return {
 			stale: true,
 			active: Boolean(active)
 		};
@@ -271,7 +271,6 @@ function nativePanelState({ transport, sessionId }) {
 				active: Boolean(active)
 			};
 		}
-		active = row;
 		if (snapshot.phase !== "failed") {
 			if (row.status === "exited") {
 				snapshot.phase = "exited";
@@ -531,14 +530,15 @@ function nativePanelState({ transport, sessionId }) {
 			if (disposed || !active || snapshot.phase !== "running" || !snapshot.inputPaused) return false;
 			const target = active;
 			const op = operation;
+			const epoch = inputEpoch;
 			try {
-				if ((await reconcileFromHost(false, op)).stale || disposed || op !== operation || snapshot.phase !== "running" || !active || active.id !== target.id || !snapshot.inputPaused) return false;
+				if ((await reconcileFromHost(false, op, epoch)).stale || disposed || op !== operation || epoch !== inputEpoch || snapshot.phase !== "running" || !active || active.id !== target.id || !snapshot.inputPaused) return false;
 				resetInputQueue();
 				clearInputFailure();
 				publish();
 				return true;
 			} catch (e) {
-				if (!disposed && op === operation && active === target && snapshot.phase === "running") {
+				if (!disposed && op === operation && epoch === inputEpoch && active === target && snapshot.phase === "running" && snapshot.inputPaused) {
 					snapshot.inputPaused = true;
 					snapshot.inputError = `无法确认终端可继续输入：${e instanceof Error ? e.message : String(e)}`;
 					publish();

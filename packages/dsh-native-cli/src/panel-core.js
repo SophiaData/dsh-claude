@@ -145,9 +145,10 @@ export function nativePanelState({ transport, sessionId }) {
     const result = await transport[op]({ sessionId, ...payload })
     return result
   }
-  const reconcileFromHost = async (allowSameRunning, op) => {
+  const reconcileFromHost = async (allowSameRunning, op, expectedInputEpoch) => {
     const rows = await call('list', {})
-    if (disposed || clearing || !active || op !== operation) return { stale: true, active: Boolean(active) }
+    if (disposed || clearing || !active || op !== operation
+      || (expectedInputEpoch !== undefined && expectedInputEpoch !== inputEpoch)) return { stale: true, active: Boolean(active) }
     if (!Array.isArray(rows)) throw new Error('终端列表响应无效')
     const row = rows.find(candidate => candidate?.sessionId === sessionId)
     if (row && (typeof row.id !== 'string' || !row.id)) throw new Error('终端列表响应无效')
@@ -168,7 +169,9 @@ export function nativePanelState({ transport, sessionId }) {
       attach(row)
       return { stale: false, active: Boolean(active) }
     }
-    active = row
+    // Keep the original row object: the existing stream closures compare by
+    // identity to decide whether they still own this observation. Replacing
+    // it would silence a healthy stream even though the Host id is the same.
     if (snapshot.phase !== 'failed') {
       if (row.status === 'exited') {
         snapshot.phase = 'exited'
@@ -418,9 +421,10 @@ export function nativePanelState({ transport, sessionId }) {
       if (disposed || !active || snapshot.phase !== 'running' || !snapshot.inputPaused) return false
       const target = active
       const op = operation
+      const epoch = inputEpoch
       try {
-        const reconciled = await reconcileFromHost(false, op)
-        if (reconciled.stale || disposed || op !== operation || snapshot.phase !== 'running'
+        const reconciled = await reconcileFromHost(false, op, epoch)
+        if (reconciled.stale || disposed || op !== operation || epoch !== inputEpoch || snapshot.phase !== 'running'
           || !active || active.id !== target.id || !snapshot.inputPaused) return false
         // The Host still reports this exact id as running. Only now clear the
         // write failure and allow fresh input; queued pre-failure keys stay dead.
@@ -429,7 +433,7 @@ export function nativePanelState({ transport, sessionId }) {
         publish()
         return true
       } catch (e) {
-        if (!disposed && op === operation && active === target && snapshot.phase === 'running') {
+        if (!disposed && op === operation && epoch === inputEpoch && active === target && snapshot.phase === 'running' && snapshot.inputPaused) {
           snapshot.inputPaused = true
           snapshot.inputError = `无法确认终端可继续输入：${e instanceof Error ? e.message : String(e)}`
           publish()
