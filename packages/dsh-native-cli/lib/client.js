@@ -399,13 +399,15 @@ function nativePanelState({ transport, sessionId }) {
 			if (disposed || !active || snapshot.phase !== "running") return;
 			if (typeof text !== "string") throw new Error("终端输入必须是文本");
 			if (clearPending) throw new Error("等待终端回收确认期间不能发送输入");
+			const target = active;
+			const op = operation;
 			try {
 				await call("input", {
-					id: active.id,
+					id: target.id,
 					text
 				});
 			} catch (e) {
-				fail(e);
+				if (!disposed && op === operation && active === target && snapshot.phase === "running") fail(e);
 			}
 		},
 		async close() {

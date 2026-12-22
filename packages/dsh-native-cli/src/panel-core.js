@@ -304,7 +304,13 @@ export function nativePanelState({ transport, sessionId }) {
       if (disposed || !active || snapshot.phase !== 'running') return
       if (typeof text !== 'string') throw new Error('终端输入必须是文本')
       if (clearPending) throw new Error('等待终端回收确认期间不能发送输入')
-      try { await call('input', { id: active.id, text }) } catch (e) { fail(e) }
+      const target = active
+      const op = operation
+      try { await call('input', { id: target.id, text }) } catch (e) {
+        // An old send must not paint an error over a closed, replaced, or
+        // unconfirmed newer terminal state.
+        if (!disposed && op === operation && active === target && snapshot.phase === 'running') fail(e)
+      }
     },
     async close() {
       // A recorded old close can still have a Host-owned process if native

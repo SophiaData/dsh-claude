@@ -326,4 +326,29 @@ describe('native panel attaches observations instead of trusting a listed runnin
     expect(panel.getSnapshot()).toMatchObject({ phase: 'running', error: null })
     panel.dispose()
   })
+
+  it('does not paint a late input rejection over a newer running terminal', async () => {
+    let onItem!: Item
+    const oldInput = deferred<undefined>()
+    const first = { ...terminal, sessionId: 'session-a' }
+    const second = { ...terminal, id: 'terminal-b', sessionId: 'session-a' }
+    const launch = vi.fn()
+      .mockResolvedValueOnce({ sessionId: 'session-a', terminal: first })
+      .mockResolvedValueOnce({ sessionId: 'session-a', terminal: second })
+    const stream = vi.fn((_request, listener: Item) => { onItem = listener; return vi.fn() })
+    const transport = { list: vi.fn(async () => []), launch, stream, input: vi.fn(() => oldInput.promise), close: vi.fn() }
+    const panel = nativePanelState({ transport, sessionId: 'session-a' })
+    await panel.launch('codex')
+    onItem(ready('terminal-a'))
+    const sending = panel.input('old command')
+    expect(transport.input).toHaveBeenCalledTimes(1)
+    expect(onItem({ type: 'closed', id: 'terminal-a', exitCode: 7 })).toBe(true)
+    await panel.launch('claude')
+    expect(onItem(ready('terminal-b'))).toBe(false)
+    onItem({ type: 'chunk', id: 'terminal-b', b64: Buffer.from('new terminal').toString('base64') })
+    oldInput.reject(new Error('late write denied'))
+    await sending
+    expect(panel.getSnapshot()).toMatchObject({ phase: 'running', error: null, text: 'new terminal' })
+    panel.dispose()
+  })
 })
