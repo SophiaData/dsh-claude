@@ -165,7 +165,7 @@ it('keeps a real lease subscribed through StrictMode and collapse during a pendi
   const iterator = {
     next: () => queue.length ? Promise.resolve({ done: false as const, value: queue.shift() })
       : new Promise<IteratorResult<unknown>>(resolve => { wake = resolve }),
-    return: () => Promise.resolve({ done: true as const, value: undefined }),
+    return: vi.fn(() => Promise.resolve({ done: true as const, value: undefined })),
   }
   const handle = { [Symbol.asyncIterator]: () => iterator, dispose: vi.fn() }
   const row = {
@@ -261,6 +261,19 @@ it('keeps a real lease subscribed through StrictMode and collapse during a pendi
   expect(host.querySelector('input[aria-label="发送到原生 CLI"]')?.hasAttribute('readonly')).toBe(true)
   expect(service.input).toHaveBeenCalledTimes(1)
   expect(service.stream).toHaveBeenCalledTimes(1)
+  expect(service.close).not.toHaveBeenCalled()
+  // The lease belongs to session A. A prop switch to B must not expose its
+  // paused screen or subscription while B acquires its own controller.
+  await act(async () => {
+    root.render(React.createElement(React.StrictMode, null, React.createElement(TabComponent!, { nativeSessionId: 'session-b' })))
+    await tick(40)
+  })
+  await vi.waitFor(() => expect(iterator.return).toHaveBeenCalled(), { timeout: 2500 })
+  expect(host.querySelector('[data-native-cli-input-paused]')).toBeNull()
+  expect(host.querySelector('[data-native-cli-output] .xterm')).toBeNull()
+  expect(host.querySelector('[data-native-cli-output]')?.textContent).toContain('尚无终端输出')
+  expect(host.querySelector('[data-native-cli-size]')).toBeNull()
+  expect(host.querySelector('[data-native-cli-panel] [role=status]')?.textContent).toBe('未启动')
   expect(service.close).not.toHaveBeenCalled()
   await act(async () => root.unmount())
 })

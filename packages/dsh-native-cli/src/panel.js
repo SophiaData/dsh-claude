@@ -132,20 +132,21 @@ export function NativeCliDock({ sessionId, createNative, parentView, initialOpen
 /** An independent right-side tab, not the existing shell terminal or Chat. */
 export const NATIVE_PAGE_ID = 'native-cli.terminal'
 export function NativeTerminalTab({ sessionId, createNative }) {
-  const [view, setView] = React.useState(null)
+  const [owned, setOwned] = React.useState(null)
   React.useEffect(() => {
     if (!createNative || !sessionId) return
     // The tab owns the controller for its full lifetime, not for one visual
     // open state. Collapsing the body only unmounts the view; it must not
     // abort a pending launch or discard input-pause/replay state.
     const lease = createNative(sessionId)
-    setView(lease)
+    setOwned({ lease, sessionId, createNative })
     void lease.refresh()
     return () => {
-      setView(current => current === lease ? null : current)
+      setOwned(current => current?.lease === lease ? null : current)
       lease.dispose()
     }
   }, [sessionId, createNative])
+  const view = owned && owned.sessionId === sessionId && owned.createNative === createNative ? owned.lease : null
   return h('div', { 'data-native-cli-page': true, style: { padding: 12 } },
     view && h(NativeCliDock, { sessionId, parentView: view, initialOpen: true }))
 }

@@ -13937,17 +13937,22 @@ function NativeCliDock({ sessionId, createNative, parentView, initialOpen = fals
 /** An independent right-side tab, not the existing shell terminal or Chat. */
 const NATIVE_PAGE_ID = "native-cli.terminal";
 function NativeTerminalTab({ sessionId, createNative }) {
-	const [view, setView] = react.default.useState(null);
+	const [owned, setOwned] = react.default.useState(null);
 	react.default.useEffect(() => {
 		if (!createNative || !sessionId) return;
 		const lease = createNative(sessionId);
-		setView(lease);
+		setOwned({
+			lease,
+			sessionId,
+			createNative
+		});
 		lease.refresh();
 		return () => {
-			setView((current) => current === lease ? null : current);
+			setOwned((current) => current?.lease === lease ? null : current);
 			lease.dispose();
 		};
 	}, [sessionId, createNative]);
+	const view = owned && owned.sessionId === sessionId && owned.createNative === createNative ? owned.lease : null;
 	return h("div", {
 		"data-native-cli-page": true,
 		style: { padding: 12 }
