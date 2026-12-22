@@ -55,6 +55,7 @@ export function nativePanelState({ transport, sessionId }) {
   let clearing = false
   let clearPending = false
   let launchPending = false
+  let operation = 0
   let afterDispose
   let finishAfterDispose
   const snapshot = { phase: 'idle', text: '', exitCode: null, error: null, snapshotBytes: 0 }
@@ -82,9 +83,9 @@ export function nativePanelState({ transport, sessionId }) {
     const result = await transport[op]({ sessionId, ...payload })
     return result
   }
-  const reconcileFromHost = async (allowSameRunning = false) => {
+  const reconcileFromHost = async (allowSameRunning, op) => {
     const rows = await call('list', {})
-    if (disposed || clearing || !active) return active
+    if (disposed || clearing || !active || op !== operation) return { stale: true, active: Boolean(active) }
     if (!Array.isArray(rows)) throw new Error('终端列表响应无效')
     const row = rows.find(candidate => candidate?.sessionId === sessionId)
     if (row && (typeof row.id !== 'string' || !row.id)) throw new Error('终端列表响应无效')
@@ -96,12 +97,12 @@ export function nativePanelState({ transport, sessionId }) {
       snapshot.phase = 'idle'; snapshot.exitCode = null; snapshot.error = null
       snapshot.text = ''; snapshot.snapshotBytes = 0; decoder = new TextDecoder()
       publish()
-      return undefined
+      return { stale: false, active: false }
     }
     if (row.id !== active.id || (allowSameRunning && row.status === 'running')) {
       // Adopt the live Host record. Never close a different/new id here.
       attach(row)
-      return active
+      return { stale: false, active: Boolean(active) }
     }
     active = row
     if (snapshot.phase !== 'failed') {
@@ -111,7 +112,7 @@ export function nativePanelState({ transport, sessionId }) {
         publish()
       } else if (row.status === 'cleaning') { snapshot.phase = 'cleaning'; publish() }
     }
-    return active
+    return { stale: false, active: Boolean(active) }
   }
   const attach = (row, preserveError = false) => {
     stopObservation()
@@ -236,14 +237,16 @@ export function nativePanelState({ transport, sessionId }) {
       if (disposed || launchPending) return
       if (active && ['running', 'starting', 'clearing'].includes(snapshot.phase)) return
       launchPending = true
+      const op = ++operation
       try {
         if (!presets.some(p => p.id === preset)) throw new Error('请选择 Claude / Codex / Agy')
         if (active) {
           // A peer may have closed this terminal after our own exit event, so
           // our stream is gone. Reconcile before deciding to launch or attach;
           // adopting a newer id is never permission to close or replace it.
-          if (await reconcileFromHost(true)) return
-          if (disposed) return
+          const reconciled = await reconcileFromHost(true, op)
+          if (reconciled.stale || disposed) return
+          if (reconciled.active) return
         }
         snapshot.phase = 'starting'; snapshot.error = null; publish()
         const result = await call('launch', { preset, cols: 100, rows: 28 })
@@ -303,6 +306,7 @@ export function nativePanelState({ transport, sessionId }) {
       // teardown was not confirmed; offer an explicit close again rather than
       // granting input or starting a second process for the same Session.
       if (!active || clearing || disposed || snapshot.phase === 'starting') return
+      const op = ++operation
       try {
         // Detach the old observation while the Host handles the request.
         // Its output is not evidence that a pending close was confirmed.
@@ -321,7 +325,7 @@ export function nativePanelState({ transport, sessionId }) {
         clearing = false; clearPending = false
         snapshot.phase = 'failed'; fail(e)
         if (!disposed && active) {
-          try { await reconcileFromHost(false) } catch {
+          try { await reconcileFromHost(false, op) } catch {
             // No list receipt: keep the old active id and the original failure.
           }
         }

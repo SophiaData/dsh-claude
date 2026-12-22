@@ -129,6 +129,7 @@ function nativePanelState({ transport, sessionId }) {
 	let clearing = false;
 	let clearPending = false;
 	let launchPending = false;
+	let operation = 0;
 	let afterDispose;
 	let finishAfterDispose;
 	const snapshot = {
@@ -161,9 +162,12 @@ function nativePanelState({ transport, sessionId }) {
 			...payload
 		});
 	};
-	const reconcileFromHost = async (allowSameRunning = false) => {
+	const reconcileFromHost = async (allowSameRunning, op) => {
 		const rows = await call("list", {});
-		if (disposed || clearing || !active) return active;
+		if (disposed || clearing || !active || op !== operation) return {
+			stale: true,
+			active: Boolean(active)
+		};
 		if (!Array.isArray(rows)) throw new Error("终端列表响应无效");
 		const row = rows.find((candidate) => candidate?.sessionId === sessionId);
 		if (row && (typeof row.id !== "string" || !row.id)) throw new Error("终端列表响应无效");
@@ -177,11 +181,17 @@ function nativePanelState({ transport, sessionId }) {
 			snapshot.snapshotBytes = 0;
 			decoder = new TextDecoder();
 			publish();
-			return;
+			return {
+				stale: false,
+				active: false
+			};
 		}
 		if (row.id !== active.id || allowSameRunning && row.status === "running") {
 			attach(row);
-			return active;
+			return {
+				stale: false,
+				active: Boolean(active)
+			};
 		}
 		active = row;
 		if (snapshot.phase !== "failed") {
@@ -194,7 +204,10 @@ function nativePanelState({ transport, sessionId }) {
 				publish();
 			}
 		}
-		return active;
+		return {
+			stale: false,
+			active: Boolean(active)
+		};
 	};
 	const attach = (row, preserveError = false) => {
 		stopObservation();
@@ -327,11 +340,13 @@ function nativePanelState({ transport, sessionId }) {
 				"clearing"
 			].includes(snapshot.phase)) return;
 			launchPending = true;
+			const op = ++operation;
 			try {
 				if (!presets.some((p) => p.id === preset)) throw new Error("请选择 Claude / Codex / Agy");
 				if (active) {
-					if (await reconcileFromHost(true)) return;
-					if (disposed) return;
+					const reconciled = await reconcileFromHost(true, op);
+					if (reconciled.stale || disposed) return;
+					if (reconciled.active) return;
 				}
 				snapshot.phase = "starting";
 				snapshot.error = null;
@@ -392,6 +407,7 @@ function nativePanelState({ transport, sessionId }) {
 		},
 		async close() {
 			if (!active || clearing || disposed || snapshot.phase === "starting") return;
+			const op = ++operation;
 			try {
 				clearing = true;
 				clearPending = true;
@@ -415,7 +431,7 @@ function nativePanelState({ transport, sessionId }) {
 				snapshot.phase = "failed";
 				fail(e);
 				if (!disposed && active) try {
-					await reconcileFromHost(false);
+					await reconcileFromHost(false, op);
 				} catch {}
 			}
 		},

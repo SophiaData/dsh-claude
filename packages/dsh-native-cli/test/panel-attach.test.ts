@@ -4,6 +4,11 @@ import { nativePanelState } from '../src/panel-core.js'
 type Item = (item: unknown) => boolean
 const ready = (id: string) => ({ type: 'ready', id, snapshotBytes: 0 })
 const terminal = { id: 'terminal-a', status: 'running', exitCode: null as number | null }
+function deferred<T>() {
+  let resolve!: (value:T) => void
+  const promise = new Promise<T>(res => { resolve = res })
+  return { promise, resolve }
+}
 
 describe('native panel attaches observations instead of trusting a listed running row', () => {
   it('keeps input disabled on refresh until the matching terminal stream is ready', async () => {
@@ -215,6 +220,65 @@ describe('native panel attaches observations instead of trusting a listed runnin
     expect(panel.getSnapshot()).toMatchObject({ phase: 'exited', exitCode: 7 })
     await panel.input('closed')
     expect(transport.input).not.toHaveBeenCalled()
+    panel.dispose()
+  })
+
+  it('ignores a late empty list from an old close after a newer launch attached its terminal', async () => {
+    let onItem!: Item
+    const oldCloseList = deferred<any[]>()
+    const launchList = deferred<any[]>()
+    const a = { ...terminal, sessionId: 'session-a' }
+    const b = { ...terminal, id: 'terminal-b', sessionId: 'session-a' }
+    const list = vi.fn()
+      .mockResolvedValueOnce([a])
+      .mockReturnValueOnce(oldCloseList.promise)
+      .mockReturnValueOnce(launchList.promise)
+    const close = vi.fn(async () => { throw new Error('old owner is already gone') })
+    const launch = vi.fn(async () => ({ sessionId: 'session-a', terminal: b }))
+    const stream = vi.fn((_request, listener: Item) => { onItem = listener; return vi.fn() })
+    const input = vi.fn(async () => undefined)
+    const panel = nativePanelState({ transport: { list, launch, input, close, stream }, sessionId: 'session-a' })
+    await panel.refresh()
+    onItem(ready('terminal-a'))
+    const closing = panel.close()
+    await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(2))
+    const launching = panel.launch('claude')
+    await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(3))
+    launchList.resolve([])
+    await launching
+    expect(stream).toHaveBeenCalledTimes(2)
+    expect(onItem(ready('terminal-b'))).toBe(false)
+    onItem({ type: 'chunk', id: 'terminal-b', b64: Buffer.from('new-view').toString('base64') })
+    oldCloseList.resolve([])
+    await closing
+    expect(panel.getSnapshot()).toMatchObject({ phase: 'running', text: 'new-view', error: null })
+    await panel.input('to-new-terminal')
+    expect(input).toHaveBeenCalledWith({ sessionId: 'session-a', id: 'terminal-b', text: 'to-new-terminal' })
+    panel.dispose()
+  })
+
+  it('does not launch after a later close succeeds while an older reconciliation list is pending', async () => {
+    let onItem!: Item
+    const launchList = deferred<any[]>()
+    const a = { ...terminal, sessionId: 'session-a' }
+    const list = vi.fn().mockResolvedValueOnce([a]).mockReturnValueOnce(launchList.promise)
+    const launch = vi.fn()
+    const close = vi.fn(async () => ({ exitCode: 0 }))
+    const stream = vi.fn((_request, listener: Item) => { onItem = listener; return vi.fn() })
+    const form = { list, launch, close, stream, input: vi.fn(async () => undefined) }
+    const panel = nativePanelState({ transport: form, sessionId: 'session-a' })
+    await panel.refresh()
+    onItem(ready('terminal-a'))
+    onItem({ type: 'exit', id: 'terminal-a', exitCode: 3 })
+    const launching = panel.launch('claude')
+    await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(2))
+    await panel.close()
+    expect(panel.getSnapshot()).toMatchObject({ phase: 'idle', exitCode: 0 })
+    launchList.resolve([a])
+    await launching
+    expect(launch).not.toHaveBeenCalled()
+    expect(panel.getSnapshot()).toMatchObject({ phase: 'idle', exitCode: 0 })
+    expect(stream).toHaveBeenCalledTimes(1)
     panel.dispose()
   })
 })
