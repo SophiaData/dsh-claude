@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
 import { afterEach, expect, it, vi } from 'vitest'
 import { NativeCliDock } from '../src/panel.js'
+import { apply as applyPanel } from '../src/panel-mount.js'
 
 const tick = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms))
 let host: HTMLDivElement | undefined
@@ -146,5 +147,76 @@ it('rebuilds after a replay gap and puts its visible warning outside the clipped
   expect(getComputedStyle(output()).overflow).toBe('hidden')
   expect(output().querySelectorAll('.xterm')).toHaveLength(1)
   expect(view.input).not.toHaveBeenCalled()
+  await publish({ renderEpoch: 2, append: '\x1b[2J\x1b[HFresh-session-state' })
+  await vi.waitFor(() => expect(rows()).toContain('Fresh-session-state'), { timeout: 2500 })
+  expect(host.querySelector('[data-native-cli-render-notice]')).toBeNull()
+  await act(async () => root.unmount())
+})
+
+it('keeps a live real-lease subscription through StrictMode using the registered tab entry', async () => {
+  let TabComponent: React.ComponentType<any> | undefined
+  const queue: unknown[] = []
+  let wake: ((result: IteratorResult<unknown>) => void) | undefined
+  const push = (value: unknown) => {
+    if (wake) { const resume = wake; wake = undefined; resume({ done: false, value }) }
+    else queue.push(value)
+  }
+  const iterator = {
+    next: () => queue.length ? Promise.resolve({ done: false as const, value: queue.shift() })
+      : new Promise<IteratorResult<unknown>>(resolve => { wake = resolve }),
+    return: () => Promise.resolve({ done: true as const, value: undefined }),
+  }
+  const handle = { [Symbol.asyncIterator]: () => iterator, dispose: vi.fn() }
+  const row = {
+    id: 'terminal-real-lease', terminalId: 'terminal-real-lease', status: 'running', exitCode: null, cols: 100, rows: 28,
+    preset: 'claude', cwd: 'C:\\work', pid: 4100, startedAt: '2026-12-22T00:00:00.000Z', sessionId: 'session-real-lease',
+  }
+  const service = {
+    list: vi.fn(async () => ({ ok: true, value: [] })),
+    launch: vi.fn(async () => ({ ok: true, value: { sessionId: 'session-real-lease', terminal: { ...row } } })),
+    input: vi.fn(async () => ({ ok: true, value: undefined })), resize: vi.fn(async () => ({ ok: true, value: undefined })),
+    close: vi.fn(async () => ({ ok: true, value: { exitCode: 0 } })), stream: vi.fn(() => handle),
+  }
+  const ctx = {
+    remote: { $mount: vi.fn(async () => vi.fn()) },
+    get: (key: string) => key === 'remote.nativeTerminals' ? service : undefined,
+    slots: {
+      register: (_options: unknown, component: any) => component,
+      inject: (name: string, factory: () => any) => {
+        const registered = factory()
+        if (name === 'sidebar.right.pane.tab') TabComponent = registered
+        return vi.fn()
+      },
+    },
+    sidebarRightTabs: { register: () => vi.fn() },
+    effect: () => vi.fn(),
+  }
+  await applyPanel(ctx as any)
+  expect(TabComponent).toBeTypeOf('function')
+  host = document.createElement('div')
+  document.body.appendChild(host)
+  const root = createRoot(host)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  Object.defineProperty(window, 'matchMedia', { configurable: true, writable: true, value: vi.fn(() => ({
+    matches: false, media: '', onchange: null, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent() { return false },
+  })) })
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ measureText: (value: string) => ({ width: value.length * 7 }) } as any)
+  await act(async () => {
+    root.render(React.createElement(React.StrictMode, null, React.createElement(TabComponent!, { nativeSessionId: 'session-real-lease' })))
+    await tick(20)
+  })
+  // Effect replay must leave the panel subscribed through its new real lease.
+  const launch = [...host.querySelectorAll('button')].find(button => button.textContent === 'Claude') as HTMLButtonElement
+  expect(launch).toBeTruthy()
+  await act(async () => { launch.dispatchEvent(new MouseEvent('click', { bubbles: true })); await tick(30) })
+  await vi.waitFor(() => expect(service.stream).toHaveBeenCalledTimes(1), { timeout: 2500 })
+  await act(async () => {
+    push({ type: 'ready', id: row.id, snapshotBytes: 0 })
+    push({ type: 'chunk', id: row.id, b64: Buffer.from('\x1b[2J\x1b[HAfter-Strict-replay').toString('base64') })
+    await tick(30)
+  })
+  const rows = () => [...host!.querySelectorAll('[data-native-cli-output] .xterm-rows>div')].map(el => el.textContent ?? '').join('\n')
+  await vi.waitFor(() => expect(rows()).toContain('After-Strict-replay'), { timeout: 2500 })
+  expect(host.querySelector('[data-native-cli-panel] [role=status]')?.textContent).toBe('原生终端运行中')
   await act(async () => root.unmount())
 })

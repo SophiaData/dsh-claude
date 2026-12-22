@@ -123,7 +123,8 @@ export function NativeCliDock({ sessionId, createNative, parentView, initialOpen
           && h('small', { 'data-native-cli-size': true }, `终端尺寸：${state.cols} × ${state.rows}`),
         h('button', { type: 'button', 'data-native-cli-fit': true, onClick: fitTerminal }, '适配终端尺寸')),
       state?.resizeError && h('small', { 'data-native-cli-resize-error': true, role: 'alert' }, `终端尺寸调整未确认：${state.resizeError}`),
-      h(NativeOutput, { state, outputRef, screenApiRef, view, identity: sessionId ?? '' }),
+      h(NativeOutput, { key: `${sessionId ?? ''}:${state?.renderEpoch ?? 'none'}:${viewKey(view)}`,
+        state, outputRef, screenApiRef, view, identity: sessionId ?? '' }),
     ),
   )
 }
@@ -131,17 +132,19 @@ export function NativeCliDock({ sessionId, createNative, parentView, initialOpen
 /** An independent right-side tab, not the existing shell terminal or Chat. */
 export const NATIVE_PAGE_ID = 'native-cli.terminal'
 export function NativeTerminalTab({ sessionId, createNative }) {
-  const view = React.useMemo(() => createNative ? createNative(sessionId) : null, [sessionId, createNative])
-  React.useEffect(() => {
-    if (!view) return
-    void view.refresh()
-    return () => { view.dispose() }
-  }, [view])
   return h('div', { 'data-native-cli-page': true, style: { padding: 12 } },
-    h(NativeCliDock, { sessionId, createNative, parentView: view, initialOpen: true }))
+    h(NativeCliDock, { sessionId, createNative, initialOpen: true }))
 }
 
 let xtermStyleInstalled = false
+const screenViewKeys = new WeakMap()
+let nextScreenViewKey = 0
+function viewKey(view) {
+  if (!view || typeof view !== 'object') return 'none'
+  let key = screenViewKeys.get(view)
+  if (!key) { key = ++nextScreenViewKey; screenViewKeys.set(view, key) }
+  return key
+}
 function installXtermStyle() {
   if (xtermStyleInstalled || typeof document === 'undefined') return
   const style = document.createElement('style')

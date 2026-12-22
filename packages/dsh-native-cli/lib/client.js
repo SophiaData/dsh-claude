@@ -13926,6 +13926,7 @@ function NativeCliDock({ sessionId, createNative, parentView, initialOpen = fals
 		"data-native-cli-resize-error": true,
 		role: "alert"
 	}, `终端尺寸调整未确认：${state.resizeError}`), h(NativeOutput, {
+		key: `${sessionId ?? ""}:${state?.renderEpoch ?? "none"}:${viewKey(view)}`,
 		state,
 		outputRef,
 		screenApiRef,
@@ -13936,25 +13937,27 @@ function NativeCliDock({ sessionId, createNative, parentView, initialOpen = fals
 /** An independent right-side tab, not the existing shell terminal or Chat. */
 const NATIVE_PAGE_ID = "native-cli.terminal";
 function NativeTerminalTab({ sessionId, createNative }) {
-	const view = react.default.useMemo(() => createNative ? createNative(sessionId) : null, [sessionId, createNative]);
-	react.default.useEffect(() => {
-		if (!view) return;
-		view.refresh();
-		return () => {
-			view.dispose();
-		};
-	}, [view]);
 	return h("div", {
 		"data-native-cli-page": true,
 		style: { padding: 12 }
 	}, h(NativeCliDock, {
 		sessionId,
 		createNative,
-		parentView: view,
 		initialOpen: true
 	}));
 }
 let xtermStyleInstalled = false;
+const screenViewKeys = /* @__PURE__ */ new WeakMap();
+let nextScreenViewKey = 0;
+function viewKey(view) {
+	if (!view || typeof view !== "object") return "none";
+	let key = screenViewKeys.get(view);
+	if (!key) {
+		key = ++nextScreenViewKey;
+		screenViewKeys.set(view, key);
+	}
+	return key;
+}
 function installXtermStyle() {
 	if (xtermStyleInstalled || typeof document === "undefined") return;
 	const style = document.createElement("style");
@@ -28146,7 +28149,7 @@ async function apply(ctx) {
 			let released = false;
 			const lease = {
 				getSnapshot: () => source.getSnapshot(),
-				readOutput: (epoch, offset) => source.readOutput(epoch, offset),
+				readOutput: (epoch, offset) => released || disposed || retired || invalidation.signal.aborted ? void 0 : source.readOutput(epoch, offset),
 				subscribe: (listener) => {
 					if (disposed || released || typeof listener !== "function") return () => {};
 					return source.subscribe(() => listener());
