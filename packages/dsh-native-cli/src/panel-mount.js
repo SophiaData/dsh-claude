@@ -80,15 +80,17 @@ export async function apply(ctx) {
     const attempt = () => {
       revealTimer = undefined
       if (mountRetired) return
-      if (sidebar.mounted.getSnapshot() !== sessionId) {
-        if (++attempts < 40) revealTimer = setTimeout(attempt, 50)
-        return
-      }
-      try { sidebar.openTab(kind) } catch {
+      try {
+        if (sidebar.mounted.getSnapshot() !== sessionId) {
+          if (++attempts < 40) revealTimer = setTimeout(attempt, 50)
+          return
+        }
+        sidebar.openTab(kind)
+      } catch {
         if (++attempts < 40) revealTimer = setTimeout(attempt, 50)
       }
     }
-    revealTimer = setTimeout(attempt, 0)
+    attempt()
   }
   // Navigation uses the existing official Client service, not a private
   // session store or a terminal command. The target is always the original

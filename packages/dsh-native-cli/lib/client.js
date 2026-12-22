@@ -28391,17 +28391,17 @@ async function apply(ctx) {
 		const attempt = () => {
 			revealTimer = void 0;
 			if (mountRetired) return;
-			if (sidebar.mounted.getSnapshot() !== sessionId) {
-				if (++attempts < 40) revealTimer = setTimeout(attempt, 50);
-				return;
-			}
 			try {
+				if (sidebar.mounted.getSnapshot() !== sessionId) {
+					if (++attempts < 40) revealTimer = setTimeout(attempt, 50);
+					return;
+				}
 				sidebar.openTab(kind);
 			} catch {
 				if (++attempts < 40) revealTimer = setTimeout(attempt, 50);
 			}
 		};
-		revealTimer = setTimeout(attempt, 0);
+		attempt();
 	};
 	const openRelatedSession = (sessionId) => {
 		const workspace = ctx.get("uiWorkspace");

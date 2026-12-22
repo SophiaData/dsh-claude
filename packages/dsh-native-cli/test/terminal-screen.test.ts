@@ -184,7 +184,11 @@ it('keeps a real lease subscribed through StrictMode and collapse during a pendi
     close: vi.fn(async () => ({ ok: true, value: { exitCode: 0 } })), stream: vi.fn(() => handle),
   }
   let mountedSession = 'session-real-lease'
-  const sidebarRight = { mounted: { getSnapshot: () => mountedSession },
+  let snapshotThrowsOnce = true
+  const sidebarRight = { mounted: { getSnapshot: () => {
+    if (snapshotThrowsOnce) { snapshotThrowsOnce = false; throw new Error('seat transitioning') }
+    return mountedSession
+  } },
     openTab: vi.fn().mockImplementationOnce(() => { throw new Error('target seat not ready') }) }
   const uiWorkspace = { openSession: vi.fn((target: string) => { mountedSession = target }) }
   const ctx = {
