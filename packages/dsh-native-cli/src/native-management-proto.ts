@@ -11,7 +11,7 @@ export type {PtyAdapter}
 export type Preset='claude'|'codex'|'agy'
 export interface SessionRequest{preset:Preset;cwd:string;cols:number;rows:number;resume?:string}
 export interface SessionRow{id:string;preset:Preset;cwd:string;cols:number;rows:number;pid:number;status:'running'|'exited'|'cleaning';exitCode:number|null;startedAt:string}
-export type StreamEvent={type:'output';bytes:Uint8Array}|{type:'exit';exitCode:number|null}|{type:'closed';exitCode:number|null}
+export type StreamEvent={type:'output';bytes:Uint8Array}|{type:'exit';exitCode:number|null}|{type:'closed';exitCode:number|null}|{type:'unconfirmed';message:string}
 export type StreamListener=(event:StreamEvent)=>void
 interface Session{id:string;preset:Preset;cwd:string;cols:number;rows:number;pid:number;status:'running'|'exited'|'cleaning';exitCode:number|null;startedAt:string;pty:PtyLike;request:SessionRequest;ring:OutputRing;retired:boolean;termination?:Promise<number|null>;terminationAttempted:boolean;terminating?:boolean;ctl:'idle'|'cleaning'|'exited';listeners:Set<StreamListener>;actualPid:number;nativeExit:boolean;exitDelivered:boolean;releaseConnection?:()=>void}
 type TeardownKind='terminate'|'native-exit'|'release-listener'
@@ -105,6 +105,10 @@ export class NativeManagementPrototype {
   private notifyClosed(s:Session){
     for(const listener of [...s.listeners])try{listener({type:'closed',exitCode:s.exitCode})}catch(error){console.error('原生终端关闭通知失败',error)}
   }
+  /** End observers without claiming an exit when a cleanup attempt is unconfirmed. */
+  private notifyUnconfirmed(s:Session){
+    for(const listener of [...s.listeners])try{listener({type:'unconfirmed',message:'未能确认原生终端已回收；请重试关闭或检查宿主进程'})}catch(error){console.error('原生终端清理失败通知失败',error)}
+  }
   /** A cleanup acknowledgement ends every waiting observation even when no
    * native exit event supplied an exit code. Do not label this as an exit. */
   private retire(s:Session){
@@ -168,6 +172,7 @@ export class NativeManagementPrototype {
         // Deliver an exit observed during teardown once, even though cleanup
         // itself failed. The retained owner is still not released.
         if(s.nativeExit&&!s.exitDelivered){s.status='exited';this.notifyExit(s)}
+        else if(!s.nativeExit)this.notifyUnconfirmed(s)
         rejectPending(failure)
       }finally{
         if(s.termination===pending)s.termination=undefined
@@ -189,7 +194,7 @@ export class NativeManagementPrototype {
         // This hook verifies/reclaims the original owned handle. It is not a
         // numerical PID lookup that repeats an unproven termination.
         await this.config.releaseExited(s.id,s.pid,s.pty)
-        try{const cleanup=s.releaseConnection;if(cleanup){s.releaseConnection=undefined;cleanup()}}catch(error){
+        try{const cleanup=s.releaseConnection;if(cleanup){cleanup();s.releaseConnection=undefined}}catch(error){
           const failure=cleanupError('退出监听回收未确认',error)
           s.ctl='cleaning';s.status='cleaning';s.terminationAttempted=true
           this.#teardown.set(failure,{session:s,kind:'release-listener'})
@@ -204,6 +209,7 @@ export class NativeManagementPrototype {
         this.#uncertainRelease.add(s)
         s.ctl='cleaning';s.status='cleaning'
         if(s.nativeExit&&!s.exitDelivered){s.status='exited';this.notifyExit(s)}
+        else if(!s.nativeExit)this.notifyUnconfirmed(s)
         rejectPending(failure)
       }finally{
         if(s.termination===pending)s.termination=undefined
@@ -217,8 +223,10 @@ export class NativeManagementPrototype {
     const errors:unknown[]=[]
     const ids=[...this.#sessions.keys()]
     for(const id of ids){
-      const s=this.require(id)
-      if(s.termination){errors.push(cleanupError('清理仍在执行'));continue}
+      // Earlier cleanup can complete and retire a later row, or another
+      // owner can already be cleaning it. Re-read the live map and join the
+      // same manager-owned promise instead of failing on a stale snapshot.
+      if(!this.#sessions.has(id))continue
       try{await this.closeSession(id)}catch(e){errors.push(e)}
     }
     if(errors.length)throw cleanupError('仍有未确认退出或清理中的原生进程',errors)

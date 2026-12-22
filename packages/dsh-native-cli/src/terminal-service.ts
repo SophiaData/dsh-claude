@@ -164,6 +164,7 @@ export class NativeTerminalService extends Service {
       | { type: 'chunk'; id: string; b64: string }
       | { type: 'exit'; id: string; exitCode: number | null }
       | { type: 'closed'; id: string; exitCode: number | null }
+      | { type: 'unconfirmed'; id: string; message: string }
     let queue: Array<{ item: TerminalItem; bytes: number }> = []
     let queuedBytes = 0
     let overflow = false
@@ -173,9 +174,9 @@ export class NativeTerminalService extends Service {
     let closed = false
     let detach: (() => void) | undefined
     const budget = Math.max(262144, this.terminals.config.ringBytes ?? 262144) + 65536
-    const terminal = (item: TerminalItem) => item.type === 'exit' || item.type === 'closed'
+    const terminal = (item: TerminalItem) => item.type === 'exit' || item.type === 'closed' || item.type === 'unconfirmed'
     const send = (item: TerminalItem, bytes = 0) => {
-      if (closed || terminalQueued) return
+      if (closed || overflow || terminalQueued) return
       if (queuedBytes + bytes > budget) {
         overflow = true
         const abort = wake; wake = undefined; abort?.()
@@ -203,18 +204,24 @@ export class NativeTerminalService extends Service {
         detach = this.terminals.subscribe(id, event => {
           if (event.type === 'output') send({ type: 'chunk', id, b64: Buffer.from(event.bytes).toString('base64') }, event.bytes.byteLength)
           else if (event.type === 'exit') send({ type: 'exit', id, exitCode: event.exitCode })
-          else send({ type: 'closed', id, exitCode: event.exitCode })
+          else if (event.type === 'closed') send({ type: 'closed', id, exitCode: event.exitCode })
+          else send({ type: 'unconfirmed', id, message: event.message })
         })
       }
       for (;;) {
         if (closed || signal?.aborted) return
         if (overflow) throw new Error('原生终端输出积压超出上限，请重新打开终端观察')
         while (queue.length) {
+          if (overflow) throw new Error('原生终端输出积压超出上限，请重新打开终端观察')
+          if (closed || signal?.aborted) return
           const { item, bytes } = queue.shift()!
           queuedBytes -= bytes
           yield item
+          if (closed || signal?.aborted) return
+          if (overflow) throw new Error('原生终端输出积压超出上限，请重新打开终端观察')
           if (terminal(item)) return
         }
+        if (overflow) throw new Error('原生终端输出积压超出上限，请重新打开终端观察')
         if (terminalQueued) return
         if (closed || signal?.aborted) return
         await new Promise<void>(resolve => {

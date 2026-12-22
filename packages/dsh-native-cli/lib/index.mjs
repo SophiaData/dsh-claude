@@ -340,6 +340,17 @@ var NativeManagementPrototype = class {
 			console.error("原生终端关闭通知失败", error);
 		}
 	}
+	/** End observers without claiming an exit when a cleanup attempt is unconfirmed. */
+	notifyUnconfirmed(s) {
+		for (const listener of [...s.listeners]) try {
+			listener({
+				type: "unconfirmed",
+				message: "未能确认原生终端已回收；请重试关闭或检查宿主进程"
+			});
+		} catch (error) {
+			console.error("原生终端清理失败通知失败", error);
+		}
+	}
 	/** A cleanup acknowledgement ends every waiting observation even when no
 	* native exit event supplied an exit code. Do not label this as an exit. */
 	retire(s) {
@@ -433,7 +444,7 @@ var NativeManagementPrototype = class {
 				if (s.nativeExit && !s.exitDelivered) {
 					s.status = "exited";
 					this.notifyExit(s);
-				}
+				} else if (!s.nativeExit) this.notifyUnconfirmed(s);
 				rejectPending(failure);
 			} finally {
 				if (s.termination === pending) s.termination = void 0;
@@ -459,8 +470,8 @@ var NativeManagementPrototype = class {
 				try {
 					const cleanup = s.releaseConnection;
 					if (cleanup) {
-						s.releaseConnection = void 0;
 						cleanup();
+						s.releaseConnection = void 0;
 					}
 				} catch (error) {
 					const failure = cleanupError("退出监听回收未确认", error);
@@ -488,7 +499,7 @@ var NativeManagementPrototype = class {
 				if (s.nativeExit && !s.exitDelivered) {
 					s.status = "exited";
 					this.notifyExit(s);
-				}
+				} else if (!s.nativeExit) this.notifyUnconfirmed(s);
 				rejectPending(failure);
 			} finally {
 				if (s.termination === pending) s.termination = void 0;
@@ -509,10 +520,7 @@ var NativeManagementPrototype = class {
 		const errors = [];
 		const ids = [...this.#sessions.keys()];
 		for (const id of ids) {
-			if (this.require(id).termination) {
-				errors.push(cleanupError("清理仍在执行"));
-				continue;
-			}
+			if (!this.#sessions.has(id)) continue;
 			try {
 				await this.closeSession(id);
 			} catch (e) {
@@ -807,9 +815,9 @@ let NativeTerminalService = (() => {
 			let closed = false;
 			let detach;
 			const budget = Math.max(262144, this.terminals.config.ringBytes ?? 262144) + 65536;
-			const terminal = (item) => item.type === "exit" || item.type === "closed";
+			const terminal = (item) => item.type === "exit" || item.type === "closed" || item.type === "unconfirmed";
 			const send = (item, bytes = 0) => {
-				if (closed || terminalQueued) return;
+				if (closed || overflow || terminalQueued) return;
 				if (queuedBytes + bytes > budget) {
 					overflow = true;
 					const abort = wake;
@@ -861,21 +869,31 @@ let NativeTerminalService = (() => {
 						id,
 						exitCode: event.exitCode
 					});
-					else send({
+					else if (event.type === "closed") send({
 						type: "closed",
 						id,
 						exitCode: event.exitCode
+					});
+					else send({
+						type: "unconfirmed",
+						id,
+						message: event.message
 					});
 				});
 				for (;;) {
 					if (closed || signal?.aborted) return;
 					if (overflow) throw new Error("原生终端输出积压超出上限，请重新打开终端观察");
 					while (queue.length) {
+						if (overflow) throw new Error("原生终端输出积压超出上限，请重新打开终端观察");
+						if (closed || signal?.aborted) return;
 						const { item, bytes } = queue.shift();
 						queuedBytes -= bytes;
 						yield item;
+						if (closed || signal?.aborted) return;
+						if (overflow) throw new Error("原生终端输出积压超出上限，请重新打开终端观察");
 						if (terminal(item)) return;
 					}
+					if (overflow) throw new Error("原生终端输出积压超出上限，请重新打开终端观察");
 					if (terminalQueued) return;
 					if (closed || signal?.aborted) return;
 					await new Promise((resolve) => {

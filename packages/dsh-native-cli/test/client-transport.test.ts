@@ -34,6 +34,8 @@ describe('native CLIENT stream lifetime', () => {
     expect(() => close.result.decode!({ exitCode: 'zero' })).toThrow()
     const stream = descriptors.find(descriptor => descriptor.method === 'stream')!
     expect(stream.result.decode!({ type: 'closed', id: 'terminal-a', exitCode: 7 })).toEqual({ type: 'closed', id: 'terminal-a', exitCode: 7 })
+    expect(stream.result.decode!({ type: 'unconfirmed', id: 'terminal-a', message: '回收未确认' })).toEqual({ type: 'unconfirmed', id: 'terminal-a', message: '回收未确认' })
+    expect(() => stream.result.decode!({ type: 'unconfirmed', id: 'terminal-a' })).toThrow()
     expect(() => stream.result.decode!({ type: 'exit', id: 'terminal-a', exitCode: 7, unexpected: true })).toThrow()
   })
 

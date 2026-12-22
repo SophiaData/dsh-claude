@@ -26,6 +26,7 @@ const streamItem = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('chunk'), id, b64: z.string() }),
   z.strictObject({ type: z.literal('exit'), id, exitCode }),
   z.strictObject({ type: z.literal('closed'), id, exitCode }),
+  z.strictObject({ type: z.literal('unconfirmed'), id, message: z.string().min(1).max(2048) }),
 ])
 const resultSchemas = {
   list: z.array(rowResult), launch: launchResult, input: z.undefined(),

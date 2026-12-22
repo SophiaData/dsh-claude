@@ -19,6 +19,7 @@ function outputParser(value, expectedId) {
   const allowed = {
     ready: ['type', 'id', 'snapshotBytes'], chunk: ['type', 'id', 'b64'],
     exit: ['type', 'id', 'exitCode'], closed: ['type', 'id', 'exitCode'],
+    unconfirmed: ['type', 'id', 'message'],
   }[value.type]
   if (!allowed || Object.keys(value).some(key => !allowed.includes(key))) throw new Error('原生终端流数据包含未知字段')
   switch (value.type) {
@@ -34,6 +35,9 @@ function outputParser(value, expectedId) {
     case 'closed':
       if (value.exitCode !== null && !Number.isInteger(value.exitCode)) throw new Error('非法关闭回执')
       return { type: value.type, exitCode: value.exitCode }
+    case 'unconfirmed':
+      if (typeof value.message !== 'string' || !value.message || value.message.length > 2048) throw new Error('非法终端状态提示')
+      return { type: value.type, message: value.message }
     default: throw new Error('未知终端流数据')
   }
 }
@@ -77,6 +81,37 @@ export function nativePanelState({ transport, sessionId }) {
     if (!sessionId) throw new Error('尚未打开项目会话')
     const result = await transport[op]({ sessionId, ...payload })
     return result
+  }
+  const reconcileFromHost = async (allowSameRunning = false) => {
+    const rows = await call('list', {})
+    if (disposed || clearing || !active) return active
+    if (!Array.isArray(rows)) throw new Error('终端列表响应无效')
+    const row = rows.find(candidate => candidate?.sessionId === sessionId)
+    if (row && (typeof row.id !== 'string' || !row.id)) throw new Error('终端列表响应无效')
+    if (!row) {
+      // A peer may have finished verification after our stream observed exit.
+      // The Host is authoritative that this view no longer owns an old id.
+      stopObservation()
+      active = undefined
+      snapshot.phase = 'idle'; snapshot.exitCode = null; snapshot.error = null
+      snapshot.text = ''; snapshot.snapshotBytes = 0; decoder = new TextDecoder()
+      publish()
+      return undefined
+    }
+    if (row.id !== active.id || (allowSameRunning && row.status === 'running')) {
+      // Adopt the live Host record. Never close a different/new id here.
+      attach(row)
+      return active
+    }
+    active = row
+    if (snapshot.phase !== 'failed') {
+      if (row.status === 'exited') {
+        snapshot.phase = 'exited'
+        snapshot.exitCode = Number.isInteger(row.exitCode) ? row.exitCode : null
+        publish()
+      } else if (row.status === 'cleaning') { snapshot.phase = 'cleaning'; publish() }
+    }
+    return active
   }
   const attach = (row, preserveError = false) => {
     stopObservation()
@@ -140,6 +175,11 @@ export function nativePanelState({ transport, sessionId }) {
           snapshot.exitCode = payload.exitCode
           terminal = true
           active = undefined
+        } else if (payload.type === 'unconfirmed') {
+          snapshot.text += decoder.decode()
+          snapshot.phase = 'unknown'
+          snapshot.error = payload.message
+          terminal = true
         } else return false
       } catch (error) { return invalidFrame(new Error('原生终端返回了无效输出块', { cause: error })) }
       publish()
@@ -193,10 +233,18 @@ export function nativePanelState({ transport, sessionId }) {
       } catch (e) { fail(e) }
     },
     async launch(preset) {
-      if (disposed || active || launchPending) return
+      if (disposed || launchPending) return
+      if (active && ['running', 'starting', 'clearing'].includes(snapshot.phase)) return
       launchPending = true
       try {
         if (!presets.some(p => p.id === preset)) throw new Error('请选择 Claude / Codex / Agy')
+        if (active) {
+          // A peer may have closed this terminal after our own exit event, so
+          // our stream is gone. Reconcile before deciding to launch or attach;
+          // adopting a newer id is never permission to close or replace it.
+          if (await reconcileFromHost(true)) return
+          if (disposed) return
+        }
         snapshot.phase = 'starting'; snapshot.error = null; publish()
         const result = await call('launch', { preset, cols: 100, rows: 28 })
         const row = result?.terminal
@@ -209,7 +257,7 @@ export function nativePanelState({ transport, sessionId }) {
           try {
             const closed = closeReceipt(await transport.close({ sessionId, id: row.id }))
             snapshot.exitCode = closed.exitCode
-            snapshot.phase = closed.exitCode === null ? 'closed' : 'idle'
+            snapshot.phase = closed.exitCode === null ? 'closed' : closed.exitCode === 0 ? 'idle' : 'exited'
             snapshot.text = ''
             publish()
           } catch (error) {
@@ -265,13 +313,18 @@ export function nativePanelState({ transport, sessionId }) {
         clearing = false; clearPending = false
         active = undefined
         snapshot.exitCode = result.exitCode
-        snapshot.phase = result.exitCode === null ? 'closed' : 'idle'
+        snapshot.phase = result.exitCode === null ? 'closed' : result.exitCode === 0 ? 'idle' : 'exited'
         snapshot.text = ''
         decoder = new TextDecoder()
         publish()
       } catch (e) {
         clearing = false; clearPending = false
         snapshot.phase = 'failed'; fail(e)
+        if (!disposed && active) {
+          try { await reconcileFromHost(false) } catch {
+            // No list receipt: keep the old active id and the original failure.
+          }
+        }
       }
     },
     dispose() {

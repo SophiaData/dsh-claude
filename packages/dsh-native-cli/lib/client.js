@@ -74,6 +74,11 @@ function outputParser(value, expectedId) {
 			"type",
 			"id",
 			"exitCode"
+		],
+		unconfirmed: [
+			"type",
+			"id",
+			"message"
 		]
 	}[value.type];
 	if (!allowed || Object.keys(value).some((key) => !allowed.includes(key))) throw new Error("原生终端流数据包含未知字段");
@@ -101,6 +106,12 @@ function outputParser(value, expectedId) {
 			return {
 				type: value.type,
 				exitCode: value.exitCode
+			};
+		case "unconfirmed":
+			if (typeof value.message !== "string" || !value.message || value.message.length > 2048) throw new Error("非法终端状态提示");
+			return {
+				type: value.type,
+				message: value.message
 			};
 		default: throw new Error("未知终端流数据");
 	}
@@ -149,6 +160,41 @@ function nativePanelState({ transport, sessionId }) {
 			sessionId,
 			...payload
 		});
+	};
+	const reconcileFromHost = async (allowSameRunning = false) => {
+		const rows = await call("list", {});
+		if (disposed || clearing || !active) return active;
+		if (!Array.isArray(rows)) throw new Error("终端列表响应无效");
+		const row = rows.find((candidate) => candidate?.sessionId === sessionId);
+		if (row && (typeof row.id !== "string" || !row.id)) throw new Error("终端列表响应无效");
+		if (!row) {
+			stopObservation();
+			active = void 0;
+			snapshot.phase = "idle";
+			snapshot.exitCode = null;
+			snapshot.error = null;
+			snapshot.text = "";
+			snapshot.snapshotBytes = 0;
+			decoder = new TextDecoder();
+			publish();
+			return;
+		}
+		if (row.id !== active.id || allowSameRunning && row.status === "running") {
+			attach(row);
+			return active;
+		}
+		active = row;
+		if (snapshot.phase !== "failed") {
+			if (row.status === "exited") {
+				snapshot.phase = "exited";
+				snapshot.exitCode = Number.isInteger(row.exitCode) ? row.exitCode : null;
+				publish();
+			} else if (row.status === "cleaning") {
+				snapshot.phase = "cleaning";
+				publish();
+			}
+		}
+		return active;
 	};
 	const attach = (row, preserveError = false) => {
 		stopObservation();
@@ -209,6 +255,11 @@ function nativePanelState({ transport, sessionId }) {
 					snapshot.exitCode = payload.exitCode;
 					terminal = true;
 					active = void 0;
+				} else if (payload.type === "unconfirmed") {
+					snapshot.text += decoder.decode();
+					snapshot.phase = "unknown";
+					snapshot.error = payload.message;
+					terminal = true;
 				} else return false;
 			} catch (error) {
 				return invalidFrame(new Error("原生终端返回了无效输出块", { cause: error }));
@@ -269,10 +320,19 @@ function nativePanelState({ transport, sessionId }) {
 			}
 		},
 		async launch(preset) {
-			if (disposed || active || launchPending) return;
+			if (disposed || launchPending) return;
+			if (active && [
+				"running",
+				"starting",
+				"clearing"
+			].includes(snapshot.phase)) return;
 			launchPending = true;
 			try {
 				if (!presets.some((p) => p.id === preset)) throw new Error("请选择 Claude / Codex / Agy");
+				if (active) {
+					if (await reconcileFromHost(true)) return;
+					if (disposed) return;
+				}
 				snapshot.phase = "starting";
 				snapshot.error = null;
 				publish();
@@ -293,7 +353,7 @@ function nativePanelState({ transport, sessionId }) {
 							id: row.id
 						}));
 						snapshot.exitCode = closed.exitCode;
-						snapshot.phase = closed.exitCode === null ? "closed" : "idle";
+						snapshot.phase = closed.exitCode === null ? "closed" : closed.exitCode === 0 ? "idle" : "exited";
 						snapshot.text = "";
 						publish();
 					} catch (error) {
@@ -345,7 +405,7 @@ function nativePanelState({ transport, sessionId }) {
 				clearPending = false;
 				active = void 0;
 				snapshot.exitCode = result.exitCode;
-				snapshot.phase = result.exitCode === null ? "closed" : "idle";
+				snapshot.phase = result.exitCode === null ? "closed" : result.exitCode === 0 ? "idle" : "exited";
 				snapshot.text = "";
 				decoder = new TextDecoder();
 				publish();
@@ -354,6 +414,9 @@ function nativePanelState({ transport, sessionId }) {
 				clearPending = false;
 				snapshot.phase = "failed";
 				fail(e);
+				if (!disposed && active) try {
+					await reconcileFromHost(false);
+				} catch {}
 			}
 		},
 		dispose() {
@@ -14244,6 +14307,11 @@ const streamItem = discriminatedUnion("type", [
 		type: literal("closed"),
 		id,
 		exitCode
+	}),
+	strictObject({
+		type: literal("unconfirmed"),
+		id,
+		message: string$1().min(1).max(2048)
 	})
 ]);
 const resultSchemas = {

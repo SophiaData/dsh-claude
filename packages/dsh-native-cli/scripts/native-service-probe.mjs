@@ -17,6 +17,7 @@ class AgentDirectory extends Service {
 
 const request = { sessionId: 'session-a', preset: 'codex', cols: 80, rows: 24 }
 const tick = () => new Promise(resolve => setTimeout(resolve, 0))
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 async function harness(firstSubscriptionFails, terminateError, releaseHook) {
   const ptys = []
@@ -147,5 +148,61 @@ async function failedCloseRecovery() {
   } finally { await shut().catch(() => {}) }
 }
 
+async function boundedSlowObservation() {
+  const h = await harness(false)
+  const shut = await disposal(h.root)
+  try {
+    const { terminal } = await h.service.launch(request)
+    const stream = h.service.stream({ sessionId: request.sessionId, id: terminal.id })
+    assert.equal((await stream.next()).value.type, 'ready')
+    // The consumer is paused at the opening yield. A queued exit must not hide
+    // dropped bytes or be mistaken for a healthy terminal completion.
+    h.ptys[0].emit('data', Buffer.alloc(400000, 120))
+    h.ptys[0].emit('exit', { exitCode: 0 })
+    const next = await Promise.race([
+      stream.next().then(value => ({ value }), error => ({ error })),
+      delay(500).then(() => ({ timeout: true })),
+    ])
+    assert.equal(next.timeout, undefined, 'slow terminal stream did not report overflow after resuming')
+    assert.match(String(next.error?.message), /积压超出上限/)
+    assert.deepEqual(await h.service.close({ sessionId: request.sessionId, id: terminal.id }), { exitCode: 0 })
+    assert.equal(h.terminations(), 0)
+    await shut()
+    console.info('native service probe: paused slow subscriber is bounded without fake EOF or a second kill')
+  } finally { await shut().catch(() => {}) }
+}
+
+async function sharedCleanupFailure() {
+  const h = await harness(false, new Error('termination not confirmed'))
+  const shut = await disposal(h.root)
+  try {
+    const { terminal } = await h.service.launch(request)
+    const a = h.service.stream({ sessionId: request.sessionId, id: terminal.id })
+    const b = h.service.stream({ sessionId: request.sessionId, id: terminal.id })
+    assert.equal((await a.next()).value.type, 'ready')
+    assert.equal((await b.next()).value.type, 'ready')
+    await assert.rejects(h.service.close({ sessionId: request.sessionId, id: terminal.id }), error => error?.code === 'TERMINAL_CLEANUP_UNCONFIRMED')
+    const [aResult, bResult] = await Promise.all([a.next(), b.next()])
+    for (const result of [aResult, bResult]) {
+      assert.equal(result.done, false)
+      assert.equal(result.value.type, 'unconfirmed')
+      assert.equal(result.value.id, terminal.id)
+      assert.match(result.value.message, /未能确认原生终端已回收/)
+    }
+    assert.equal((await a.next()).done, true)
+    assert.equal((await b.next()).done, true)
+    assert.throws(() => h.service.input({ sessionId: request.sessionId, id: terminal.id, text: 'x' }), /终端正在清理/)
+    assert.equal(h.terminations(), 1)
+    assert.deepEqual(await h.service.close({ sessionId: request.sessionId, id: terminal.id }), { exitCode: null })
+    assert.equal(h.terminations(), 1)
+    assert.equal(h.releases(), 1)
+    assert.deepEqual(h.service.list({ sessionId: request.sessionId }), [])
+    await shut()
+    console.info('native service probe: shared cleanup failure ends both observers as unconfirmed and retry verifies only')
+  } finally { await shut().catch(() => {}) }
+}
+
 await firstSubscriptionFailure()
 await failedCloseRecovery()
+await boundedSlowObservation()
+await sharedCleanupFailure()

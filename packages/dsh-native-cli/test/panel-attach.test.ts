@@ -114,4 +114,107 @@ describe('native panel attaches observations instead of trusting a listed runnin
     expect(panel.getSnapshot().phase).toBe('idle')
     panel.dispose()
   })
+
+  it('reconciles a peer-closed terminal before launching again from the old exited view', async () => {
+    let onItem!: Item
+    const list = vi.fn(async () => [{ ...terminal, sessionId: 'session-a' }])
+    const launch = vi.fn(async () => ({ sessionId: 'session-a', terminal: { ...terminal, id: 'terminal-b' } }))
+    const stream = vi.fn((_request, listener: Item) => { onItem = listener; return vi.fn() })
+    const transport = { list, launch, input: vi.fn(async () => undefined), close: vi.fn(), stream }
+    const panel = nativePanelState({ transport, sessionId: 'session-a' })
+    await panel.refresh()
+    onItem(ready('terminal-a'))
+    onItem({ type: 'exit', id: 'terminal-a', exitCode: 7 })
+    expect(panel.getSnapshot()).toMatchObject({ phase: 'exited', exitCode: 7 })
+    list.mockResolvedValueOnce([])
+    await panel.launch('claude')
+    expect(list).toHaveBeenCalledTimes(2)
+    expect(launch).toHaveBeenCalledTimes(1)
+    expect(stream).toHaveBeenCalledTimes(2)
+    expect(panel.getSnapshot().phase).toBe('unknown')
+    expect(onItem(ready('terminal-b'))).toBe(false)
+    expect(panel.getSnapshot().phase).toBe('running')
+    panel.dispose()
+  })
+
+  it('recovers when closing an old id fails because a peer already removed it, then permits a new launch', async () => {
+    let onItem!: Item
+    const list = vi.fn(async () => [{ ...terminal, sessionId: 'session-a' }])
+    const close = vi.fn(async () => { throw new Error('当前原生终端不存在') })
+    const launch = vi.fn(async () => ({ sessionId: 'session-a', terminal: { ...terminal, id: 'terminal-b' } }))
+    const stream = vi.fn((_request, listener: Item) => { onItem = listener; return vi.fn() })
+    const transport = { list, launch, input: vi.fn(async () => undefined), close, stream }
+    const panel = nativePanelState({ transport, sessionId: 'session-a' })
+    await panel.refresh()
+    onItem(ready('terminal-a'))
+    onItem({ type: 'exit', id: 'terminal-a', exitCode: 7 })
+    list.mockResolvedValueOnce([])
+    await panel.close()
+    expect(close).toHaveBeenCalledWith({ sessionId: 'session-a', id: 'terminal-a' })
+    expect(panel.getSnapshot()).toMatchObject({ phase: 'idle', error: null, exitCode: null })
+    await panel.launch('claude')
+    expect(launch).toHaveBeenCalledTimes(1)
+    expect(stream).toHaveBeenCalledTimes(2)
+    panel.dispose()
+  })
+
+  it('adopts a different Host row after a stale-close failure without closing that new id', async () => {
+    let onItem!: Item
+    const list = vi.fn(async () => [{ ...terminal, sessionId: 'session-a' }])
+    const close = vi.fn(async () => { throw new Error('当前原生终端不存在') })
+    const stream = vi.fn((_request, listener: Item) => { onItem = listener; return vi.fn() })
+    const transport = { list, launch: vi.fn(), input: vi.fn(async () => undefined), close, stream }
+    const panel = nativePanelState({ transport, sessionId: 'session-a' })
+    await panel.refresh()
+    onItem(ready('terminal-a'))
+    onItem({ type: 'exit', id: 'terminal-a', exitCode: 7 })
+    list.mockResolvedValueOnce([{ ...terminal, id: 'terminal-new', sessionId: 'session-a' }])
+    await panel.close()
+    expect(close).toHaveBeenCalledTimes(1)
+    expect(close).toHaveBeenCalledWith({ sessionId: 'session-a', id: 'terminal-a' })
+    expect(stream).toHaveBeenCalledTimes(2)
+    expect(panel.getSnapshot().phase).toBe('unknown')
+    onItem(ready('terminal-new'))
+    await panel.input('to-new-owner')
+    expect(transport.input).toHaveBeenCalledWith({ sessionId: 'session-a', id: 'terminal-new', text: 'to-new-owner' })
+    panel.dispose()
+  })
+
+  it('ends the observer as unknown when cleanup is unconfirmed and refuses blind input or relaunch', async () => {
+    let onItem!: Item
+    const launch = vi.fn(async () => ({ sessionId: 'session-a', terminal: { ...terminal } }))
+    const transport = {
+      list: vi.fn(async () => [{ ...terminal, status: 'cleaning', sessionId: 'session-a' }]),
+      launch, input: vi.fn(async () => undefined), close: vi.fn(), stream: vi.fn((_request, listener: Item) => { onItem = listener; return vi.fn() }),
+    }
+    const panel = nativePanelState({ transport, sessionId: 'session-a' })
+    await panel.launch('codex')
+    onItem(ready('terminal-a'))
+    expect(onItem({ type: 'unconfirmed', id: 'terminal-a', message: '未能确认原生终端已回收；请重试关闭或检查宿主进程' })).toBe(true)
+    expect(panel.getSnapshot()).toMatchObject({ phase: 'unknown', error: '未能确认原生终端已回收；请重试关闭或检查宿主进程' })
+    await panel.input('must-not-submit')
+    expect(transport.input).not.toHaveBeenCalled()
+    await panel.launch('claude')
+    expect(launch).toHaveBeenCalledTimes(1)
+    expect(transport.list).toHaveBeenCalledTimes(1)
+    expect(panel.getSnapshot().phase).toBe('cleaning')
+    panel.dispose()
+  })
+
+  it('does not hide a non-zero code learned during close behind the idle state', async () => {
+    let onItem!: Item
+    const transport = {
+      list: vi.fn(async () => [{ ...terminal, sessionId: 'session-a' }]),
+      launch: vi.fn(), input: vi.fn(async () => undefined), close: vi.fn(async () => ({ exitCode: 7 })),
+      stream: vi.fn((_request, listener: Item) => { onItem = listener; return vi.fn() }),
+    }
+    const panel = nativePanelState({ transport, sessionId: 'session-a' })
+    await panel.refresh()
+    onItem(ready('terminal-a'))
+    await panel.close()
+    expect(panel.getSnapshot()).toMatchObject({ phase: 'exited', exitCode: 7 })
+    await panel.input('closed')
+    expect(transport.input).not.toHaveBeenCalled()
+    panel.dispose()
+  })
 })
