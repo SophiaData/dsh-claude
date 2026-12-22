@@ -237,7 +237,6 @@ export function nativePanelState({ transport, sessionId }) {
           return invalidFrame(new Error('终端流尚未就绪，不能接收数据或退出'))
         } else if (payload.type === 'chunk') {
           snapshot.text = (snapshot.text + decoder.decode(Uint8Array.from(atob(payload.b64), c => c.charCodeAt(0)), { stream: true })).slice(-262144)
-          if (snapshot.phase !== 'exited' && snapshot.phase !== 'closed') snapshot.phase = 'running'
         } else if (payload.type === 'exit') {
           snapshot.text += decoder.decode()
           snapshot.phase = 'exited'

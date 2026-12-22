@@ -220,6 +220,32 @@ describe('ordered raw writes through the native panel view', () => {
     } finally { panel.dispose() }
   })
 
+  it('does not let a late chunk revive a Host-confirmed cleaning terminal', async () => {
+    for (const ending of [
+      { type: 'closed', exitCode: 7, phase: 'exited', error: null },
+      { type: 'unconfirmed', message: '回收未确认', phase: 'unknown', error: '回收未确认' },
+    ]) {
+      let reject!: (error: Error) => void
+      const input = vi.fn(() => new Promise<void>((_resolve, fail) => { reject = fail }))
+      const { panel, transport, onItem } = await runningPanel(input)
+      try {
+        const first = panel.input('a')
+        await vi.waitFor(() => expect(input).toHaveBeenCalledTimes(1))
+        reject(new Error('native write failed'))
+        await first
+        transport.list.mockResolvedValueOnce([{ ...terminal, status: 'cleaning', sessionId: 'session-a' }])
+        await expect(panel.resumeInput()).resolves.toBe(false)
+        expect(panel.getSnapshot()).toMatchObject({ phase: 'cleaning', inputPaused: false, inputError: null, error: null })
+        expect(onItem({ type: 'chunk', id: 'terminal-a', b64: Buffer.from('late bytes').toString('base64') })).toBe(false)
+        expect(panel.getSnapshot()).toMatchObject({ phase: 'cleaning', text: 'late bytes' })
+        await panel.input('must-not-send')
+        expect(input).toHaveBeenCalledTimes(1)
+        expect(onItem({ type: ending.type, id: 'terminal-a', ...(ending.type === 'closed' ? { exitCode: ending.exitCode } : { message: ending.message }) })).toBe(true)
+        expect(panel.getSnapshot()).toMatchObject({ phase: ending.phase, error: ending.error })
+      } finally { panel.dispose() }
+    }
+  })
+
   it('lets input to a replacement terminal proceed while an old write is still pending', async () => {
     let rejectOld!: (error: Error) => void
     const first = { ...terminal, sessionId: 'session-a' }
