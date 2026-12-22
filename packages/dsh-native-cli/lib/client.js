@@ -13791,7 +13791,7 @@ function useTerminalView(view) {
 	return react.default.useSyncExternalStore(view ? view.subscribe : noSubscribe, view ? view.getSnapshot : noSnapshot);
 }
 /** Mounting the panel is opt-in; it never runs a CLI on conversation open. */
-function NativeCliDock({ sessionId, createNative, parentView, initialOpen = false, inventory }) {
+function NativeCliDock({ sessionId, createNative, parentView, initialOpen = false, inventory, openRelatedSession }) {
 	const [open, setOpen] = react.default.useState(initialOpen);
 	const [ownedView, setOwnedView] = react.default.useState(null);
 	const [draft, setDraft] = react.default.useState("");
@@ -13962,12 +13962,13 @@ function NativeCliDock({ sessionId, createNative, parentView, initialOpen = fals
 		sessionId,
 		onRefresh: () => {
 			inventory.refresh();
-		}
+		},
+		onOpenSession: openRelatedSession
 	})));
 }
 /** An independent right-side tab, not the existing shell terminal or Chat. */
 const NATIVE_PAGE_ID = "native-cli.terminal";
-function NativeTerminalTab({ sessionId, createNative, inventory }) {
+function NativeTerminalTab({ sessionId, createNative, inventory, openRelatedSession }) {
 	const [owned, setOwned] = react.default.useState(null);
 	react.default.useEffect(() => {
 		if (!createNative || !sessionId) return;
@@ -13991,7 +13992,8 @@ function NativeTerminalTab({ sessionId, createNative, inventory }) {
 		sessionId,
 		parentView: view,
 		initialOpen: true,
-		inventory
+		inventory,
+		openRelatedSession
 	}));
 }
 let xtermStyleInstalled = false;
@@ -14142,8 +14144,18 @@ function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef, onNotic
 		}
 	});
 }
-function NativeInventory({ snapshot, sessionId, onRefresh }) {
+function NativeInventory({ snapshot, sessionId, onRefresh, onOpenSession }) {
 	const rows = snapshot?.rows ?? [];
+	const [navigationError, setNavigationError] = react.default.useState("");
+	const canOpenSession = typeof onOpenSession === "function";
+	const openSession = (row) => {
+		try {
+			const error = onOpenSession(row.sessionId);
+			setNavigationError(typeof error === "string" ? error : "");
+		} catch {
+			setNavigationError("无法打开所属会话，请先从 DSH 会话列表选择");
+		}
+	};
 	return h("section", {
 		"data-native-cli-inventory": true,
 		"aria-label": "共享终端清单（只读）",
@@ -14183,8 +14195,17 @@ function NativeInventory({ snapshot, sessionId, onRefresh }) {
 			key: row.terminalId,
 			"data-native-cli-inventory-row": row.terminalId,
 			"data-native-cli-inventory-current": current ? "true" : "false"
-		}, `${preset} · PID ${row.pid} · ${status}${exit} · ${row.cols} × ${row.rows} · ${current ? "当前会话" : "其他已归属会话"}`, h("div", null, h("small", null, row.cwd)));
-	})));
+		}, `${preset} · PID ${row.pid} · ${status}${exit} · ${row.cols} × ${row.rows} · ${current ? "当前会话" : "其他已归属会话"}`, h("div", null, h("small", null, row.cwd)), !current && canOpenSession && h("button", {
+			type: "button",
+			"data-native-cli-inventory-open": row.terminalId,
+			"aria-label": `转到所属会话：${preset} · PID ${row.pid}`,
+			title: "仅切换 DSH 会话，不启动、关闭或向终端发送输入",
+			onClick: () => openSession(row)
+		}, "转到所属会话"));
+	})), canOpenSession && rows.some((row) => row.sessionId !== sessionId) && h("small", { "data-native-cli-inventory-navigation-hint": true }, "“转到所属会话”仅切换 DSH 会话，不控制终端。"), navigationError && h("p", {
+		"data-native-cli-inventory-navigation-error": true,
+		role: "alert"
+	}, navigationError));
 }
 function NativeOutput({ state, outputRef, screenApiRef, view, identity }) {
 	const [notice, setNotice] = react.default.useState("");
@@ -28357,6 +28378,16 @@ async function apply(ctx) {
 	const disposers = [];
 	const idKey = (sessionId) => String(sessionId);
 	let mountRetired = false;
+	const openRelatedSession = (sessionId) => {
+		const workspace = ctx.get("uiWorkspace");
+		if (!workspace || typeof workspace.openSession !== "function") return "当前客户端不支持打开所属会话";
+		try {
+			workspace.openSession(sessionId);
+			return "";
+		} catch {
+			return "无法打开所属会话，请先从 DSH 会话列表选择";
+		}
+	};
 	const createNative = (sessionId) => {
 		if (!sessionId || typeof sessionId !== "string") throw new Error("尚未打开真实项目会话");
 		const key = idKey(sessionId);
@@ -28392,7 +28423,8 @@ async function apply(ctx) {
 			...props,
 			sessionId: props.nativeSessionId,
 			createNative,
-			inventory
+			inventory,
+			openRelatedSession
 		}))));
 		disposers.push(ctx.slots.inject("sidebar.right.pane.tab.title", () => ctx.slots.register({
 			name: "sidebar.right.pane.tab.title",

@@ -18,7 +18,7 @@ function useTerminalView(view) {
 }
 
 /** Mounting the panel is opt-in; it never runs a CLI on conversation open. */
-export function NativeCliDock({ sessionId, createNative, parentView, initialOpen = false, inventory }) {
+export function NativeCliDock({ sessionId, createNative, parentView, initialOpen = false, inventory, openRelatedSession }) {
   const [open, setOpen] = React.useState(initialOpen)
   const [ownedView, setOwnedView] = React.useState(null)
   const [draft, setDraft] = React.useState('')
@@ -150,14 +150,15 @@ export function NativeCliDock({ sessionId, createNative, parentView, initialOpen
       state?.resizeError && h('small', { 'data-native-cli-resize-error': true, role: 'alert' }, `终端尺寸调整未确认：${state.resizeError}`),
       h(NativeOutput, { key: `${sessionId ?? ''}:${state?.renderEpoch ?? 'none'}:${viewKey(view)}`,
         state, outputRef, screenApiRef, view, identity: sessionId ?? '' }),
-      inventory && h(NativeInventory, { snapshot: inventoryState, sessionId, onRefresh: () => { void inventory.refresh() } }),
+      inventory && h(NativeInventory, { snapshot: inventoryState, sessionId, onRefresh: () => { void inventory.refresh() },
+        onOpenSession: openRelatedSession }),
     ),
   )
 }
 
 /** An independent right-side tab, not the existing shell terminal or Chat. */
 export const NATIVE_PAGE_ID = 'native-cli.terminal'
-export function NativeTerminalTab({ sessionId, createNative, inventory }) {
+export function NativeTerminalTab({ sessionId, createNative, inventory, openRelatedSession }) {
   const [owned, setOwned] = React.useState(null)
   React.useEffect(() => {
     if (!createNative || !sessionId) return
@@ -174,7 +175,7 @@ export function NativeTerminalTab({ sessionId, createNative, inventory }) {
   }, [sessionId, createNative])
   const view = owned && owned.sessionId === sessionId && owned.createNative === createNative ? owned.lease : null
   return h('div', { 'data-native-cli-page': true, style: { padding: 12 } },
-    view && h(NativeCliDock, { sessionId, parentView: view, initialOpen: true, inventory }))
+    view && h(NativeCliDock, { sessionId, parentView: view, initialOpen: true, inventory, openRelatedSession }))
 }
 
 let xtermStyleInstalled = false
@@ -280,8 +281,18 @@ function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef, onNotic
   return h('div', { ref: hostRef, 'aria-label': '只读终端画面', role: 'group', style: { height: '100%', width: '100%' } })
 }
 
-function NativeInventory({ snapshot, sessionId, onRefresh }) {
+function NativeInventory({ snapshot, sessionId, onRefresh, onOpenSession }) {
   const rows = snapshot?.rows ?? []
+  const [navigationError, setNavigationError] = React.useState('')
+  const canOpenSession = typeof onOpenSession === 'function'
+  const openSession = row => {
+    try {
+      const error = onOpenSession(row.sessionId)
+      setNavigationError(typeof error === 'string' ? error : '')
+    } catch {
+      setNavigationError('无法打开所属会话，请先从 DSH 会话列表选择')
+    }
+  }
   return h('section', { 'data-native-cli-inventory': true, 'aria-label': '共享终端清单（只读）',
     'aria-busy': snapshot?.loading ? 'true' : 'false', style: { marginTop: '12px', whiteSpace: 'normal' } },
     h('h3', { style: { fontSize: 'small', margin: '0 0 4px' } }, `共享终端清单（只读） · ${rows.length}`),
@@ -302,8 +313,18 @@ function NativeInventory({ snapshot, sessionId, onRefresh }) {
         return h('li', { key: row.terminalId, 'data-native-cli-inventory-row': row.terminalId,
           'data-native-cli-inventory-current': current ? 'true' : 'false' },
           `${preset} · PID ${row.pid} · ${status}${exit} · ${row.cols} × ${row.rows} · ${current ? '当前会话' : '其他已归属会话'}`,
-          h('div', null, h('small', null, row.cwd)))
+          h('div', null, h('small', null, row.cwd)),
+          !current && canOpenSession && h('button', {
+            type: 'button', 'data-native-cli-inventory-open': row.terminalId,
+            'aria-label': `转到所属会话：${preset} · PID ${row.pid}`,
+            title: '仅切换 DSH 会话，不启动、关闭或向终端发送输入',
+            onClick: () => openSession(row),
+          }, '转到所属会话'))
       })),
+    canOpenSession && rows.some(row => row.sessionId !== sessionId)
+      && h('small', { 'data-native-cli-inventory-navigation-hint': true }, '“转到所属会话”仅切换 DSH 会话，不控制终端。'),
+    navigationError && h('p', { 'data-native-cli-inventory-navigation-error': true, role: 'alert' },
+      navigationError),
   )
 }
 

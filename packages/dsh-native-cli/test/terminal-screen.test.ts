@@ -183,9 +183,10 @@ it('keeps a real lease subscribed through StrictMode and collapse during a pendi
     input: vi.fn(async () => ({ ok: false, error: { message: 'write rejected by Host' } })), resize: vi.fn(async () => ({ ok: true, value: undefined })),
     close: vi.fn(async () => ({ ok: true, value: { exitCode: 0 } })), stream: vi.fn(() => handle),
   }
+  const uiWorkspace = { openSession: vi.fn() }
   const ctx = {
     remote: { $mount: vi.fn(async () => vi.fn()) },
-    get: (key: string) => key === 'remote.nativeTerminals' ? service : undefined,
+    get: (key: string) => key === 'remote.nativeTerminals' ? service : key === 'uiWorkspace' ? uiWorkspace : undefined,
     slots: {
       register: (_options: unknown, component: any) => component,
       inject: (name: string, factory: () => any) => {
@@ -219,6 +220,13 @@ it('keeps a real lease subscribed through StrictMode and collapse during a pendi
   await vi.waitFor(() => expect(host!.querySelector('[data-native-cli-inventory-row="terminal-other"]')?.textContent)
     .toContain('Codex · PID 4200 · 运行中 · 100 × 28 · 其他已归属会话'), { timeout: 2500 })
   expect(host.querySelector('[data-native-cli-inventory-current="true"]')).toBeNull()
+  const openOther = host.querySelector('[data-native-cli-inventory-open="terminal-other"]') as HTMLButtonElement
+  expect(openOther?.textContent).toBe('转到所属会话')
+  await act(async () => { openOther.click(); await tick(20) })
+  expect(uiWorkspace.openSession.mock.calls).toEqual([['session-other']])
+  expect(host.querySelector('[data-native-cli-inventory-navigation-error]')).toBeNull()
+  expect(service.input).not.toHaveBeenCalled()
+  expect(service.close).not.toHaveBeenCalled()
   // Collapsing only hides the body. It must not dispose the controller while
   // the launch RPC is still pending, which would make late-launch cleanup
   // close the newly created native CLI even though the user just folded it.
@@ -302,13 +310,14 @@ it('shows a read-only shared inventory with denied and successful refresh isolat
   const list = vi.fn().mockRejectedValueOnce(new Error('remote access: denied')).mockResolvedValueOnce([])
     .mockRejectedValueOnce(new Error('access revoked')).mockResolvedValueOnce([own, other])
   const inventory = nativeInventoryState({ list })
+  const openRelatedSession = vi.fn(() => '')
   host = document.createElement('div')
   document.body.appendChild(host)
   const root = createRoot(host)
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   await act(async () => {
     root.render(React.createElement(React.StrictMode, null,
-      React.createElement(NativeCliDock, { sessionId: 's', parentView: view, initialOpen: true, inventory })))
+      React.createElement(NativeCliDock, { sessionId: 's', parentView: view, initialOpen: true, inventory, openRelatedSession })))
     await tick(30)
   })
   await vi.waitFor(() => expect(host!.querySelector('[data-native-cli-inventory-error]')?.textContent)
@@ -345,7 +354,25 @@ it('shows a read-only shared inventory with denied and successful refresh isolat
     .toContain('本次刷新失败，以下为上次结果：refresh revoked'), { timeout: 2500 })
   expect(host.querySelectorAll('[data-native-cli-inventory-row]')).toHaveLength(2)
   expect(host.querySelector('[data-native-cli-inventory-empty]')).toBeNull()
-  expect(host.querySelector('[data-native-cli-inventory]')?.querySelectorAll('button')).toHaveLength(1)
+  const inventoryRoot = host.querySelector('[data-native-cli-inventory]')!
+  expect(inventoryRoot.querySelectorAll('button')).toHaveLength(2)
+  expect(inventoryRoot.querySelector('[data-native-cli-inventory-current="true"] button')).toBeNull()
+  const navigate = inventoryRoot.querySelector('[data-native-cli-inventory-open="terminal-other"]') as HTMLButtonElement
+  expect(navigate.getAttribute('aria-label')).toBe('转到所属会话：Codex · PID 4200')
+  expect(inventoryRoot.querySelector('[data-native-cli-inventory-navigation-hint]')?.textContent)
+    .toContain('仅切换 DSH 会话，不控制终端')
+  const callsBeforeNavigation = list.mock.calls.length
+  await act(async () => { navigate.click(); await tick(20) })
+  expect(openRelatedSession.mock.calls).toEqual([['session-other']])
+  expect(list).toHaveBeenCalledTimes(callsBeforeNavigation)
+  expect(inventoryRoot.querySelector('[data-native-cli-inventory-navigation-error]')).toBeNull()
+  openRelatedSession.mockReturnValueOnce('无法打开所属会话，请先从 DSH 会话列表选择')
+  await act(async () => { navigate.click(); await tick(20) })
+  expect(inventoryRoot.querySelector('[data-native-cli-inventory-navigation-error]')?.textContent)
+    .toBe('无法打开所属会话，请先从 DSH 会话列表选择')
+  await act(async () => { navigate.click(); await tick(20) })
+  expect(openRelatedSession.mock.calls).toHaveLength(3)
+  expect(inventoryRoot.querySelector('[data-native-cli-inventory-navigation-error]')).toBeNull()
   // Returning to the window can reveal changes made by other sessions. A
   // hidden document must not start background list polling.
   list.mockResolvedValueOnce([other])

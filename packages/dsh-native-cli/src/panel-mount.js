@@ -64,6 +64,19 @@ export async function apply(ctx) {
   const disposers = []
   const idKey = sessionId => String(sessionId)
   let mountRetired = false
+  // Navigation uses the existing official Client service, not a private
+  // session store or a terminal command. The target is always the original
+  // owning Session from a successful inventory reply, never a guessed title.
+  const openRelatedSession = sessionId => {
+    const workspace = ctx.get('uiWorkspace')
+    if (!workspace || typeof workspace.openSession !== 'function') return '当前客户端不支持打开所属会话'
+    try {
+      workspace.openSession(sessionId)
+      return ''
+    } catch {
+      return '无法打开所属会话，请先从 DSH 会话列表选择'
+    }
+  }
   const createNative = (sessionId) => {
     if (!sessionId || typeof sessionId !== 'string') throw new Error('尚未打开真实项目会话')
     const key = idKey(sessionId)
@@ -104,6 +117,7 @@ export async function apply(ctx) {
       sessionId: props.nativeSessionId,
       createNative,
       inventory,
+      openRelatedSession,
     }))))
     disposers.push(ctx.slots.inject('sidebar.right.pane.tab.title', () => ctx.slots.register({
       name: 'sidebar.right.pane.tab.title', key: pageId,
