@@ -1,6 +1,6 @@
 /** Native CLI dock. Plain React/createElement so it can be mounted by the existing Web runtime. */
 import React from 'react'
-import { presets } from './panel-core.js'
+import { presets, terminalKeyData } from './panel-core.js'
 
 const h = React.createElement
 const noSubscribe = () => () => {}
@@ -19,6 +19,7 @@ export function NativeCliDock({ sessionId, createNative, parentView, initialOpen
   const [open, setOpen] = React.useState(initialOpen)
   const [ownedView, setOwnedView] = React.useState(null)
   const [draft, setDraft] = React.useState('')
+  const [rawMode, setRawMode] = React.useState(false)
   const view = parentView ?? ownedView
   const state = useTerminalView(view)
   React.useEffect(() => {
@@ -39,10 +40,31 @@ export function NativeCliDock({ sessionId, createNative, parentView, initialOpen
         key: p.id, type: 'button', disabled: !view || !sessionId,
         onClick: () => { void view?.launch(p.id) },
       }, p.name)),
+      h('button', {
+        type: 'button', 'aria-pressed': rawMode, 'data-native-cli-keymode': rawMode ? 'raw' : 'line',
+        onClick: () => { setRawMode(value => !value); if (!rawMode) setDraft('') },
+      }, rawMode ? '按键直传：开' : '按键直传：关'),
+      rawMode && h('small', { 'data-native-cli-keyhint': true },
+        '按键立即发送；关闭后可用整行输入和粘贴。Alt/Meta 快捷键与输入法组合保留给浏览器。'),
       h('input', {
         'aria-label': '发送到原生 CLI', placeholder: '直接输入终端按键或命令',
+        autoComplete: 'off', spellCheck: false,
         value: draft, onChange: e => setDraft(e.target.value),
-        onKeyDown: e => { if (e.key === 'Enter') { void view?.input(e.ctrlKey ? draft + '\n' : draft + '\r'); setDraft('') } },
+        onKeyDown: e => {
+          if (rawMode) {
+            const data = terminalKeyData(e.nativeEvent)
+            if (data !== null) {
+              e.preventDefault()
+              void view?.input(data)
+            }
+            return
+          }
+          if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+            e.preventDefault()
+            void view?.input(e.ctrlKey ? draft + '\n' : draft + '\r')
+            setDraft('')
+          }
+        },
       }),
       h('button', { type: 'button', disabled: !view, onClick: () => { void view?.close() } }, '关闭终端进程'),
       h(NativeOutput, { state }),

@@ -13,6 +13,49 @@ export function decodeTerminalText(base64) {
   return new TextDecoder().decode(Uint8Array.from(atob(base64), c => c.charCodeAt(0)))
 }
 
+/**
+ * Optional, explicit raw-key mode. Return the text to write to the PTY for a
+ * browser KeyboardEvent, or null when the browser should keep the key. This
+ * only maps keys; the native TUI still decides what each sequence means.
+ * Alt/Meta shortcuts, IME composition and unknown keys are never swallowed.
+ */
+export function terminalKeyData(event) {
+  if (!event || event.isComposing || event.keyCode === 229) return null
+  if (typeof event.key !== 'string' || !event.key) return null
+  if (event.altKey || event.metaKey) return null
+  const { key } = event
+  if (event.ctrlKey) {
+    if (key === 'Enter') return '\n'
+    if (key === ' ' || key === 'Spacebar' || key === '@') return '\x00'
+    if (key.toLowerCase().length === 1) {
+      const lower = key.toLowerCase()
+      if (lower >= 'a' && lower <= 'z') return String.fromCharCode(lower.charCodeAt(0) - 96)
+      if (lower === '[') return '\x1b'
+      if (lower === '\\') return '\x1c'
+      if (lower === ']') return '\x1d'
+      if (lower === '^') return '\x1e'
+      if (lower === '_') return '\x1f'
+    }
+    return null
+  }
+  if (key === 'Tab' && event.shiftKey) return '\x1b[Z'
+  const named = {
+    Enter: '\r', Tab: '\t', Backspace: '\x7f', Escape: '\x1b',
+    ArrowUp: '\x1b[A', ArrowDown: '\x1b[B', ArrowRight: '\x1b[C', ArrowLeft: '\x1b[D',
+    Home: '\x1b[H', End: '\x1b[F', Insert: '\x1b[2~', Delete: '\x1b[3~',
+    PageUp: '\x1b[5~', PageDown: '\x1b[6~',
+    F1: '\x1bOP', F2: '\x1bOQ', F3: '\x1bOR', F4: '\x1bOS',
+    F5: '\x1b[15~', F6: '\x1b[17~', F7: '\x1b[18~', F8: '\x1b[19~',
+    F9: '\x1b[20~', F10: '\x1b[21~', F11: '\x1b[23~', F12: '\x1b[24~',
+  }
+  if (Object.hasOwn(named, key)) return named[key]
+  // Accept a printable key, including a non-BMP character as one input
+  // event. Named/non-printable values (Process, Dead, Unidentified, …) have
+  // more than one code point and are deliberately left to the browser.
+  if (Array.from(key).length === 1) return key
+  return null
+}
+
 function outputParser(value, expectedId) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('非法原生终端流数据')
   if (typeof expectedId !== 'string' || value.id !== expectedId) throw new Error('终端流事件不属于当前终端')
@@ -56,6 +99,8 @@ export function nativePanelState({ transport, sessionId }) {
   let clearPending = false
   let launchPending = false
   let operation = 0
+  let inputQueue = Promise.resolve()
+  let inputEpoch = 0
   let afterDispose
   let finishAfterDispose
   const snapshot = { phase: 'idle', text: '', exitCode: null, error: null, snapshotBytes: 0 }
@@ -239,6 +284,8 @@ export function nativePanelState({ transport, sessionId }) {
       if (active && ['running', 'starting', 'clearing'].includes(snapshot.phase)) return
       launchPending = true
       const op = ++operation
+      inputQueue = Promise.resolve()
+      inputEpoch++
       try {
         if (!presets.some(p => p.id === preset)) throw new Error('请选择 Claude / Codex / Agy')
         if (active) {
@@ -306,11 +353,27 @@ export function nativePanelState({ transport, sessionId }) {
       if (clearPending) throw new Error('等待终端回收确认期间不能发送输入')
       const target = active
       const op = operation
-      try { await call('input', { id: target.id, text }) } catch (e) {
-        // An old send must not paint an error over a closed, replaced, or
-        // unconfirmed newer terminal state.
-        if (!disposed && op === operation && active === target && snapshot.phase === 'running') fail(e)
-      }
+      const epoch = inputEpoch
+      // Key events are separate RPCs. Keep them in browser order, while a new
+      // operation starts a fresh queue so a stalled old write cannot block a
+      // replacement terminal. Old queued writes become inert when they run.
+      const current = inputQueue.then(async () => {
+        if (disposed || epoch !== inputEpoch || op !== operation || active !== target || clearPending || snapshot.phase !== 'running') return
+        try { await call('input', { id: target.id, text }) } catch (e) {
+          // An old send must not paint an error over a closed, replaced, or
+          // unconfirmed newer terminal state.
+          if (!disposed && epoch === inputEpoch && op === operation && active === target && snapshot.phase === 'running') {
+            // Do not deliver later queued keys after an earlier write failed.
+            // A new explicit user input may retry while this terminal remains
+            // owned; new operations already get a fresh queue/epoch.
+            inputEpoch++
+            inputQueue = Promise.resolve()
+            fail(e)
+          }
+        }
+      })
+      inputQueue = current
+      return current
     },
     async close() {
       // A recorded old close can still have a Host-owned process if native
@@ -318,6 +381,8 @@ export function nativePanelState({ transport, sessionId }) {
       // granting input or starting a second process for the same Session.
       if (!active || clearing || disposed || snapshot.phase === 'starting') return
       const op = ++operation
+      inputQueue = Promise.resolve()
+      inputEpoch++
       try {
         // Detach the old observation while the Host handles the request.
         // Its output is not evidence that a pending close was confirmed.

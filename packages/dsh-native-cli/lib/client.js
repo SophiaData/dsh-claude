@@ -51,6 +51,64 @@ const presets = Object.freeze([
 		name: "Agy"
 	}
 ]);
+/**
+* Optional, explicit raw-key mode. Return the text to write to the PTY for a
+* browser KeyboardEvent, or null when the browser should keep the key. This
+* only maps keys; the native TUI still decides what each sequence means.
+* Alt/Meta shortcuts, IME composition and unknown keys are never swallowed.
+*/
+function terminalKeyData(event) {
+	if (!event || event.isComposing || event.keyCode === 229) return null;
+	if (typeof event.key !== "string" || !event.key) return null;
+	if (event.altKey || event.metaKey) return null;
+	const { key } = event;
+	if (event.ctrlKey) {
+		if (key === "Enter") return "\n";
+		if (key === " " || key === "Spacebar" || key === "@") return "\0";
+		if (key.toLowerCase().length === 1) {
+			const lower = key.toLowerCase();
+			if (lower >= "a" && lower <= "z") return String.fromCharCode(lower.charCodeAt(0) - 96);
+			if (lower === "[") return "\x1B";
+			if (lower === "\\") return "";
+			if (lower === "]") return "";
+			if (lower === "^") return "";
+			if (lower === "_") return "";
+		}
+		return null;
+	}
+	if (key === "Tab" && event.shiftKey) return "\x1B[Z";
+	const named = {
+		Enter: "\r",
+		Tab: "	",
+		Backspace: "",
+		Escape: "\x1B",
+		ArrowUp: "\x1B[A",
+		ArrowDown: "\x1B[B",
+		ArrowRight: "\x1B[C",
+		ArrowLeft: "\x1B[D",
+		Home: "\x1B[H",
+		End: "\x1B[F",
+		Insert: "\x1B[2~",
+		Delete: "\x1B[3~",
+		PageUp: "\x1B[5~",
+		PageDown: "\x1B[6~",
+		F1: "\x1BOP",
+		F2: "\x1BOQ",
+		F3: "\x1BOR",
+		F4: "\x1BOS",
+		F5: "\x1B[15~",
+		F6: "\x1B[17~",
+		F7: "\x1B[18~",
+		F8: "\x1B[19~",
+		F9: "\x1B[20~",
+		F10: "\x1B[21~",
+		F11: "\x1B[23~",
+		F12: "\x1B[24~"
+	};
+	if (Object.hasOwn(named, key)) return named[key];
+	if (Array.from(key).length === 1) return key;
+	return null;
+}
 function outputParser(value, expectedId) {
 	if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("非法原生终端流数据");
 	if (typeof expectedId !== "string" || value.id !== expectedId) throw new Error("终端流事件不属于当前终端");
@@ -130,6 +188,8 @@ function nativePanelState({ transport, sessionId }) {
 	let clearPending = false;
 	let launchPending = false;
 	let operation = 0;
+	let inputQueue = Promise.resolve();
+	let inputEpoch = 0;
 	let afterDispose;
 	let finishAfterDispose;
 	const snapshot = {
@@ -342,6 +402,8 @@ function nativePanelState({ transport, sessionId }) {
 			].includes(snapshot.phase)) return;
 			launchPending = true;
 			const op = ++operation;
+			inputQueue = Promise.resolve();
+			inputEpoch++;
 			try {
 				if (!presets.some((p) => p.id === preset)) throw new Error("请选择 Claude / Codex / Agy");
 				if (active) {
@@ -401,18 +463,30 @@ function nativePanelState({ transport, sessionId }) {
 			if (clearPending) throw new Error("等待终端回收确认期间不能发送输入");
 			const target = active;
 			const op = operation;
-			try {
-				await call("input", {
-					id: target.id,
-					text
-				});
-			} catch (e) {
-				if (!disposed && op === operation && active === target && snapshot.phase === "running") fail(e);
-			}
+			const epoch = inputEpoch;
+			const current = inputQueue.then(async () => {
+				if (disposed || epoch !== inputEpoch || op !== operation || active !== target || clearPending || snapshot.phase !== "running") return;
+				try {
+					await call("input", {
+						id: target.id,
+						text
+					});
+				} catch (e) {
+					if (!disposed && epoch === inputEpoch && op === operation && active === target && snapshot.phase === "running") {
+						inputEpoch++;
+						inputQueue = Promise.resolve();
+						fail(e);
+					}
+				}
+			});
+			inputQueue = current;
+			return current;
 		},
 		async close() {
 			if (!active || clearing || disposed || snapshot.phase === "starting") return;
 			const op = ++operation;
+			inputQueue = Promise.resolve();
+			inputEpoch++;
 			try {
 				clearing = true;
 				clearPending = true;
@@ -470,6 +544,7 @@ function NativeCliDock({ sessionId, createNative, parentView, initialOpen = fals
 	const [open, setOpen] = react.default.useState(initialOpen);
 	const [ownedView, setOwnedView] = react.default.useState(null);
 	const [draft, setDraft] = react.default.useState("");
+	const [rawMode, setRawMode] = react.default.useState(false);
 	const view = parentView ?? ownedView;
 	const state = useTerminalView(view);
 	react.default.useEffect(() => {
@@ -500,13 +575,32 @@ function NativeCliDock({ sessionId, createNative, parentView, initialOpen = fals
 		onClick: () => {
 			view?.launch(p.id);
 		}
-	}, p.name)), h("input", {
+	}, p.name)), h("button", {
+		type: "button",
+		"aria-pressed": rawMode,
+		"data-native-cli-keymode": rawMode ? "raw" : "line",
+		onClick: () => {
+			setRawMode((value) => !value);
+			if (!rawMode) setDraft("");
+		}
+	}, rawMode ? "按键直传：开" : "按键直传：关"), rawMode && h("small", { "data-native-cli-keyhint": true }, "按键立即发送；关闭后可用整行输入和粘贴。Alt/Meta 快捷键与输入法组合保留给浏览器。"), h("input", {
 		"aria-label": "发送到原生 CLI",
 		placeholder: "直接输入终端按键或命令",
+		autoComplete: "off",
+		spellCheck: false,
 		value: draft,
 		onChange: (e) => setDraft(e.target.value),
 		onKeyDown: (e) => {
-			if (e.key === "Enter") {
+			if (rawMode) {
+				const data = terminalKeyData(e.nativeEvent);
+				if (data !== null) {
+					e.preventDefault();
+					view?.input(data);
+				}
+				return;
+			}
+			if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+				e.preventDefault();
 				view?.input(e.ctrlKey ? draft + "\n" : draft + "\r");
 				setDraft("");
 			}
