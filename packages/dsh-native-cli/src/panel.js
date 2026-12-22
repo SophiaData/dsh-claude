@@ -317,12 +317,12 @@ function NativeInventory({ snapshot, sessionId, onRefresh, onOpenSession }) {
           !current && canOpenSession && h('button', {
             type: 'button', 'data-native-cli-inventory-open': row.terminalId,
             'aria-label': `转到所属会话：${preset} · PID ${row.pid}`,
-            title: '仅切换 DSH 会话，不启动、关闭或向终端发送输入',
+            title: '切回原会话并显示其原生终端；不启动、关闭或向终端发送输入',
             onClick: () => openSession(row),
           }, '转到所属会话'))
       })),
     canOpenSession && rows.some(row => row.sessionId !== sessionId)
-      && h('small', { 'data-native-cli-inventory-navigation-hint': true }, '“转到所属会话”仅切换 DSH 会话，不控制终端。'),
+      && h('small', { 'data-native-cli-inventory-navigation-hint': true }, '“转到所属会话”会显示那里的原生终端，不控制终端。'),
     navigationError && h('p', { 'data-native-cli-inventory-navigation-error': true, role: 'alert' },
       navigationError),
   )

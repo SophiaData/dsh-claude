@@ -14199,10 +14199,10 @@ function NativeInventory({ snapshot, sessionId, onRefresh, onOpenSession }) {
 			type: "button",
 			"data-native-cli-inventory-open": row.terminalId,
 			"aria-label": `转到所属会话：${preset} · PID ${row.pid}`,
-			title: "仅切换 DSH 会话，不启动、关闭或向终端发送输入",
+			title: "切回原会话并显示其原生终端；不启动、关闭或向终端发送输入",
 			onClick: () => openSession(row)
 		}, "转到所属会话"));
-	})), canOpenSession && rows.some((row) => row.sessionId !== sessionId) && h("small", { "data-native-cli-inventory-navigation-hint": true }, "“转到所属会话”仅切换 DSH 会话，不控制终端。"), navigationError && h("p", {
+	})), canOpenSession && rows.some((row) => row.sessionId !== sessionId) && h("small", { "data-native-cli-inventory-navigation-hint": true }, "“转到所属会话”会显示那里的原生终端，不控制终端。"), navigationError && h("p", {
 		"data-native-cli-inventory-navigation-error": true,
 		role: "alert"
 	}, navigationError));
@@ -28378,11 +28378,37 @@ async function apply(ctx) {
 	const disposers = [];
 	const idKey = (sessionId) => String(sessionId);
 	let mountRetired = false;
+	let revealTimer;
+	const cancelReveal = () => {
+		if (revealTimer !== void 0) clearTimeout(revealTimer);
+		revealTimer = void 0;
+	};
+	const revealNativeTerminal = (sessionId) => {
+		cancelReveal();
+		const sidebar = ctx.get("sidebarRight");
+		if (!sidebar || typeof sidebar.openTab !== "function" || typeof sidebar.mounted?.getSnapshot !== "function") return;
+		let attempts = 0;
+		const attempt = () => {
+			revealTimer = void 0;
+			if (mountRetired) return;
+			if (sidebar.mounted.getSnapshot() !== sessionId) {
+				if (++attempts < 40) revealTimer = setTimeout(attempt, 50);
+				return;
+			}
+			try {
+				sidebar.openTab(kind);
+			} catch {
+				if (++attempts < 40) revealTimer = setTimeout(attempt, 50);
+			}
+		};
+		revealTimer = setTimeout(attempt, 0);
+	};
 	const openRelatedSession = (sessionId) => {
 		const workspace = ctx.get("uiWorkspace");
 		if (!workspace || typeof workspace.openSession !== "function") return "当前客户端不支持打开所属会话";
 		try {
 			workspace.openSession(sessionId);
+			revealNativeTerminal(sessionId);
 			return "";
 		} catch {
 			return "无法打开所属会话，请先从 DSH 会话列表选择";
@@ -28415,6 +28441,7 @@ async function apply(ctx) {
 		transport = nativePanelTransport(service);
 		const inventory = nativeInventoryState({ list: (request) => transport.list(request) });
 		disposers.push(ctx.effect(() => () => inventory.dispose(), "native-cli: release inventory"));
+		disposers.push(ctx.effect(() => () => cancelReveal(), "native-cli: cancel pending terminal reveal"));
 		disposers.push(ctx.slots.inject("sidebar.right.pane.tab", () => ctx.slots.register({
 			name: "sidebar.right.pane.tab",
 			key: pageId,
@@ -28442,6 +28469,7 @@ async function apply(ctx) {
 		}));
 		disposers.push(ctx.effect(() => async () => {
 			mountRetired = true;
+			cancelReveal();
 			for (const item of keyedSessions.values()) item.dispose();
 			keyedSessions.clear();
 			const stop = stopMount;
@@ -28450,6 +28478,7 @@ async function apply(ctx) {
 		}, "native-cli: drop view leases"));
 	} catch (error) {
 		mountRetired = true;
+		cancelReveal();
 		for (const dispose of disposers.splice(0).reverse()) try {
 			await dispose();
 		} catch (cleanupError) {

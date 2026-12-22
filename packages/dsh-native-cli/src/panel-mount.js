@@ -64,6 +64,32 @@ export async function apply(ctx) {
   const disposers = []
   const idKey = sessionId => String(sessionId)
   let mountRetired = false
+  let revealTimer
+  const cancelReveal = () => {
+    if (revealTimer !== undefined) clearTimeout(revealTimer)
+    revealTimer = undefined
+  }
+  // Opening a page is the official rightbar controller's job. It acts on the
+  // session currently shown, so wait for the requested selection to arrive;
+  // a failed reveal never undoes the successful session navigation.
+  const revealNativeTerminal = sessionId => {
+    cancelReveal()
+    const sidebar = ctx.get('sidebarRight')
+    if (!sidebar || typeof sidebar.openTab !== 'function' || typeof sidebar.mounted?.getSnapshot !== 'function') return
+    let attempts = 0
+    const attempt = () => {
+      revealTimer = undefined
+      if (mountRetired) return
+      if (sidebar.mounted.getSnapshot() !== sessionId) {
+        if (++attempts < 40) revealTimer = setTimeout(attempt, 50)
+        return
+      }
+      try { sidebar.openTab(kind) } catch {
+        if (++attempts < 40) revealTimer = setTimeout(attempt, 50)
+      }
+    }
+    revealTimer = setTimeout(attempt, 0)
+  }
   // Navigation uses the existing official Client service, not a private
   // session store or a terminal command. The target is always the original
   // owning Session from a successful inventory reply, never a guessed title.
@@ -72,6 +98,7 @@ export async function apply(ctx) {
     if (!workspace || typeof workspace.openSession !== 'function') return '当前客户端不支持打开所属会话'
     try {
       workspace.openSession(sessionId)
+      revealNativeTerminal(sessionId)
       return ''
     } catch {
       return '无法打开所属会话，请先从 DSH 会话列表选择'
@@ -106,6 +133,7 @@ export async function apply(ctx) {
     transport = nativePanelTransport(service)
     const inventory = nativeInventoryState({ list: request => transport.list(request) })
     disposers.push(ctx.effect(() => () => inventory.dispose(), 'native-cli: release inventory'))
+    disposers.push(ctx.effect(() => () => cancelReveal(), 'native-cli: cancel pending terminal reveal'))
     disposers.push(ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
       name: 'sidebar.right.pane.tab', key: pageId,
       // A real session-scoped inject receives the rendered Session ID.
@@ -133,6 +161,7 @@ export async function apply(ctx) {
     // detach the shared state controller while another panel still owns it.
     disposers.push(ctx.effect(() => async () => {
       mountRetired = true
+      cancelReveal()
       for (const item of keyedSessions.values()) item.dispose()
       keyedSessions.clear()
       const stop = stopMount; stopMount = undefined
@@ -140,6 +169,7 @@ export async function apply(ctx) {
     }, 'native-cli: drop view leases'))
   } catch (error) {
     mountRetired = true
+    cancelReveal()
     for (const dispose of disposers.splice(0).reverse()) {
       try { await dispose() } catch (cleanupError) { console.error('原生终端清理挂载资源失败', cleanupError) }
     }

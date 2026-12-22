@@ -183,10 +183,13 @@ it('keeps a real lease subscribed through StrictMode and collapse during a pendi
     input: vi.fn(async () => ({ ok: false, error: { message: 'write rejected by Host' } })), resize: vi.fn(async () => ({ ok: true, value: undefined })),
     close: vi.fn(async () => ({ ok: true, value: { exitCode: 0 } })), stream: vi.fn(() => handle),
   }
-  const uiWorkspace = { openSession: vi.fn() }
+  let mountedSession = 'session-real-lease'
+  const sidebarRight = { mounted: { getSnapshot: () => mountedSession },
+    openTab: vi.fn().mockImplementationOnce(() => { throw new Error('target seat not ready') }) }
+  const uiWorkspace = { openSession: vi.fn((target: string) => { mountedSession = target }) }
   const ctx = {
     remote: { $mount: vi.fn(async () => vi.fn()) },
-    get: (key: string) => key === 'remote.nativeTerminals' ? service : key === 'uiWorkspace' ? uiWorkspace : undefined,
+    get: (key: string) => key === 'remote.nativeTerminals' ? service : key === 'uiWorkspace' ? uiWorkspace : key === 'sidebarRight' ? sidebarRight : undefined,
     slots: {
       register: (_options: unknown, component: any) => component,
       inject: (name: string, factory: () => any) => {
@@ -224,6 +227,8 @@ it('keeps a real lease subscribed through StrictMode and collapse during a pendi
   expect(openOther?.textContent).toBe('转到所属会话')
   await act(async () => { openOther.click(); await tick(20) })
   expect(uiWorkspace.openSession.mock.calls).toEqual([['session-other']])
+  await vi.waitFor(() => expect(sidebarRight.openTab).toHaveBeenCalledTimes(2), { timeout: 2500 })
+  expect(sidebarRight.openTab).toHaveBeenCalledWith('native-cli-terminal')
   expect(host.querySelector('[data-native-cli-inventory-navigation-error]')).toBeNull()
   expect(service.input).not.toHaveBeenCalled()
   expect(service.close).not.toHaveBeenCalled()
@@ -360,7 +365,7 @@ it('shows a read-only shared inventory with denied and successful refresh isolat
   const navigate = inventoryRoot.querySelector('[data-native-cli-inventory-open="terminal-other"]') as HTMLButtonElement
   expect(navigate.getAttribute('aria-label')).toBe('转到所属会话：Codex · PID 4200')
   expect(inventoryRoot.querySelector('[data-native-cli-inventory-navigation-hint]')?.textContent)
-    .toContain('仅切换 DSH 会话，不控制终端')
+    .toContain('会显示那里的原生终端，不控制终端')
   const callsBeforeNavigation = list.mock.calls.length
   await act(async () => { navigate.click(); await tick(20) })
   expect(openRelatedSession.mock.calls).toEqual([['session-other']])
