@@ -18,7 +18,7 @@
 
 | 宿主公开面 | 运行中能力的含义 | 与本包的关系 |
 | --- | --- | --- |
-| Gateway RPC 与 `remoteAccess` | Gateway 在方法执行前按调用 principal、action 和资源做部署策略裁决；owner 隐式获准，非 owner 取决于部署策略。 | 本包通过真实 Gateway 的 `nativeTerminals/list/launch/input/resize/close/stream` 工作，不替换授权策略。`list({})` 可返回获准的全局归属；`input/resize/close` 还要求实时会话归属。 |
+| Gateway RPC 与 `remoteAccess` | Gateway 在方法执行前按调用 principal、action 和资源做部署策略裁决；owner 隐式获准，非 owner 取决于部署策略。 | 本包通过真实 Gateway 的 `nativeTerminals/list/launch/input/resize/close/stream` 工作，不替换授权策略。`list({})` 可返回获准的全局归属；`stream` 仍单独经过 `remoteAccess`，并对原始 session/terminal 精确 liveOwner 校验；`input/resize/close` 还要求实时归属。清单 UI 只读观察不增加 stream 授权。 |
 | `agents` / `typert` | 宿主 Agent 与 Remote schema/方法与插件注册的接线。 | Host 侧包入口注入它们，注册自己的 `NativeTerminalService`；不修改安装目录或宿主源码。 |
 | `terminals` | 官方进程内可替换 PTY 后端注册、按精确 Agent 的 spawn/read/send/signal/kill。 | **本包未复用**这项服务。原生 CLI 实验走自己的 `NativeTerminalService`、PTY 适配和输出环，独立管理双会话归属与清理确认。 |
 | `terminalController` | 官方内置终端的内建会话工作台：按 Session/Agent 的列表、创建、attach/watch/retain、关闭与交还等 Remote。 | **本包未接入或替换**官方内置终端；运行时 Slots 中仍可见其独立的 `@deepseek-ai/dsh-client-ui-sidebar-terminal` 注册。不能把本包的共享清单当成内置终端清单。 |
@@ -26,8 +26,9 @@
 
 ## 对“共享桌面管理壳”的约束
 
-- 当前交付是 **DSH Web 右侧栏中的实验性终端 + 宿主全局只读归属清单 + 回原会话的原生终端显示**。它利用真实宿主公开面，但没有独立多窗口壳、安装器或发布渠道。
-- “转到所属会话”只是官方会话导航与原生终端标签显示；它不把其他会话的终端输出嵌入当前视图，也不向它们发送 launch/input/resize/close。获得全局 `list` 权限不等于获得终端写权限。
-- 若要实现清单内直接管理其他会话终端或统一替代内置终端，需要另行设计并验证全局控制/观察的授权、生命周期、输出隔离与状态冲突处理，不能仅凭现有 `list({})` 或把 `sessionId` 换成 `terminalId` 推导。该能力不在当前实现内。
+- 当前交付是 **DSH Web 右侧栏中的实验性终端 + 宿主全局只读归属清单 + 其他归属终端的只读观察 + 回原会话的原生终端显示**。它利用真实宿主公开面，但没有独立多窗口壳、安装器或发布渠道。
+- “只读观察”把原始 sessionId/terminalId 交给现有 `nativeTerminals/stream`，在当前清单内以独立只读 xterm 展示回放/增量。它只暴露 `list/stream/readOutput/refresh/dispose`，不给予 launch/input/resize/close；停止或卸载释放自己的订阅，不关闭原会话终端。
+- “转到所属会话”只是官方会话导航与原生终端标签显示；它不向其他会话发送 launch/input/resize/close。获得全局 `list` 权限不等于获得 stream 或终端写权限，Gateway 仍按实际动作与部署策略裁决。
+- 若要实现清单内写入/启停其他会话终端或统一替代内置终端，需要另行设计并验证全局控制的授权、生命周期、输入冲突与状态隔离，不能仅凭现有 `list({})`、`stream` 或把 `sessionId` 换成 `terminalId` 推导。该控制能力不在当前实现内。
 
 [![](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)

@@ -13791,7 +13791,7 @@ function useTerminalView(view) {
 	return react.default.useSyncExternalStore(view ? view.subscribe : noSubscribe, view ? view.getSnapshot : noSnapshot);
 }
 /** Mounting the panel is opt-in; it never runs a CLI on conversation open. */
-function NativeCliDock({ sessionId, createNative, parentView, initialOpen = false, inventory, openRelatedSession }) {
+function NativeCliDock({ sessionId, createNative, parentView, initialOpen = false, inventory, openRelatedSession, observeTerminal }) {
 	const [open, setOpen] = react.default.useState(initialOpen);
 	const [ownedView, setOwnedView] = react.default.useState(null);
 	const [draft, setDraft] = react.default.useState("");
@@ -13963,12 +13963,13 @@ function NativeCliDock({ sessionId, createNative, parentView, initialOpen = fals
 		onRefresh: () => {
 			inventory.refresh();
 		},
-		onOpenSession: openRelatedSession
+		onOpenSession: openRelatedSession,
+		observeTerminal
 	})));
 }
 /** An independent right-side tab, not the existing shell terminal or Chat. */
 const NATIVE_PAGE_ID = "native-cli.terminal";
-function NativeTerminalTab({ sessionId, createNative, inventory, openRelatedSession }) {
+function NativeTerminalTab({ sessionId, createNative, inventory, openRelatedSession, observeTerminal }) {
 	const [owned, setOwned] = react.default.useState(null);
 	react.default.useEffect(() => {
 		if (!createNative || !sessionId) return;
@@ -13993,7 +13994,8 @@ function NativeTerminalTab({ sessionId, createNative, inventory, openRelatedSess
 		parentView: view,
 		initialOpen: true,
 		inventory,
-		openRelatedSession
+		openRelatedSession,
+		observeTerminal
 	}));
 }
 let xtermStyleInstalled = false;
@@ -14144,10 +14146,13 @@ function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef, onNotic
 		}
 	});
 }
-function NativeInventory({ snapshot, sessionId, onRefresh, onOpenSession }) {
+function NativeInventory({ snapshot, sessionId, onRefresh, onOpenSession, observeTerminal }) {
 	const rows = snapshot?.rows ?? [];
 	const [navigationError, setNavigationError] = react.default.useState("");
+	const [watched, setWatched] = react.default.useState(null);
 	const canOpenSession = typeof onOpenSession === "function";
+	const canObserve = typeof observeTerminal === "function";
+	const watching = watched && rows.find((row) => row.terminalId === watched.terminalId) || null;
 	const openSession = (row) => {
 		try {
 			const error = onOpenSession(row.sessionId);
@@ -14195,17 +14200,64 @@ function NativeInventory({ snapshot, sessionId, onRefresh, onOpenSession }) {
 			key: row.terminalId,
 			"data-native-cli-inventory-row": row.terminalId,
 			"data-native-cli-inventory-current": current ? "true" : "false"
-		}, `${preset} · PID ${row.pid} · ${status}${exit} · ${row.cols} × ${row.rows} · ${current ? "当前会话" : "其他已归属会话"}`, h("div", null, h("small", null, row.cwd)), !current && canOpenSession && h("button", {
+		}, `${preset} · PID ${row.pid} · ${status}${exit} · ${row.cols} × ${row.rows} · ${current ? "当前会话" : "其他已归属会话"}`, h("div", null, h("small", null, row.cwd)), !current && canObserve && h("button", {
+			type: "button",
+			"data-native-cli-inventory-observe": row.terminalId,
+			"aria-pressed": watched?.terminalId === row.terminalId ? "true" : "false",
+			"aria-label": `${watched?.terminalId === row.terminalId ? "停止只读观察" : "只读观察"}：${preset} · PID ${row.pid}`,
+			onClick: () => setWatched(watched?.terminalId === row.terminalId ? null : row)
+		}, watched?.terminalId === row.terminalId ? "停止只读观察" : "只读观察"), !current && canOpenSession && h("button", {
 			type: "button",
 			"data-native-cli-inventory-open": row.terminalId,
 			"aria-label": `转到所属会话：${preset} · PID ${row.pid}`,
 			title: "切回原会话并显示其原生终端；不启动、关闭或向终端发送输入",
 			onClick: () => openSession(row)
 		}, "转到所属会话"));
-	})), canOpenSession && rows.some((row) => row.sessionId !== sessionId) && h("small", { "data-native-cli-inventory-navigation-hint": true }, "“转到所属会话”会显示那里的原生终端，不控制终端。"), navigationError && h("p", {
+	})), canOpenSession && rows.some((row) => row.sessionId !== sessionId) && h("small", { "data-native-cli-inventory-navigation-hint": true }, "“转到所属会话”会显示那里的原生终端，不控制终端；“只读观察”只查看输出，不发送输入。"), watching && canObserve && h(NativeObservedTerminal, {
+		key: watching.terminalId,
+		row: watching,
+		observeTerminal
+	}), navigationError && h("p", {
 		"data-native-cli-inventory-navigation-error": true,
 		role: "alert"
 	}, navigationError));
+}
+function NativeObservedTerminal({ row, observeTerminal }) {
+	const [view, setView] = react.default.useState(null);
+	const [leaseError, setLeaseError] = react.default.useState("");
+	const state = useTerminalView(view);
+	const outputRef = react.default.useRef(null);
+	const screenApiRef = react.default.useRef(null);
+	react.default.useEffect(() => {
+		let source;
+		setLeaseError("");
+		try {
+			source = observeTerminal(row);
+			setView(source);
+			source.refresh();
+		} catch {
+			setLeaseError("只读观察无法打开");
+		}
+		return () => {
+			setView((current) => current === source ? null : current);
+			source?.dispose();
+		};
+	}, [
+		row.terminalId,
+		row.sessionId,
+		observeTerminal
+	]);
+	const preset = presets.find((p) => p.id === row.preset)?.name ?? row.preset;
+	return h("section", {
+		"data-native-cli-inventory-observation": row.terminalId,
+		"aria-label": `只读观察：${preset} · PID ${row.pid}`
+	}, h("strong", null, `只读观察 · ${preset} · PID ${row.pid}`), leaseError ? h("p", { role: "status" }, leaseError) : state ? h(NativeOutput, {
+		state,
+		outputRef,
+		screenApiRef,
+		view,
+		identity: `观察:${row.terminalId}`
+	}) : h("p", { role: "status" }, "正在打开只读观察…"));
 }
 function NativeOutput({ state, outputRef, screenApiRef, view, identity }) {
 	const [notice, setNotice] = react.default.useState("");
@@ -28300,6 +28352,35 @@ function nativeInventoryState({ list }) {
 	};
 }
 //#endregion
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/src/observer-core.js
+/** A read-only subscription to one already-owned native terminal.
+* The normal panel controller is reused only for list/stream parsing and
+* replay offsets. Its launch/input/resize/close operations are never exposed
+* to either the UI or the transport adapter passed to it. */
+function nativeObserverState({ transport, row }) {
+	if (!transport || typeof transport.list !== "function" || typeof transport.stream !== "function") throw new TypeError("只读观察缺少清单或输出流能力");
+	if (!row || typeof row.sessionId !== "string" || !row.sessionId || typeof row.terminalId !== "string" || !row.terminalId || row.id !== row.terminalId) throw new TypeError("只读观察需要已归属的原始终端标识");
+	const source = nativePanelState({
+		transport: {
+			list: (request) => transport.list(request),
+			stream: (request, onItem, onFailure) => transport.stream(request, onItem, onFailure)
+		},
+		sessionId: row.sessionId
+	});
+	let disposed = false;
+	return Object.freeze({
+		getSnapshot: () => source.getSnapshot(),
+		subscribe: (listener) => disposed ? () => {} : source.subscribe(listener),
+		readOutput: (epoch, offset) => disposed ? void 0 : source.readOutput(epoch, offset),
+		refresh: () => disposed ? Promise.resolve() : source.refresh(),
+		dispose() {
+			if (disposed) return;
+			disposed = true;
+			source.dispose();
+		}
+	});
+}
+//#endregion
 //#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/src/panel-mount.js
 /** Client UI assembly for the existing sidebar. No new shell or terminal API. */
 const inject = [
@@ -28451,7 +28532,11 @@ async function apply(ctx) {
 			sessionId: props.nativeSessionId,
 			createNative,
 			inventory,
-			openRelatedSession
+			openRelatedSession,
+			observeTerminal: (row) => nativeObserverState({
+				transport,
+				row
+			})
 		}))));
 		disposers.push(ctx.slots.inject("sidebar.right.pane.tab.title", () => ctx.slots.register({
 			name: "sidebar.right.pane.tab.title",

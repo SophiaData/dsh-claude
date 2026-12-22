@@ -18,7 +18,7 @@ function useTerminalView(view) {
 }
 
 /** Mounting the panel is opt-in; it never runs a CLI on conversation open. */
-export function NativeCliDock({ sessionId, createNative, parentView, initialOpen = false, inventory, openRelatedSession }) {
+export function NativeCliDock({ sessionId, createNative, parentView, initialOpen = false, inventory, openRelatedSession, observeTerminal }) {
   const [open, setOpen] = React.useState(initialOpen)
   const [ownedView, setOwnedView] = React.useState(null)
   const [draft, setDraft] = React.useState('')
@@ -151,14 +151,14 @@ export function NativeCliDock({ sessionId, createNative, parentView, initialOpen
       h(NativeOutput, { key: `${sessionId ?? ''}:${state?.renderEpoch ?? 'none'}:${viewKey(view)}`,
         state, outputRef, screenApiRef, view, identity: sessionId ?? '' }),
       inventory && h(NativeInventory, { snapshot: inventoryState, sessionId, onRefresh: () => { void inventory.refresh() },
-        onOpenSession: openRelatedSession }),
+        onOpenSession: openRelatedSession, observeTerminal }),
     ),
   )
 }
 
 /** An independent right-side tab, not the existing shell terminal or Chat. */
 export const NATIVE_PAGE_ID = 'native-cli.terminal'
-export function NativeTerminalTab({ sessionId, createNative, inventory, openRelatedSession }) {
+export function NativeTerminalTab({ sessionId, createNative, inventory, openRelatedSession, observeTerminal }) {
   const [owned, setOwned] = React.useState(null)
   React.useEffect(() => {
     if (!createNative || !sessionId) return
@@ -175,7 +175,7 @@ export function NativeTerminalTab({ sessionId, createNative, inventory, openRela
   }, [sessionId, createNative])
   const view = owned && owned.sessionId === sessionId && owned.createNative === createNative ? owned.lease : null
   return h('div', { 'data-native-cli-page': true, style: { padding: 12 } },
-    view && h(NativeCliDock, { sessionId, parentView: view, initialOpen: true, inventory, openRelatedSession }))
+    view && h(NativeCliDock, { sessionId, parentView: view, initialOpen: true, inventory, openRelatedSession, observeTerminal }))
 }
 
 let xtermStyleInstalled = false
@@ -281,10 +281,13 @@ function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef, onNotic
   return h('div', { ref: hostRef, 'aria-label': '只读终端画面', role: 'group', style: { height: '100%', width: '100%' } })
 }
 
-function NativeInventory({ snapshot, sessionId, onRefresh, onOpenSession }) {
+function NativeInventory({ snapshot, sessionId, onRefresh, onOpenSession, observeTerminal }) {
   const rows = snapshot?.rows ?? []
   const [navigationError, setNavigationError] = React.useState('')
+  const [watched, setWatched] = React.useState(null)
   const canOpenSession = typeof onOpenSession === 'function'
+  const canObserve = typeof observeTerminal === 'function'
+  const watching = watched && rows.find(row => row.terminalId === watched.terminalId) || null
   const openSession = row => {
     try {
       const error = onOpenSession(row.sessionId)
@@ -314,6 +317,12 @@ function NativeInventory({ snapshot, sessionId, onRefresh, onOpenSession }) {
           'data-native-cli-inventory-current': current ? 'true' : 'false' },
           `${preset} · PID ${row.pid} · ${status}${exit} · ${row.cols} × ${row.rows} · ${current ? '当前会话' : '其他已归属会话'}`,
           h('div', null, h('small', null, row.cwd)),
+          !current && canObserve && h('button', {
+            type: 'button', 'data-native-cli-inventory-observe': row.terminalId,
+            'aria-pressed': watched?.terminalId === row.terminalId ? 'true' : 'false',
+            'aria-label': `${watched?.terminalId === row.terminalId ? '停止只读观察' : '只读观察'}：${preset} · PID ${row.pid}`,
+            onClick: () => setWatched(watched?.terminalId === row.terminalId ? null : row),
+          }, watched?.terminalId === row.terminalId ? '停止只读观察' : '只读观察'),
           !current && canOpenSession && h('button', {
             type: 'button', 'data-native-cli-inventory-open': row.terminalId,
             'aria-label': `转到所属会话：${preset} · PID ${row.pid}`,
@@ -322,10 +331,43 @@ function NativeInventory({ snapshot, sessionId, onRefresh, onOpenSession }) {
           }, '转到所属会话'))
       })),
     canOpenSession && rows.some(row => row.sessionId !== sessionId)
-      && h('small', { 'data-native-cli-inventory-navigation-hint': true }, '“转到所属会话”会显示那里的原生终端，不控制终端。'),
+      && h('small', { 'data-native-cli-inventory-navigation-hint': true }, '“转到所属会话”会显示那里的原生终端，不控制终端；“只读观察”只查看输出，不发送输入。'),
+    watching && canObserve && h(NativeObservedTerminal, { key: watching.terminalId, row: watching, observeTerminal }),
     navigationError && h('p', { 'data-native-cli-inventory-navigation-error': true, role: 'alert' },
       navigationError),
   )
+}
+
+function NativeObservedTerminal({ row, observeTerminal }) {
+  const [view, setView] = React.useState(null)
+  const [leaseError, setLeaseError] = React.useState('')
+  const state = useTerminalView(view)
+  const outputRef = React.useRef(null)
+  const screenApiRef = React.useRef(null)
+  React.useEffect(() => {
+    let source
+    setLeaseError('')
+    try {
+      source = observeTerminal(row)
+      setView(source)
+      void source.refresh()
+    } catch {
+      setLeaseError('只读观察无法打开')
+    }
+    return () => {
+      setView(current => current === source ? null : current)
+      source?.dispose()
+    }
+  }, [row.terminalId, row.sessionId, observeTerminal])
+  const preset = presets.find(p => p.id === row.preset)?.name ?? row.preset
+  return h('section', {
+    'data-native-cli-inventory-observation': row.terminalId,
+    'aria-label': `只读观察：${preset} · PID ${row.pid}`,
+  },
+  h('strong', null, `只读观察 · ${preset} · PID ${row.pid}`),
+  leaseError ? h('p', { role: 'status' }, leaseError) : state
+    ? h(NativeOutput, { state, outputRef, screenApiRef, view, identity: `观察:${row.terminalId}` })
+    : h('p', { role: 'status' }, '正在打开只读观察…'))
 }
 
 function NativeOutput({ state, outputRef, screenApiRef, view, identity }) {

@@ -320,13 +320,28 @@ it('shows a read-only shared inventory with denied and successful refresh isolat
     .mockRejectedValueOnce(new Error('access revoked')).mockResolvedValueOnce([own, other])
   const inventory = nativeInventoryState({ list })
   const openRelatedSession = vi.fn(() => '')
+  const observedViews: any[] = []
+  const observeTerminal = vi.fn(row => {
+    const text = 'Other terminal live output'
+    const observed = { phase: 'running', text, renderEpoch: 1, outputRevision: 1, cols: row.cols, rows: row.rows,
+      error: null, inputPaused: false, inputError: null, resizeError: null, exitCode: null }
+    const observedView = { getSnapshot: () => observed, subscribe: () => () => {},
+      readOutput: (epoch: number, offset: number | null) => epoch !== 1 ? undefined : {
+        epoch: 1, reset: offset === null, offset: offset ?? 0, end: text.length,
+        text: (offset === null || offset === 0) ? text : '', truncated: false,
+      },
+      refresh: vi.fn(async () => {}), dispose: vi.fn(),
+      launch: vi.fn(), input: vi.fn(), resize: vi.fn(), close: vi.fn() }
+    observedViews.push(observedView)
+    return observedView
+  })
   host = document.createElement('div')
   document.body.appendChild(host)
   const root = createRoot(host)
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   await act(async () => {
     root.render(React.createElement(React.StrictMode, null,
-      React.createElement(NativeCliDock, { sessionId: 's', parentView: view, initialOpen: true, inventory, openRelatedSession })))
+      React.createElement(NativeCliDock, { sessionId: 's', parentView: view, initialOpen: true, inventory, openRelatedSession, observeTerminal })))
     await tick(30)
   })
   await vi.waitFor(() => expect(host!.querySelector('[data-native-cli-inventory-error]')?.textContent)
@@ -364,8 +379,28 @@ it('shows a read-only shared inventory with denied and successful refresh isolat
   expect(host.querySelectorAll('[data-native-cli-inventory-row]')).toHaveLength(2)
   expect(host.querySelector('[data-native-cli-inventory-empty]')).toBeNull()
   const inventoryRoot = host.querySelector('[data-native-cli-inventory]')!
-  expect(inventoryRoot.querySelectorAll('button')).toHaveLength(2)
+  expect(inventoryRoot.querySelectorAll('button')).toHaveLength(3)
   expect(inventoryRoot.querySelector('[data-native-cli-inventory-current="true"] button')).toBeNull()
+  const observeButton = inventoryRoot.querySelector('[data-native-cli-inventory-observe="terminal-other"]') as HTMLButtonElement
+  expect(observeButton.getAttribute('aria-label')).toBe('只读观察：Codex · PID 4200')
+  expect(observeButton.getAttribute('aria-pressed')).toBe('false')
+  expect(inventoryRoot.querySelector('[data-native-cli-inventory-observation]')).toBeNull()
+  const callsBeforeObserve = list.mock.calls.length
+  await act(async () => { observeButton.click(); await tick(60) })
+  expect(observeTerminal).toHaveBeenCalledWith(other)
+  await vi.waitFor(() => expect(host!.querySelector('[data-native-cli-inventory-observation="terminal-other"]')).not.toBeNull(), { timeout: 2500 })
+  const observedView = observedViews.at(-1)
+  expect(observedView.refresh).toHaveBeenCalled()
+  expect(observeButton.getAttribute('aria-pressed')).toBe('true')
+  expect(observeButton.textContent).toBe('停止只读观察')
+  expect(list).toHaveBeenCalledTimes(callsBeforeObserve)
+  await vi.waitFor(() => expect([...host!.querySelector('[data-native-cli-inventory-observation="terminal-other"]')!
+    .querySelectorAll('.xterm-rows > div')].map(row => row.textContent ?? '').join('\n')).toContain('Other terminal live output'), { timeout: 2500 })
+  for (const action of [observedView.launch, observedView.input, observedView.resize, observedView.close]) expect(action).not.toHaveBeenCalled()
+  await act(async () => { observeButton.click(); await tick(40) })
+  expect(host.querySelector('[data-native-cli-inventory-observation]')).toBeNull()
+  expect(observedViews.every(item => item.dispose.mock.calls.length === 1)).toBe(true)
+  for (const item of observedViews) for (const action of [item.launch, item.input, item.resize, item.close]) expect(action).not.toHaveBeenCalled()
   const navigate = inventoryRoot.querySelector('[data-native-cli-inventory-open="terminal-other"]') as HTMLButtonElement
   expect(navigate.getAttribute('aria-label')).toBe('转到所属会话：Codex · PID 4200')
   expect(inventoryRoot.querySelector('[data-native-cli-inventory-navigation-hint]')?.textContent)
