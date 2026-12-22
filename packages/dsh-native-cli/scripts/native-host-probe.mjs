@@ -8,6 +8,7 @@ import * as connectionClient from '@deepseek-ai/dsh-client-connection/client'
 import * as registryClient from '@deepseek-ai/dsh-typert-registry/client'
 import { z } from 'zod'
 import { nativeClientContribution } from '../src/client-remote.js'
+import { nativeInputControlState } from '../src/input-control-core.js'
 import { NativeTerminalService } from '../src/terminal-service.ts'
 
 // This is an in-memory carrier, not a process-level authenticated Connection
@@ -32,12 +33,13 @@ class RemotePolicy extends Service {
   }
 }
 const ptys = []
+const writes = []
 const backend = {
   spawn() {
     const emitter = new EventEmitter()
     const pid = 6100 + ptys.length
     const pty = Object.assign(emitter, {
-      pid, process: { pid }, kill() {}, write() {}, resize() {},
+      pid, process: { pid }, kill() {}, write(bytes) { writes.push(Buffer.from(bytes).toString('utf8')) }, resize() {},
       onData(listener) { emitter.on('data', listener); return { dispose() { emitter.off('data', listener) } } },
       onExit(listener) { emitter.on('exit', listener); return { dispose() { emitter.off('exit', listener) } } },
     })
@@ -161,10 +163,58 @@ try {
       if (!remoteClient) throw new Error('native probe: real ClientRemote was not installed')
       const disposeRemote = await remoteClient.$mount(nativeClientContribution(z))
       stage = 'client-list'
-      const mounted = await browser.get('remote.nativeTerminals').list({})
+      const client = browser.get('remote.nativeTerminals')
+      const mounted = await client.list({})
       console.info('native host probe: real Client.list returned', mounted.ok, mounted.ok ? mounted.value : mounted.error?.code)
       assert.equal(mounted.ok, true)
       assert.deepEqual(mounted.value.map(row => [row.sessionId, row.terminalId]), expectedOwnership)
+      stage = 'client-input-control'
+      const streamOwner = { principal: peer.principal, signal: new AbortController().signal }
+      const unary = async (method, request) => {
+        const reply = await client[method](request)
+        assert.equal(reply.ok, true, `${method} should be accepted for the owner`)
+        return reply.value
+      }
+      const control = nativeInputControlState({
+        row: mounted.value[0],
+        transport: {
+          list: request => unary('list', request),
+          input: request => unary('input', request),
+          stream(request, onItem, onFailure) {
+            const abort = new AbortController()
+            let iterator
+            let released = false
+            const release = () => {
+              if (released) return
+              released = true
+              abort.abort()
+              void iterator?.return?.()
+            }
+            void (async () => {
+              try {
+                const stream = await gateway.stream({ namespace: 'nativeTerminals', method: 'stream',
+                  args: { request }, peer: { ...streamOwner, signal: abort.signal } })
+                iterator = stream[Symbol.asyncIterator]()
+                for (;;) {
+                  const next = await iterator.next()
+                  if (next.done || onItem(next.value) === true) break
+                }
+              } catch (error) { if (!abort.signal.aborted) onFailure(error) }
+            })()
+            return release
+          },
+        },
+      })
+      for (const forbidden of ['launch', 'resize', 'close']) assert.equal(Object.hasOwn(control, forbidden), false)
+      await control.refresh()
+      for (let i = 0; i < 100 && control.getSnapshot().phase !== 'running'; i++) await new Promise(resolve => setTimeout(resolve, 10))
+      assert.equal(control.getSnapshot().phase, 'running')
+      assert.equal(control.getSnapshot().cols, 80)
+      await control.input('control-wire-input')
+      assert.deepEqual(writes, ['control-wire-input'])
+      control.dispose()
+      assert.equal(service.terminals.getSession(terminalA.id)?.status, 'running')
+      console.info('native host probe: real Client control lease wrote only its pinned PTY; releasing left the terminal running')
       await disposeRemote()
     } finally {
       await browser.fiber.dispose()
