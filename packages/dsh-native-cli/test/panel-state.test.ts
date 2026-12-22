@@ -93,7 +93,7 @@ describe('native panel lifecycle without a real browser or PTY', () => {
     expect(stream).not.toHaveBeenCalled()
     await panel.close()
     expect(close).toHaveBeenCalledWith({ sessionId: 'session-a', id: 'failed-terminal' })
-    expect(panel.getSnapshot().phase).toBe('unknown')
+    expect(panel.getSnapshot().phase).toBe('closed')
     expect(stream).not.toHaveBeenCalled()
   })
 

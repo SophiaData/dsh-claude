@@ -27,7 +27,10 @@ export function resolveExecutable(command:string,env:Record<string,string|undefi
  if(!command.trim()||/[\r\n\0]/.test(command)||/^[a-z][a-z0-9.+_-]+:\/\//i.test(command))return undefined
  const ext=extname(command).toLowerCase(),windows=platform==='win32'
  if(windows&&(ext==='.ps1'||ext==='.mjs'||ext==='.js'))return undefined
- const names=windows&&!ext?[command,command+'.cmd',command+'.exe']:[command]
+ // npm also installs an extensionless POSIX shell shim next to .cmd on
+ // Windows. CreateProcess cannot execute that shim (ERROR_BAD_EXE_FORMAT).
+ // Only native Windows executable forms are candidates for a bare name.
+ const names=windows&&!ext?[command+'.exe',command+'.cmd',command+'.bat']:[command]
  const file=(p:string)=>{try{if(!statSync(p).isFile())return false;if(!windows)accessSync(p,constants.X_OK)}catch{return false}return exists(p)}
  if(command.includes('/')||command.includes('\\'))return names.find(file)
  const key=Object.keys(env).find(k=>k.toLowerCase()==='path'),path=(key?env[key]:'')||''
@@ -35,12 +38,17 @@ export function resolveExecutable(command:string,env:Record<string,string|undefi
  return undefined
 }
 /** Windows batch shim arguments remain literal CMD arguments, not an SDK or pipe fallback. */
-export function invocation(executable:string,args:readonly string[],platform=process.platform):{file:string;args:string[];verbatim?:boolean}{
+export function invocation(executable:string,args:readonly string[],platform=process.platform):{file:string;args:string[];verbatim?:boolean;rawCommandLine?:string}{
  const ext=extname(executable).toLowerCase()
  if(platform==='win32'&&(ext==='.cmd'||ext==='.bat')){
   const quoted=(s:string)=>'"'+s.replace(/\r?\n/g,' ').replace(/"/g,'""')+'"'
-  const inner=quoted(executable)+' '+args.map(quoted).join(' ')
-  return {file:process.env.ComSpec||'cmd.exe',args:['/d','/s','/c','"'+inner+'"'],verbatim:false}
+  const inner=quoted(executable)+(args.length?' '+args.map(quoted).join(' '):'')
+  return {file:process.env.ComSpec||'cmd.exe',args:['/d','/s','/c','"'+inner+'"'],verbatim:false,
+    // node-pty's Windows argv encoder adds MSVC backslash escapes around the
+    // /c payload, which cmd.exe does not parse. Its fork API accepts one raw
+    // command-line string, so the ConPTY adapter passes this exact remainder
+    // after cmd.exe. Keep args above for callers that use verbatim CreateProcess.
+    rawCommandLine:'/d /s /c "'+inner+'"'}
  }
  return {file:executable,args:[...args]}
 }

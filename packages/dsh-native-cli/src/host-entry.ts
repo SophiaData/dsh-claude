@@ -1,7 +1,7 @@
 /** Experimental bundle entry. Native terminals are opt-in and do not replace the Chat route. */
 import { createRequire } from 'node:module'
 import { NativeTerminalService } from './terminal-service.ts'
-import { nativePtyAdapter, waitProcessAbsent } from './session-lifecycle.ts'
+import { waitProcessAbsent } from './session-lifecycle.ts'
 import type { LaunchConfig } from './presets.ts'
 
 type ServiceConfig = NonNullable<ConstructorParameters<typeof NativeTerminalService>[1]>
@@ -20,13 +20,27 @@ function loadNativeAdapter(): NonNullable<ServiceConfig['backend']> {
   const pty = createRequire(import.meta.url)('node-pty')
   if (typeof pty?.fork !== 'function') throw new Error('原生 PTY 绑定缺失，不能装载交互适配')
   return {
-    ...nativePtyAdapter(pty),
-    // node-pty's Windows fork owns the child and exposes the matching public
-    // pid/event methods. nativePtyAdapter's terminate remains unchanged.
-    spawn(argv, cwd, env, cols, rows) {
-      return pty.fork(argv[0], argv.slice(1), {
+    // node-pty's Windows fork owns the child and exposes a pid/event API and
+    // kill(); it does not expose the terminate() used by the synthetic adapter.
+    spawn(argv, cwd, env, cols, rows, rawCommandLine) {
+      // node-pty accepts a raw Windows command line string, unlike its argv
+      // encoder which backslash-escapes cmd.exe's /c payload incorrectly.
+      return pty.fork(argv[0], rawCommandLine ?? argv.slice(1), {
         name: 'xterm-256color', cols, rows, cwd, env, useConptyDll: false,
       })
+    },
+    async terminate(p: { pid?: unknown; kill?: unknown }, graceMs: number) {
+      const pid = Number(p?.pid)
+      if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error('原生 PTY 缺少可确认的公开 PID')
+      if (typeof p?.kill !== 'function') throw new Error('原生 PTY 缺少公开的终止控制')
+      try {
+        p.kill()
+      } catch (cause) {
+        throw new Error('原生 PTY 终止调用失败', { cause })
+      }
+      // Public node-pty kill() terminates the console process list. Only an
+      // independent liveness observation counts as the cleanup confirmation.
+      await waitProcessAbsent(pid, graceMs)
     },
   }
 }

@@ -5,7 +5,7 @@
 import {execFile} from 'node:child_process'
 import type {TerminalProcess} from './terminal.ts'
 export interface PtyLike {pid:number;process?:{pid:number};write(s:string):void;resize(c:number,r:number):void;kill():void;onData(f:(s:string|Uint8Array)=>void):{dispose?():void}|unknown;onExit(f:(e:{exitCode:number})=>void):{dispose?():void}|unknown;onError?(f:(error:unknown)=>void):unknown;terminate?(force:boolean):void|Promise<void>;listenerCount?(event:'error'):number}
-export interface PtyAdapter {spawn(argv:string[],cwd:string,env:Record<string,string>,cols:number,rows:number):PtyLike;terminate(p:PtyLike,grace:number):Promise<void>;dispose?():Promise<void>}
+export interface PtyAdapter {spawn(argv:string[],cwd:string,env:Record<string,string>,cols:number,rows:number,rawCommandLine?:string):PtyLike;terminate(p:PtyLike,grace:number):Promise<void>;dispose?():Promise<void>}
 const alive=(pid:number)=>{try{process.kill(pid,0);return true}catch(e){return (e as NodeJS.ErrnoException).code==='EPERM'}}
 export interface NativePtyBackend {
  spawn(file:string,args:string[],options: {name:string;cols:number;rows:number;cwd:string;env:Record<string,string>;useConptyDll?:boolean}):PtyLike

@@ -100,9 +100,9 @@ function resolveExecutable(command, env = process.env, platform = process.platfo
 	const ext = extname(command).toLowerCase(), windows = platform === "win32";
 	if (windows && (ext === ".ps1" || ext === ".mjs" || ext === ".js")) return void 0;
 	const names = windows && !ext ? [
-		command,
+		command + ".exe",
 		command + ".cmd",
-		command + ".exe"
+		command + ".bat"
 	] : [command];
 	const file = (p) => {
 		try {
@@ -128,7 +128,7 @@ function invocation(executable, args, platform = process.platform) {
 	const ext = extname(executable).toLowerCase();
 	if (platform === "win32" && (ext === ".cmd" || ext === ".bat")) {
 		const quoted = (s) => "\"" + s.replace(/\r?\n/g, " ").replace(/"/g, "\"\"") + "\"";
-		const inner = quoted(executable) + " " + args.map(quoted).join(" ");
+		const inner = quoted(executable) + (args.length ? " " + args.map(quoted).join(" ") : "");
 		return {
 			file: process.env.ComSpec || "cmd.exe",
 			args: [
@@ -137,7 +137,8 @@ function invocation(executable, args, platform = process.platform) {
 				"/c",
 				"\"" + inner + "\""
 			],
-			verbatim: false
+			verbatim: false,
+			rawCommandLine: "/d /s /c \"" + inner + "\""
 		};
 	}
 	return {
@@ -210,7 +211,7 @@ var NativeManagementPrototype = class {
 		if ([...this.#sessions.values()].filter((s) => s.status !== "cleaning").length >= (this.config.maxSessions ?? 12)) throw new Error("终端会话已达上限");
 		const preset = presets(this.config, env)[req.preset];
 		const argv = invocation(executable, launchArgs(preset, this.config ?? {}, request), process.platform);
-		const pty = this.adapter.spawn([argv.file, ...argv.args], cwd, env, req.cols, req.rows);
+		const pty = this.adapter.spawn([argv.file, ...argv.args], cwd, env, req.cols, req.rows, argv.rawCommandLine);
 		if (!pty || typeof pty.onData !== "function" || typeof pty.onExit !== "function" || typeof pty.kill !== "function") {
 			try {
 				pty?.kill();
@@ -867,81 +868,6 @@ const alive = (pid) => {
 		return e.code === "EPERM";
 	}
 };
-/**
-* Windows PTY control with bounded checks. An error or missing liveness proof
-* refuses cleanup; native termination events are not proof for descendants.
-*/
-function nativePtyAdapter(pty, platform = process.platform) {
-	return {
-		spawn(argv, cwd, env, cols, rows) {
-			if (platform !== "win32") throw new Error("当前平台的交互适配尚未验证");
-			return pty.spawn(argv[0], argv.slice(1), {
-				name: "xterm-256color",
-				cols,
-				rows,
-				cwd,
-				env,
-				useConptyDll: false
-			});
-		},
-		async terminate(p, grace) {
-			if (platform !== "win32") throw new Error("当前平台的清理适配尚未验证");
-			const pid = Number(p?.pid), ms = Number(grace);
-			if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error("原生 PTY 缺少可确认的公开 PID");
-			if (!Number.isFinite(ms) || ms < 0) throw new Error("清理等待时间无效");
-			let failure, done = false, terminated = false;
-			let release;
-			const deferred = new Promise((resolve) => {
-				release = resolve;
-			}).then(() => void 0, () => void 0);
-			const cleanFailed = (e) => {
-				if (done) return;
-				done = true;
-				failure = e;
-				release();
-			};
-			let onError, timer;
-			try {
-				if (typeof p.terminate !== "function") throw new Error("原生后端缺少终止控制");
-				p.onExit?.bind(p)((e) => cleanFailed(/* @__PURE__ */ new Error(`原生退出事件 ${e.exitCode} 需要进一步确认清理`)));
-				if (typeof p.onError === "function") {
-					const handled = p.onError.bind(p)((e) => {
-						cleanFailed(/* @__PURE__ */ new Error("原生终止事件报告错误"));
-					});
-					if (handled !== p) onError = handled;
-				} else if (!p.listenerCount?.("error")) throw new Error("原生事件源没有错误监听");
-			} catch (e) {
-				if (typeof p.onError === "function") try {
-					p.onError(() => {});
-				} catch {}
-				throw e;
-			}
-			try {
-				try {
-					const call = p.terminate.bind(p)(true);
-					if (typeof call?.then === "function") call.then(() => cleanFailed(/* @__PURE__ */ new Error("等待原生终止确认超时")), cleanFailed);
-					else {
-						terminated = true;
-						cleanFailed(/* @__PURE__ */ new Error("仅有同步终止返回，无法确认实际退出"));
-					}
-				} catch (e) {
-					cleanFailed(e);
-				}
-				timer = setTimeout(() => cleanFailed(/* @__PURE__ */ new Error("等待原生终止确认超时")), ms);
-				await deferred;
-			} finally {
-				clearTimeout(timer);
-				p.onError = () => {};
-				try {
-					onError?.dispose?.();
-				} catch {}
-			}
-			if (!done) throw new Error("尚未收到任何原生反馈，不能确认实际退出");
-			if (failure) throw new Error("原生终止确认失败：" + String(failure?.message ?? failure), { cause: failure });
-			throw new Error(terminated ? "仅有同步终止返回，无法确认实际退出" : "仅有原生终止调用，不能确认实际退出");
-		}
-	};
-}
 async function waitProcessAbsent(pid, grace) {
 	const deadline = Date.now() + Math.max(0, grace);
 	const wait = Math.max(5, Math.min(25, grace));
@@ -958,9 +884,8 @@ function loadNativeAdapter() {
 	const pty = createRequire(import.meta.url)("node-pty");
 	if (typeof pty?.fork !== "function") throw new Error("原生 PTY 绑定缺失，不能装载交互适配");
 	return {
-		...nativePtyAdapter(pty),
-		spawn(argv, cwd, env, cols, rows) {
-			return pty.fork(argv[0], argv.slice(1), {
+		spawn(argv, cwd, env, cols, rows, rawCommandLine) {
+			return pty.fork(argv[0], rawCommandLine ?? argv.slice(1), {
 				name: "xterm-256color",
 				cols,
 				rows,
@@ -968,6 +893,17 @@ function loadNativeAdapter() {
 				env,
 				useConptyDll: false
 			});
+		},
+		async terminate(p, graceMs) {
+			const pid = Number(p?.pid);
+			if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error("原生 PTY 缺少可确认的公开 PID");
+			if (typeof p?.kill !== "function") throw new Error("原生 PTY 缺少公开的终止控制");
+			try {
+				p.kill();
+			} catch (cause) {
+				throw new Error("原生 PTY 终止调用失败", { cause });
+			}
+			await waitProcessAbsent(pid, graceMs);
 		}
 	};
 }

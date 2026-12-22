@@ -198,7 +198,7 @@ export function nativePanelState({ transport, sessionId }) {
         const result = await call('close', { id: active.id })
         clearing = false; clearPending = false
         active = undefined
-        snapshot.phase = result?.exitCode === null ? 'unknown' : 'idle'
+        snapshot.phase = result?.exitCode === null ? 'closed' : 'idle'
         snapshot.text = ''
         publish()
       } catch (e) {

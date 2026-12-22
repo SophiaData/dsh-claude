@@ -267,7 +267,7 @@ function nativePanelState({ transport, sessionId }) {
 				clearing = false;
 				clearPending = false;
 				active = void 0;
-				snapshot.phase = result?.exitCode === null ? "unknown" : "idle";
+				snapshot.phase = result?.exitCode === null ? "closed" : "idle";
 				snapshot.text = "";
 				publish();
 			} catch (e) {
@@ -387,6 +387,7 @@ function NativeOutput({ state }) {
 		clearing: "正在等待宿主确认进程回收",
 		running: "原生终端运行中",
 		exited: `CLI 已退出：${state.exitCode ?? "未知"}`,
+		closed: "终端已关闭（退出码未确认）",
 		failed: "操作未完成或失败，确认后方可重新操作"
 	}[state.phase] ?? state.phase), h("pre", {
 		"data-native-cli-output": true,

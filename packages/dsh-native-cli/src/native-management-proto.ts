@@ -42,7 +42,7 @@ export class NativeManagementPrototype {
     if([...this.#sessions.values()].filter(s=>s.status!=='cleaning').length>=(this.config.maxSessions??12))throw new Error('终端会话已达上限')
     const preset=presets(this.config,env)[req.preset]
     const argv=invocation(executable,launchArgs(preset,this.config??{},request),process.platform)
-    const pty=this.adapter.spawn([argv.file,...argv.args],cwd,env,req.cols,req.rows)
+    const pty=this.adapter.spawn([argv.file,...argv.args],cwd,env,req.cols,req.rows,argv.rawCommandLine)
     if(!pty||typeof pty.onData!=='function'||typeof pty.onExit!=='function'||typeof pty.kill!=='function'){try{pty?.kill()}catch{};throw new Error('PTY 未提供原生事件流')}
     const id=randomUUID(),pid=pty.pid
     try{
