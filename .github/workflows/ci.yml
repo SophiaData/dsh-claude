@@ -117,6 +117,7 @@ jobs:
           if ($drift.Count -gt 0) {
             Write-Host ($drift -join "`n")
             git --no-pager diff --stat -- lib/
+            git --no-pager diff --no-ext-diff --unified=0 -- lib/client.js | Select-Object -First 80
             Write-Error 'Generated native client differs from committed output. Run pnpm run client:build, review the diff, and commit lib/client.js.'
             exit 1
           }
