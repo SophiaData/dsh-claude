@@ -31,6 +31,12 @@ Source maps embed the checked-out source text. Git may normalize committed CRLF 
 
 If the job reports drift, regenerate `lib/` from the matching source in a reviewed change and commit the rebuilt artifacts with it. To rerun the scan, push to `master` or use **Run workflow** for **Check generated lib drift**.
 
+## Experimental `packages/dsh-native-cli`: package preflight, no independent build config
+
+Root `lib/` is enforced by **Check generated lib drift**. The experimental subpackage `@sophiadata-ai/dsh-native-cli` is gated separately by **`native-cli`** in `.github/workflows/ci.yml` running `pnpm run pack:verify` on Ubuntu Node 22/24 and Windows Node 22. It has committed `lib/index.mjs` and `lib/client.js` bundles but no independent tsdown/esbuild/webpack build config in this repository, so **Check generated lib drift** does not run it.
+
+The subpackage's `files` allowlist ships `lib/`, `package.json`, and `THIRD_PARTY_NOTICES.md` only; its `README.md` is the root repository README, which is not copied into the native package. `pnpm run pack:verify` uses `npm pack --dry-run --json --ignore-scripts --offline` with no tarball creation or publication, checks that `main` and `exports` (`.`, `./client`, `./package.json`) are present in the pack list, syntax-checks both committed bundles with `node --check`, and fails on undeclared `test/`, `terminal-*.xml`, `*.tsbuildinfo`, or other unexpected files. The package stays `private: true`; this is delivery readiness only, not a production Desktop install or published release.
+
 ## Security boundary
 
 Keep this workflow read-only. Never replace it with a write-capable `pull_request_target` or execute PR-provided package scripts with a write token. Compiled `lib/` is executable code and merits the same review as its TypeScript source; drift is reported for a normal PR rather than repaired automatically.

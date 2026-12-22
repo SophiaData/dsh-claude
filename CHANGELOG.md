@@ -10,6 +10,15 @@ as `@sophiadata-ai/dsh-claude` and built for the DSH `0.2.1-rc.5` package line.
 
 ## [Unreleased]
 
+### Added
+
+- Native CLI package readiness: the `private: true` experimental
+  `@sophiadata-ai/dsh-native-cli` package declares an explicit `files` allowlist
+  (`lib/` and `THIRD_PARTY_NOTICES.md`; `package.json` is always packed) and a
+  read-only `pack:verify` script using offline `npm pack --dry-run --json`
+  manifest checks plus `node --check` on the committed Host/Client bundles.
+  The `native-cli` CI matrix runs it on Ubuntu Node 22/24 and Windows Node 22.
+
 ## [0.3.3] - 2026-12-19
 
 ### Fixed
