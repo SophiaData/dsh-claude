@@ -2,7 +2,12 @@
 import React from 'react'
 import { presets, nativePanelState } from './panel-core.js'
 import { NATIVE_PAGE_ID, NativeCliDock, NativeTerminalTab } from './panel.js'
+import { NATIVE_MAIN_PANEL_ID, NativeMainWorkspace, NativeMainWorkspaceIcon } from './main-workspace.js'
+import { NATIVE_SESSION_CLI_OPTION_ID, NativeSessionCliOption, createNativeCliForSession } from './new-session-cli.js'
 import { nativeClientContribution, nativePanelTransport } from './client-remote.js'
+import { nativeInventoryState } from './inventory-core.js'
+import { nativeObserverState } from './observer-core.js'
+import { nativeInputControlState } from './input-control-core.js'
 
 // Injected by the official Client Cordis composition. browser-entry.js only
 // defines the loopback transport for an authenticated disposable preview.
@@ -63,6 +68,56 @@ export async function apply(ctx) {
   const disposers = []
   const idKey = sessionId => String(sessionId)
   let mountRetired = false
+  let revealTimer
+  const cancelReveal = () => {
+    if (revealTimer !== undefined) clearTimeout(revealTimer)
+    revealTimer = undefined
+  }
+  // Opening a page is the official rightbar controller's job. It acts on the
+  // session currently shown, so wait for the requested selection to arrive;
+  // a failed reveal never undoes the successful session navigation.
+  const revealNativeTerminal = sessionId => {
+    cancelReveal()
+    const sidebar = ctx.get('sidebarRight')
+    if (!sidebar || typeof sidebar.openTab !== 'function' || typeof sidebar.mounted?.getSnapshot !== 'function') return
+    let attempts = 0
+    const attempt = () => {
+      revealTimer = undefined
+      if (mountRetired) return
+      try {
+        if (sidebar.mounted.getSnapshot() !== sessionId) {
+          if (++attempts < 40) revealTimer = setTimeout(attempt, 50)
+          return
+        }
+        sidebar.openTab(kind)
+      } catch {
+        if (++attempts < 40) revealTimer = setTimeout(attempt, 50)
+      }
+    }
+    attempt()
+  }
+  // Navigation uses the existing official Client service, not a private
+  // session store or a terminal command. The target is always the original
+  // owning Session from a successful inventory reply, never a guessed title.
+  const openRelatedSession = sessionId => {
+    const workspace = ctx.get('uiWorkspace')
+    const failure = '无法打开所属会话，请先从 DSH 会话列表选择'
+    if (!workspace || typeof workspace.openSession !== 'function') return '当前客户端不支持打开所属会话'
+    try {
+      const opened = workspace.openSession(sessionId)
+      if (opened && typeof opened.then === 'function') {
+        return Promise.resolve(opened).then(() => {
+          if (mountRetired) return ''
+          revealNativeTerminal(sessionId)
+          return ''
+        }, () => failure)
+      }
+      revealNativeTerminal(sessionId)
+      return ''
+    } catch {
+      return failure
+    }
+  }
   const createNative = (sessionId) => {
     if (!sessionId || typeof sessionId !== 'string') throw new Error('尚未打开真实项目会话')
     const key = idKey(sessionId)
@@ -90,6 +145,47 @@ export async function apply(ctx) {
     const service = ctx.get('remote.nativeTerminals')
     if (!service) throw new Error('原生终端Remote命名空间不可用')
     transport = nativePanelTransport(service)
+    // Keep these lease factories stable for the tab lifetime. Creating a new
+    // function on every parent render would replay the observation effect,
+    // disposing and reconnecting a perfectly healthy read/control stream.
+    const observeTerminal = row => nativeObserverState({ transport, row })
+    const controlTerminal = row => nativeInputControlState({ transport, row })
+    const inventory = nativeInventoryState({ list: request => transport.list(request) })
+    disposers.push(ctx.effect(() => () => inventory.dispose(), 'native-cli: release inventory'))
+    disposers.push(ctx.effect(() => () => cancelReveal(), 'native-cli: cancel pending terminal reveal'))
+    const showNativeWorkspace = () => {
+      const layout = ctx.get('layout')
+      if (!layout || typeof layout.selectPanel !== 'function') return false
+      return layout.selectPanel(NATIVE_MAIN_PANEL_ID) !== false
+    }
+    const launchFromNewSession = (sessionId, preset) => createNativeCliForSession({
+      createNative,
+      refreshInventory: () => inventory.refresh(),
+      selectPanel: showNativeWorkspace,
+    }, sessionId, preset)
+    // The official blank New Session options row is the opt-in point. Normal
+    // sessions and the first turn never trigger a CLI launch from here.
+    disposers.push(ctx.slots.inject('conversation.hero.options', () => ctx.slots.register({
+      name: 'conversation.hero.options', id: NATIVE_SESSION_CLI_OPTION_ID, order: 30,
+    }, props => React.createElement(NativeSessionCliOption, {
+      key: props.sessionId,
+      sessionId: props.sessionId,
+      useSessions: props.useSessions,
+      inventory,
+      launchNative: launchFromNewSession,
+      openNative: showNativeWorkspace,
+    }))))
+    // The public global-panel API renders the terminal in the central column.
+    // The same id gives the sidebar its icon, label and selection target.
+    disposers.push(ctx.slots.inject('main', () => ctx.slots.register({
+      name: 'main', key: NATIVE_MAIN_PANEL_ID,
+    }, props => React.createElement(NativeMainWorkspace, {
+      useSessions: props.useSessions,
+      createNative,
+    }))))
+    disposers.push(ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
+      name: 'sidebar.panellist', id: NATIVE_MAIN_PANEL_ID, order: 30, label: '原生 CLI',
+    }, NativeMainWorkspaceIcon)))
     disposers.push(ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
       name: 'sidebar.right.pane.tab', key: pageId,
       // A real session-scoped inject receives the rendered Session ID.
@@ -100,6 +196,10 @@ export async function apply(ctx) {
       ...props,
       sessionId: props.nativeSessionId,
       createNative,
+      inventory,
+      openRelatedSession,
+      observeTerminal,
+      controlTerminal,
     }))))
     disposers.push(ctx.slots.inject('sidebar.right.pane.tab.title', () => ctx.slots.register({
       name: 'sidebar.right.pane.tab.title', key: pageId,
@@ -115,6 +215,7 @@ export async function apply(ctx) {
     // detach the shared state controller while another panel still owns it.
     disposers.push(ctx.effect(() => async () => {
       mountRetired = true
+      cancelReveal()
       for (const item of keyedSessions.values()) item.dispose()
       keyedSessions.clear()
       const stop = stopMount; stopMount = undefined
@@ -122,6 +223,7 @@ export async function apply(ctx) {
     }, 'native-cli: drop view leases'))
   } catch (error) {
     mountRetired = true
+    cancelReveal()
     for (const dispose of disposers.splice(0).reverse()) {
       try { await dispose() } catch (cleanupError) { console.error('原生终端清理挂载资源失败', cleanupError) }
     }

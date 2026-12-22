@@ -223,8 +223,57 @@ async function resizeForwarding() {
   } finally { await shut().catch(() => {}) }
 }
 
+async function inventoryOwnership() {
+  const h = await harness(false)
+  const shut = await disposal(h.root)
+  try {
+    const second = { ...request, sessionId: 'session-b' }
+    h.root.get('agents').store.set(second.sessionId, {
+      id: second.sessionId, session: { header: { cwd: process.cwd() } },
+    })
+    const a = (await h.service.launch(request)).terminal
+    const b = (await h.service.launch(second)).terminal
+    // The authorized global inventory is derived from actual Service ownership.
+    // A terminal id alone is insufficient to address a different session.
+    assert.deepEqual(h.service.list({}).map(row => [row.sessionId, row.terminalId])
+      .sort((left, right) => left[0].localeCompare(right[0])),
+    [[request.sessionId, a.id], [second.sessionId, b.id]])
+    assert.deepEqual(h.service.list({ sessionId: request.sessionId }).map(row => row.id), [a.id])
+    assert.deepEqual(h.service.list({ sessionId: second.sessionId }).map(row => row.id), [b.id])
+    // A scoped mutation cannot use another owner's terminal id.
+    assert.throws(() => h.service.input({ sessionId: request.sessionId, id: b.id, text: 'x' }), /终端不属于当前会话/)
+    assert.equal((await h.service.close({ sessionId: request.sessionId, id: a.id })).exitCode, null)
+    assert.deepEqual(h.service.list({}), [{ ...b, terminalId: b.id, sessionId: second.sessionId }])
+    assert.equal((await h.service.close({ sessionId: second.sessionId, id: b.id })).exitCode, null)
+    assert.deepEqual(h.service.list({}), [])
+    console.info('native service probe: authorized global inventory maps each terminal to its owning session and drops confirmed rows')
+  } finally { await shut().catch(() => {}) }
+}
+
+async function inventoryUnconfirmedOwnership() {
+  const h = await harness(false, new Error('terminate rejected'))
+  const shut = await disposal(h.root)
+  try {
+    const { terminal } = await h.service.launch(request)
+    await assert.rejects(h.service.close({ sessionId: request.sessionId, id: terminal.id }), /未能确认原生进程退出/)
+    // Failed close keeps the original owner relation, so an operator can
+    // still find the terminal that needs cleanup confirmation.
+    const rows = h.service.list({})
+    assert.equal(rows.length, 1)
+    assert.equal(rows[0].id, terminal.id)
+    assert.equal(rows[0].terminalId, terminal.id)
+    assert.equal(rows[0].sessionId, request.sessionId)
+    assert.equal(rows[0].status, 'cleaning')
+    assert.equal(rows[0].exitCode, null)
+    assert.equal(h.terminations(), 1)
+    console.info('native service probe: authorized global inventory retains an unconfirmed terminal with its original owner')
+  } finally { await shut().catch(() => {}) }
+}
+
 await firstSubscriptionFailure()
 await failedCloseRecovery()
 await boundedSlowObservation()
 await sharedCleanupFailure()
 await resizeForwarding()
+await inventoryOwnership()
+await inventoryUnconfirmedOwnership()

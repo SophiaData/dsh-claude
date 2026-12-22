@@ -5,6 +5,7 @@ import { act } from 'react-dom/test-utils'
 import { afterEach, expect, it, vi } from 'vitest'
 import { NativeCliDock } from '../src/panel.js'
 import { apply as applyPanel } from '../src/panel-mount.js'
+import { nativeInventoryState } from '../src/inventory-core.js'
 
 const tick = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms))
 let host: HTMLDivElement | undefined
@@ -125,7 +126,7 @@ it('uses a new read-only screen when the Dock switches to another session with t
   await act(async () => root.unmount())
 })
 
-it('rebuilds after a replay gap and puts its visible warning outside the clipped terminal area', async () => {
+it('rebuilds after a replay gap and keeps its visible warning outside the scrollable terminal area', async () => {
   const { view, publish, root } = await mountScreen()
   const output = () => host!.querySelector('[data-native-cli-output]') as HTMLElement
   const rows = () => [...output().querySelectorAll('.xterm-rows>div')].map(row => row.textContent ?? '').join('\n')
@@ -144,7 +145,12 @@ it('rebuilds after a replay gap and puts its visible warning outside the clipped
   expect(warning.textContent).not.toContain('宿主持有')
   expect(output().contains(warning)).toBe(false)
   expect(warning.parentElement).toBe(output().parentElement)
-  expect(getComputedStyle(output()).overflow).toBe('hidden')
+  // Grow to the confirmed 100x28 grid instead of clipping the bottom prompt
+  // rows. No inner height cap: xterm consumes wheel events, so a nested
+  // vertical scroller would strand its bottom rows on short windows.
+  expect(getComputedStyle(output()).overflow).toBe('auto')
+  expect(output().style.height).toBe('auto')
+  expect(output().style.maxHeight).toBe('')
   expect(output().querySelectorAll('.xterm')).toHaveLength(1)
   expect(view.input).not.toHaveBeenCalled()
   await publish({ renderEpoch: 2, append: '\x1b[2J\x1b[HFresh-session-state' })
@@ -172,15 +178,27 @@ it('keeps a real lease subscribed through StrictMode and collapse during a pendi
     id: 'terminal-real-lease', terminalId: 'terminal-real-lease', status: 'running', exitCode: null, cols: 100, rows: 28,
     preset: 'claude', cwd: 'C:\\work', pid: 4100, startedAt: '2026-12-22T00:00:00.000Z', sessionId: 'session-real-lease',
   }
+  const otherRow = { ...row, id: 'terminal-other', terminalId: 'terminal-other', sessionId: 'session-other',
+    preset: 'codex', cwd: 'C:\\other-work', pid: 4200 }
+  let launchAccepted = false
   const service = {
-    list: vi.fn(async () => ({ ok: true, value: [] })),
+    list: vi.fn(async (request: { sessionId?: string } = {}) => ({ ok: true, value: request.sessionId ? []
+      : [otherRow, ...(launchAccepted ? [row] : [])] })),
     launch: vi.fn(() => new Promise(resolve => { resolveLaunch = resolve })),
     input: vi.fn(async () => ({ ok: false, error: { message: 'write rejected by Host' } })), resize: vi.fn(async () => ({ ok: true, value: undefined })),
     close: vi.fn(async () => ({ ok: true, value: { exitCode: 0 } })), stream: vi.fn(() => handle),
   }
+  let mountedSession = 'session-real-lease'
+  let snapshotThrowsOnce = true
+  const sidebarRight = { mounted: { getSnapshot: () => {
+    if (snapshotThrowsOnce) { snapshotThrowsOnce = false; throw new Error('seat transitioning') }
+    return mountedSession
+  } },
+    openTab: vi.fn().mockImplementationOnce(() => { throw new Error('target seat not ready') }) }
+  const uiWorkspace = { openSession: vi.fn((target: string) => { mountedSession = target }) }
   const ctx = {
     remote: { $mount: vi.fn(async () => vi.fn()) },
-    get: (key: string) => key === 'remote.nativeTerminals' ? service : undefined,
+    get: (key: string) => key === 'remote.nativeTerminals' ? service : key === 'uiWorkspace' ? uiWorkspace : key === 'sidebarRight' ? sidebarRight : undefined,
     slots: {
       register: (_options: unknown, component: any) => component,
       inject: (name: string, factory: () => any) => {
@@ -211,6 +229,18 @@ it('keeps a real lease subscribed through StrictMode and collapse during a pendi
   expect(launch).toBeTruthy()
   await act(async () => { launch.dispatchEvent(new MouseEvent('click', { bubbles: true })); await tick(30) })
   expect(service.launch).toHaveBeenCalledTimes(1)
+  await vi.waitFor(() => expect(host!.querySelector('[data-native-cli-inventory-row="terminal-other"]')?.textContent)
+    .toContain('Codex · PID 4200 · 运行中 · 100 × 28 · 其他已归属会话'), { timeout: 2500 })
+  expect(host.querySelector('[data-native-cli-inventory-current="true"]')).toBeNull()
+  const openOther = host.querySelector('[data-native-cli-inventory-open="terminal-other"]') as HTMLButtonElement
+  expect(openOther?.textContent).toBe('转到所属会话')
+  await act(async () => { openOther.click(); await tick(20) })
+  expect(uiWorkspace.openSession.mock.calls).toEqual([['session-other']])
+  await vi.waitFor(() => expect(sidebarRight.openTab).toHaveBeenCalledTimes(2), { timeout: 2500 })
+  expect(sidebarRight.openTab).toHaveBeenCalledWith('native-cli-terminal')
+  expect(host.querySelector('[data-native-cli-inventory-navigation-error]')).toBeNull()
+  expect(service.input).not.toHaveBeenCalled()
+  expect(service.close).not.toHaveBeenCalled()
   // Collapsing only hides the body. It must not dispose the controller while
   // the launch RPC is still pending, which would make late-launch cleanup
   // close the newly created native CLI even though the user just folded it.
@@ -220,6 +250,8 @@ it('keeps a real lease subscribed through StrictMode and collapse during a pendi
   expect(host.querySelector('input[aria-label="发送到原生 CLI"]')).toBeNull()
   expect(service.close).not.toHaveBeenCalled()
   expect(service.stream).not.toHaveBeenCalled()
+  expect(host.querySelector('[data-native-cli-inventory]')).toBeNull()
+  launchAccepted = true
   await act(async () => {
     resolveLaunch({ ok: true, value: { sessionId: 'session-real-lease', terminal: { ...row } } })
     await tick(40)
@@ -237,6 +269,9 @@ it('keeps a real lease subscribed through StrictMode and collapse during a pendi
   const rows = () => [...host!.querySelectorAll('[data-native-cli-output] .xterm-rows>div')].map(el => el.textContent ?? '').join('\n')
   await vi.waitFor(() => expect(rows()).toContain('After-Strict-replay'), { timeout: 2500 })
   expect(host.querySelector('[data-native-cli-panel] [role=status]')?.textContent).toBe('原生终端运行中')
+  await vi.waitFor(() => expect(host!.querySelector('[data-native-cli-inventory-current="true"]')?.textContent)
+    .toContain('Claude · PID 4100 · 运行中 · 100 × 28 · 当前会话'), { timeout: 2500 })
+  expect(host.querySelectorAll('[data-native-cli-inventory-row]')).toHaveLength(2)
   expect(service.stream).toHaveBeenCalledTimes(1)
   expect(service.close).not.toHaveBeenCalled()
   // Force the explicit input path to fail, then fold the same tab. Pause is
@@ -276,4 +311,338 @@ it('keeps a real lease subscribed through StrictMode and collapse during a pendi
   expect(host.querySelector('[data-native-cli-panel] [role=status]')?.textContent).toBe('未启动')
   expect(service.close).not.toHaveBeenCalled()
   await act(async () => root.unmount())
+})
+
+it('shows a read-only shared inventory with denied and successful refresh isolated from terminal controls', async () => {
+  const snapshot = { phase: 'idle', text: '', renderEpoch: 1, outputRevision: 0, cols: 100, rows: 28,
+    error: null, inputPaused: false, inputError: null, resizeError: null, exitCode: null }
+  const view = { getSnapshot: () => snapshot, subscribe: () => () => {}, launch: vi.fn(), input: vi.fn(), resize: vi.fn(), close: vi.fn(), dispose: vi.fn() }
+  const other = { id: 'terminal-other', terminalId: 'terminal-other', sessionId: 'session-other', preset: 'codex',
+    cwd: 'C:\\other', pid: 4200, cols: 80, rows: 24, status: 'exited', exitCode: 7, startedAt: '2026-12-22T00:00:00.000Z' }
+  const own = { ...other, id: 'terminal-own', terminalId: 'terminal-own', sessionId: 's', preset: 'claude', cwd: 'C:\\own',
+    pid: 4100, cols: 100, rows: 28, status: 'running', exitCode: null }
+  const list = vi.fn().mockRejectedValueOnce(new Error('remote access: denied')).mockResolvedValueOnce([])
+    .mockRejectedValueOnce(new Error('access revoked')).mockResolvedValueOnce([own, other])
+  const inventory = nativeInventoryState({ list })
+  const openRelatedSession = vi.fn((): string | Promise<string> => '')
+  const observedViews: any[] = []
+  const observeTerminal = vi.fn(row => {
+    const text = 'Other terminal live output'
+    const observed = { phase: 'running', text, renderEpoch: 1, outputRevision: 1, cols: row.cols, rows: row.rows,
+      error: null, inputPaused: false, inputError: null, resizeError: null, exitCode: null }
+    const observedView = { getSnapshot: () => observed, subscribe: () => () => {},
+      readOutput: (epoch: number, offset: number | null) => epoch !== 1 ? undefined : {
+        epoch: 1, reset: offset === null, offset: offset ?? 0, end: text.length,
+        text: (offset === null || offset === 0) ? text : '', truncated: false,
+      },
+      refresh: vi.fn(async () => {}), dispose: vi.fn(),
+      launch: vi.fn(), input: vi.fn(), resize: vi.fn(), close: vi.fn() }
+    observedViews.push(observedView)
+    return observedView
+  })
+  host = document.createElement('div')
+  document.body.appendChild(host)
+  const root = createRoot(host)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  await act(async () => {
+    root.render(React.createElement(React.StrictMode, null,
+      React.createElement(NativeCliDock, { sessionId: 's', parentView: view, initialOpen: true, inventory, openRelatedSession, observeTerminal })))
+    await tick(30)
+  })
+  await vi.waitFor(() => expect(host!.querySelector('[data-native-cli-inventory-error]')?.textContent)
+    .toContain('终端清单暂不可用：remote access: denied'), { timeout: 2500 })
+  expect(host.querySelector('[data-native-cli-inventory]')?.getAttribute('aria-label')).toBe('共享终端清单（只读）')
+  expect([...host.querySelectorAll('[data-native-cli-panel] button')].some(button => button.textContent === 'Claude')).toBe(true)
+  expect(list.mock.calls.every(call => JSON.stringify(call) === '[{}]')).toBe(true)
+  expect(view.launch).not.toHaveBeenCalled()
+  const refresh = async () => {
+    await act(async () => {
+      (host!.querySelector('[data-native-cli-inventory-refresh]') as HTMLButtonElement).click()
+      await tick(30)
+    })
+  }
+  await refresh()
+  await vi.waitFor(() => expect(host!.querySelector('[data-native-cli-inventory-empty]')?.textContent)
+    .toBe('宿主当前没有已归属的原生终端。'), { timeout: 2500 })
+  expect(host.querySelector('[data-native-cli-inventory-error]')).toBeNull()
+  await refresh()
+  await vi.waitFor(() => expect(host!.querySelector('[data-native-cli-inventory-error]')?.textContent)
+    .toContain('本次刷新失败，上次结果为空（不代表当前为空）：access revoked'), { timeout: 2500 })
+  expect(host.querySelector('[data-native-cli-inventory-empty]')).toBeNull()
+  expect(host.querySelectorAll('[data-native-cli-inventory-row]')).toHaveLength(0)
+  await refresh()
+  await vi.waitFor(() => expect(host!.querySelectorAll('[data-native-cli-inventory-row]')).toHaveLength(2), { timeout: 2500 })
+  expect(host.querySelector('[data-native-cli-inventory-current="true"]')?.textContent)
+    .toContain('Claude · PID 4100 · 运行中 · 100 × 28 · 当前会话')
+  expect(host.querySelector('[data-native-cli-inventory-current="false"]')?.textContent)
+    .toContain('Codex · PID 4200 · 已退出（退出码 7） · 80 × 24 · 其他已归属会话')
+  expect(host.querySelector('[data-native-cli-inventory-error]')).toBeNull()
+  list.mockRejectedValueOnce(new Error('refresh revoked'))
+  await refresh()
+  await vi.waitFor(() => expect(host!.querySelector('[data-native-cli-inventory-error]')?.textContent)
+    .toContain('本次刷新失败，以下为上次结果：refresh revoked'), { timeout: 2500 })
+  expect(host.querySelectorAll('[data-native-cli-inventory-row]')).toHaveLength(2)
+  expect(host.querySelector('[data-native-cli-inventory-empty]')).toBeNull()
+  const inventoryRoot = host.querySelector('[data-native-cli-inventory]')!
+  expect(inventoryRoot.querySelectorAll('button')).toHaveLength(3)
+  expect(inventoryRoot.querySelector('[data-native-cli-inventory-current="true"] button')).toBeNull()
+  const observeButton = inventoryRoot.querySelector('[data-native-cli-inventory-observe="terminal-other"]') as HTMLButtonElement
+  expect(observeButton.getAttribute('aria-label')).toBe('只读观察：Codex · PID 4200')
+  expect(observeButton.getAttribute('aria-pressed')).toBe('false')
+  expect(inventoryRoot.querySelector('[data-native-cli-inventory-observation]')).toBeNull()
+  const callsBeforeObserve = list.mock.calls.length
+  await act(async () => { observeButton.click(); await tick(60) })
+  expect(observeTerminal).toHaveBeenCalledWith(other)
+  await vi.waitFor(() => expect(host!.querySelector('[data-native-cli-inventory-observation="terminal-other"]')).not.toBeNull(), { timeout: 2500 })
+  const observedView = observedViews.at(-1)
+  expect(observedView.refresh).toHaveBeenCalled()
+  expect(observeButton.getAttribute('aria-pressed')).toBe('true')
+  expect(observeButton.textContent).toBe('停止只读观察')
+  expect(list).toHaveBeenCalledTimes(callsBeforeObserve)
+  await vi.waitFor(() => expect([...host!.querySelector('[data-native-cli-inventory-observation="terminal-other"]')!
+    .querySelectorAll('.xterm-rows > div')].map(row => row.textContent ?? '').join('\n')).toContain('Other terminal live output'), { timeout: 2500 })
+  for (const action of [observedView.launch, observedView.input, observedView.resize, observedView.close]) expect(action).not.toHaveBeenCalled()
+  await act(async () => { observeButton.click(); await tick(40) })
+  expect(host.querySelector('[data-native-cli-inventory-observation]')).toBeNull()
+  expect(observedViews.every(item => item.dispose.mock.calls.length === 1)).toBe(true)
+  for (const item of observedViews) for (const action of [item.launch, item.input, item.resize, item.close]) expect(action).not.toHaveBeenCalled()
+  const navigate = inventoryRoot.querySelector('[data-native-cli-inventory-open="terminal-other"]') as HTMLButtonElement
+  expect(navigate.getAttribute('aria-label')).toBe('转到所属会话：Codex · PID 4200')
+  expect(inventoryRoot.querySelector('[data-native-cli-inventory-navigation-hint]')?.textContent)
+    .toContain('会显示那里的原生终端，不控制终端')
+  const callsBeforeNavigation = list.mock.calls.length
+  await act(async () => { navigate.click(); await tick(20) })
+  expect(openRelatedSession.mock.calls).toEqual([['session-other']])
+  expect(list).toHaveBeenCalledTimes(callsBeforeNavigation)
+  expect(inventoryRoot.querySelector('[data-native-cli-inventory-navigation-error]')).toBeNull()
+  openRelatedSession.mockReturnValueOnce('无法打开所属会话，请先从 DSH 会话列表选择')
+  await act(async () => { navigate.click(); await tick(20) })
+  expect(inventoryRoot.querySelector('[data-native-cli-inventory-navigation-error]')?.textContent)
+    .toBe('无法打开所属会话，请先从 DSH 会话列表选择')
+  await act(async () => { navigate.click(); await tick(20) })
+  expect(openRelatedSession.mock.calls).toHaveLength(3)
+  expect(inventoryRoot.querySelector('[data-native-cli-inventory-navigation-error]')).toBeNull()
+  openRelatedSession.mockReturnValueOnce(Promise.resolve('异步导航失败'))
+  await act(async () => { navigate.click(); await tick(20) })
+  expect(inventoryRoot.querySelector('[data-native-cli-inventory-navigation-error]')?.textContent)
+    .toBe('异步导航失败')
+  openRelatedSession.mockReturnValueOnce(Promise.resolve(''))
+  await act(async () => { navigate.click(); await tick(20) })
+  expect(inventoryRoot.querySelector('[data-native-cli-inventory-navigation-error]')).toBeNull()
+  // Returning to the window can reveal changes made by other sessions. A
+  // hidden document must not start background list polling.
+  list.mockResolvedValueOnce([other])
+  await act(async () => { window.dispatchEvent(new Event('focus')); await tick(30) })
+  await vi.waitFor(() => expect(host!.querySelectorAll('[data-native-cli-inventory-row]')).toHaveLength(1), { timeout: 2500 })
+  expect(host.querySelector('[data-native-cli-inventory-current="false"]')?.textContent).toContain('Codex · PID 4200')
+  expect(host.querySelector('[data-native-cli-inventory-error]')).toBeNull()
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
+  const hiddenCalls = list.mock.calls.length
+  try {
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); await tick(30) })
+    expect(list).toHaveBeenCalledTimes(hiddenCalls)
+  } finally { Reflect.deleteProperty(document, 'visibilityState') }
+  list.mockResolvedValueOnce([own])
+  await act(async () => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' })
+    document.dispatchEvent(new Event('visibilitychange'))
+    await tick(30)
+    Reflect.deleteProperty(document, 'visibilityState')
+  })
+  await vi.waitFor(() => expect(host!.querySelector('[data-native-cli-inventory-current="true"]')?.textContent)
+    .toContain('Claude · PID 4100'), { timeout: 2500 })
+  expect(host.querySelectorAll('[data-native-cli-inventory-row]')).toHaveLength(1)
+  expect(list.mock.calls.every(call => JSON.stringify(call) === '[{}]')).toBe(true)
+  for (const action of [view.launch, view.input, view.resize, view.close, view.dispose]) expect(action).not.toHaveBeenCalled()
+  await act(async () => root.unmount())
+  inventory.dispose()
+})
+
+it('requires explicit takeover before sending text to another terminal, and releasing control leaves it running', async () => {
+  const own = { id: 'terminal-own', terminalId: 'terminal-own', sessionId: 's', preset: 'claude',
+    cwd: 'C:\\own', pid: 4100, cols: 100, rows: 28, status: 'running', exitCode: null, startedAt: '2026-12-22T00:00:00.000Z' }
+  const other = { id: 'terminal-other', terminalId: 'terminal-other', sessionId: 'session-other', preset: 'codex',
+    cwd: 'C:\\other', pid: 4200, cols: 80, rows: 24, status: 'running', exitCode: null, startedAt: '2026-12-22T00:00:00.000Z' }
+  const list = vi.fn(async () => [own, other])
+  const inventory = nativeInventoryState({ list })
+  const primary = makeView()
+  const observedViews: any[] = []
+  const observeTerminal = vi.fn(row => {
+    const text = 'Other terminal observed output'
+    const snapshot = { phase: 'running', text, renderEpoch: 1, outputRevision: 1, cols: row.cols, rows: row.rows,
+      error: null, inputPaused: false, inputError: null, resizeError: null, exitCode: null }
+    const observed = { getSnapshot: () => snapshot, subscribe: () => () => {},
+      readOutput: (_epoch: number, offset: number | null) => ({ epoch: 1, reset: offset === null,
+        offset: offset ?? 0, end: text.length, text: (offset === null || offset === 0) ? text : '', truncated: false }),
+      refresh: vi.fn(async () => {}), dispose: vi.fn(), launch: vi.fn(), input: vi.fn(), resize: vi.fn(), close: vi.fn() }
+    observedViews.push(observed)
+    return observed
+  })
+  const sent: string[] = []
+  let failNext = false
+  const controlViews: any[] = []
+  const controlTerminal = vi.fn(row => {
+    let state: any = { phase: 'running', text: 'Controlled terminal output', renderEpoch: 1, outputRevision: 1,
+      cols: row.cols, rows: row.rows, error: null, inputPaused: false, inputError: null, resizeError: null, exitCode: null }
+    const listeners = new Set<() => void>()
+    const publish = (patch: any) => { state = { ...state, ...patch }; for (const listener of listeners) listener() }
+    const text = state.text
+    const input = vi.fn(async (value: string) => {
+      await tick(5)
+      sent.push(value)
+      if (failNext) { failNext = false; publish({ inputPaused: true, inputError: 'write not confirmed' }) }
+    })
+    const control: any = { getSnapshot: () => state,
+      subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
+      readOutput: (_epoch: number, offset: number | null) => ({ epoch: 1, reset: offset === null,
+        offset: offset ?? 0, end: text.length, text: (offset === null || offset === 0) ? text : '', truncated: false }),
+      refresh: vi.fn(async () => {}), input,
+      resumeInput: vi.fn(async () => { publish({ inputPaused: false, inputError: null }); return true }),
+      dispose: vi.fn() }
+    controlViews.push(control)
+    return control
+  })
+  host = document.createElement('div')
+  document.body.appendChild(host)
+  const root = createRoot(host)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  await act(async () => {
+    root.render(React.createElement(React.StrictMode, null, React.createElement(NativeCliDock, {
+      sessionId: 's', parentView: primary.view, initialOpen: true, inventory, observeTerminal, controlTerminal })))
+    await tick(50)
+  })
+  await vi.waitFor(() => expect(host!.querySelectorAll('[data-native-cli-inventory-row]')).toHaveLength(2), { timeout: 2500 })
+  const observe = host.querySelector('[data-native-cli-inventory-observe="terminal-other"]') as HTMLButtonElement
+  await act(async () => { observe.click(); await tick(70) })
+  await vi.waitFor(() => expect(host!.querySelector('[data-native-cli-inventory-take-control="terminal-other"]')).not.toBeNull(), { timeout: 2500 })
+  expect(host.querySelector('[data-native-cli-control-input]')).toBeNull()
+  const take = host.querySelector('[data-native-cli-inventory-take-control="terminal-other"]') as HTMLButtonElement
+  expect(take.getAttribute('aria-label')).toBe('接管输入：Codex · PID 4200')
+  expect(host.querySelector('[data-native-cli-inventory-control-hint]')?.textContent)
+    .toContain('退出接管只释放本视图，不关闭原终端')
+  expect(observeTerminal.mock.calls.at(-1)![0]).toEqual(other)
+  expect(controlTerminal).not.toHaveBeenCalled()
+  expect(sent).toEqual([])
+  for (const action of [primary.view.input, primary.view.launch, primary.view.resize, primary.view.close]) expect(action).not.toHaveBeenCalled()
+  const readOnlyLease = observedViews.at(-1)
+  for (const action of [readOnlyLease.input, readOnlyLease.launch, readOnlyLease.resize, readOnlyLease.close]) expect(action).not.toHaveBeenCalled()
+
+  await act(async () => { take.click(); await tick(70) })
+  await vi.waitFor(() => expect(host!.querySelector('[data-native-cli-control-observation="terminal-other"]')).not.toBeNull(), { timeout: 2500 })
+  expect(controlTerminal).toHaveBeenCalledWith(other)
+  const controller = controlViews.at(-1)
+  expect(observedViews.every(item => item.dispose.mock.calls.length === 1)).toBe(true)
+  expect(host.querySelector('[data-native-cli-inventory-observation]')?.getAttribute('aria-label'))
+    .toBe('正在接管输入：Codex · PID 4200')
+  expect(host.querySelector('[data-native-cli-control-warning]')?.textContent)
+    .toContain('原会话仍保留自己的输入入口，请勿同时键入')
+  expect((host.querySelector('[data-native-cli-control-text]') as HTMLInputElement).placeholder)
+    .toBe('输入文本；回车发送')
+  for (const absent of ['launch', 'resize', 'close']) expect(controller[absent]).toBeUndefined()
+  const input = host.querySelector('[data-native-cli-control-text]') as HTMLInputElement
+  const setDraft = async (value: string) => {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      await tick(10)
+    })
+  }
+  await setDraft('typed to other')
+  await act(async () => { (host!.querySelector('[data-native-cli-control-send-text]') as HTMLButtonElement).click(); await tick(25) })
+  expect(sent).toEqual(['typed to other'])
+  await setDraft('line command')
+  await act(async () => { (host!.querySelector('[data-native-cli-control-send-enter]') as HTMLButtonElement).click(); await tick(25) })
+  expect(sent).toEqual(['typed to other', 'line command\r'])
+  failNext = true
+  await setDraft('write that is denied')
+  await act(async () => { (host!.querySelector('[data-native-cli-control-send-enter]') as HTMLButtonElement).click(); await tick(30) })
+  expect(sent).toEqual(['typed to other', 'line command\r', 'write that is denied\r'])
+  expect(host.querySelector('[data-native-cli-control-paused]')).not.toBeNull()
+  expect((host.querySelector('[data-native-cli-control-text]') as HTMLInputElement).disabled).toBe(true)
+  expect(input.value).toBe('write that is denied')
+  await act(async () => { (host!.querySelector('[data-native-cli-control-resume]') as HTMLButtonElement).click(); await tick(30) })
+  expect(controller.resumeInput).toHaveBeenCalledTimes(1)
+  expect(host.querySelector('[data-native-cli-control-paused]')).toBeNull()
+  await setDraft('resumed input')
+  await act(async () => { (host!.querySelector('[data-native-cli-control-send-text]') as HTMLButtonElement).click(); await tick(25) })
+  expect(sent.at(-1)).toBe('resumed input')
+  expect(input.value).toBe('')
+  expect(primary.view.input).not.toHaveBeenCalled()
+  for (const action of [primary.view.launch, primary.view.resize, primary.view.close]) expect(action).not.toHaveBeenCalled()
+  expect(controller.launch).toBeUndefined()
+  expect(controller.resize).toBeUndefined()
+  expect(controller.close).toBeUndefined()
+
+  await act(async () => { (host!.querySelector('[data-native-cli-control-exit]') as HTMLButtonElement).click(); await tick(60) })
+  await vi.waitFor(() => expect(host!.querySelector('[data-native-cli-control-input]')).toBeNull(), { timeout: 2500 })
+  expect(host.querySelector('[data-native-cli-control-observation]')).toBeNull()
+  expect(host.querySelector('[data-native-cli-inventory-observation]')?.getAttribute('aria-label')).toBe('只读观察：Codex · PID 4200')
+  expect(controller.dispose).toHaveBeenCalledTimes(1)
+  expect(controlViews.every(item => item.dispose.mock.calls.length === 1)).toBe(true)
+  expect(sent.at(-1)).toBe('resumed input')
+  expect(host.querySelectorAll('[data-native-cli-inventory-row]')).toHaveLength(2)
+  expect(observeTerminal.mock.calls.at(-1)![0]).toEqual(other)
+  await act(async () => { root.unmount() })
+  inventory.dispose()
+  expect(observedViews.every(item => item.dispose.mock.calls.length === 1)).toBe(true)
+  for (const item of observedViews) for (const action of [item.input, item.launch, item.resize, item.close]) expect(action).not.toHaveBeenCalled()
+  for (const action of [primary.view.input, primary.view.launch, primary.view.resize, primary.view.close]) expect(action).not.toHaveBeenCalled()
+})
+
+it('offers a way back to read-only observation when opening takeover throws', async () => {
+  const own = { id: 'terminal-own', terminalId: 'terminal-own', sessionId: 's', preset: 'claude',
+    cwd: 'C:\\own', pid: 4100, cols: 100, rows: 28, status: 'running', exitCode: null, startedAt: '2026-12-22T00:00:00.000Z' }
+  const other = { id: 'terminal-other', terminalId: 'terminal-other', sessionId: 'session-other', preset: 'codex',
+    cwd: 'C:\\other', pid: 4200, cols: 80, rows: 24, status: 'running', exitCode: null, startedAt: '2026-12-22T00:00:00.000Z' }
+  const inventory = nativeInventoryState({ list: vi.fn(async () => [own, other]) })
+  const primary = makeView()
+  const observedViews: any[] = []
+  const observeTerminal = vi.fn(row => {
+    const text = 'Other terminal observed output'
+    const snapshot = { phase: 'running', text, renderEpoch: 1, outputRevision: 1, cols: row.cols, rows: row.rows,
+      error: null, inputPaused: false, inputError: null, resizeError: null, exitCode: null }
+    const observed = { getSnapshot: () => snapshot, subscribe: () => () => {},
+      readOutput: (_epoch: number, offset: number | null) => ({ epoch: 1, reset: offset === null,
+        offset: offset ?? 0, end: text.length, text: (offset === null || offset === 0) ? text : '', truncated: false }),
+      refresh: vi.fn(async () => {}), dispose: vi.fn(), launch: vi.fn(), input: vi.fn(), resize: vi.fn(), close: vi.fn() }
+    observedViews.push(observed)
+    return observed
+  })
+  const controlTerminal = vi.fn(() => { throw new Error('takeover lease unavailable') })
+  host = document.createElement('div')
+  document.body.appendChild(host)
+  const root = createRoot(host)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  await act(async () => {
+    root.render(React.createElement(NativeCliDock, {
+      sessionId: 's', parentView: primary.view, initialOpen: true, inventory, observeTerminal, controlTerminal,
+    }))
+    await tick(50)
+  })
+  await vi.waitFor(() => expect(host!.querySelectorAll('[data-native-cli-inventory-row]')).toHaveLength(2), { timeout: 2500 })
+  const observe = host.querySelector('[data-native-cli-inventory-observe="terminal-other"]') as HTMLButtonElement
+  await act(async () => { observe.click(); await tick(70) })
+  await vi.waitFor(() => expect(host!.querySelector('[data-native-cli-inventory-take-control="terminal-other"]')).not.toBeNull(), { timeout: 2500 })
+  const take = host.querySelector('[data-native-cli-inventory-take-control="terminal-other"]') as HTMLButtonElement
+  await act(async () => { take.click(); await tick(70) })
+  expect(controlTerminal).toHaveBeenCalledWith(other)
+  const observation = host.querySelector('[data-native-cli-inventory-observation="terminal-other"]')!
+  expect(observation.querySelector('[role="status"]')?.textContent).toBe('接管输入无法打开')
+  expect(host.querySelector('[data-native-cli-control-input]')).toBeNull()
+  const exit = observation.querySelector('[data-native-cli-control-exit]') as HTMLButtonElement
+  expect(exit?.textContent).toBe('退出接管，返回只读观察')
+  await act(async () => { exit.click(); await tick(70) })
+  await vi.waitFor(() => expect(host!.querySelector('[data-native-cli-inventory-take-control="terminal-other"]')).not.toBeNull(), { timeout: 2500 })
+  expect(observeTerminal.mock.calls.length).toBeGreaterThanOrEqual(2)
+  expect(controlTerminal).toHaveBeenCalledTimes(1)
+  expect(host.querySelector('[data-native-cli-control-exit]')).toBeNull()
+  expect(host.querySelector('[data-native-cli-inventory-observation="terminal-other"]')?.getAttribute('aria-label'))
+    .toBe('只读观察：Codex · PID 4200')
+  expect(observedViews).toHaveLength(2)
+  expect(observedViews[0].dispose).toHaveBeenCalledTimes(1)
+  expect(observedViews[1].dispose).not.toHaveBeenCalled()
+  for (const action of [primary.view.input, primary.view.launch, primary.view.resize, primary.view.close]) expect(action).not.toHaveBeenCalled()
+  await act(async () => { root.unmount() })
+  inventory.dispose()
+  expect(observedViews.every(item => item.dispose.mock.calls.length === 1)).toBe(true)
 })

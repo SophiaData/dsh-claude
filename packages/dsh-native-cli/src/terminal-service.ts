@@ -83,9 +83,20 @@ export class NativeTerminalService extends Service {
       const row = id ? this.terminals.getSession(id) : undefined
       return row ? [{ ...row, terminalId: row.id, sessionId: agent.id }] : []
     }
-    // Only owner-principal calls reach this branch. No arbitrary session or
-    // executable selection: nativeChildren are already-created terminal rows.
-    return this.terminals.listSessions()
+    // Gateway access policy runs before this unscoped branch: an owner is
+    // admitted implicitly; a non-owner only when deployment policy allows
+    // the global action. Do not claim this method independently enforces
+    // owner-only access. No arbitrary session or executable selection is
+    // accepted: these are already-created terminal rows.
+    // Expose the existing owner relation, never infer it from a path or PID.
+    // Keep the original session identity even while a disposed Agent waits
+    // for confirmed cleanup, so an unconfirmed terminal does not vanish.
+    const ownerByTerminal = new Map<string, string>()
+    for (const [sessionId, owned] of this.owners) ownerByTerminal.set(owned.id, sessionId)
+    return this.terminals.listSessions().flatMap(row => {
+      const sessionId = ownerByTerminal.get(row.id)
+      return sessionId === undefined ? [] : [{ ...row, terminalId: row.id, sessionId }]
+    })
   }
 
   @Remote('launch')
