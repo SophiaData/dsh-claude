@@ -13,7 +13,12 @@ export function nativeObserverState({ transport, row }) {
     throw new TypeError('只读观察需要已归属的原始终端标识')
   }
   const readOnlyTransport = {
-    list: request => transport.list(request),
+    list: async request => {
+      const rows = await transport.list(request)
+      return Array.isArray(rows)
+        ? rows.filter(candidate => candidate?.sessionId === row.sessionId && candidate?.id === row.terminalId)
+        : rows
+    },
     stream: (request, onItem, onFailure) => transport.stream(request, onItem, onFailure),
   }
   const source = nativePanelState({ transport: readOnlyTransport, sessionId: row.sessionId })

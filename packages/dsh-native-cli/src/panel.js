@@ -18,7 +18,7 @@ function useTerminalView(view) {
 }
 
 /** Mounting the panel is opt-in; it never runs a CLI on conversation open. */
-export function NativeCliDock({ sessionId, createNative, parentView, initialOpen = false, inventory, openRelatedSession, observeTerminal }) {
+export function NativeCliDock({ sessionId, createNative, parentView, initialOpen = false, inventory, openRelatedSession, observeTerminal, controlTerminal }) {
   const [open, setOpen] = React.useState(initialOpen)
   const [ownedView, setOwnedView] = React.useState(null)
   const [draft, setDraft] = React.useState('')
@@ -151,14 +151,14 @@ export function NativeCliDock({ sessionId, createNative, parentView, initialOpen
       h(NativeOutput, { key: `${sessionId ?? ''}:${state?.renderEpoch ?? 'none'}:${viewKey(view)}`,
         state, outputRef, screenApiRef, view, identity: sessionId ?? '' }),
       inventory && h(NativeInventory, { snapshot: inventoryState, sessionId, onRefresh: () => { void inventory.refresh() },
-        onOpenSession: openRelatedSession, observeTerminal }),
+        onOpenSession: openRelatedSession, observeTerminal, controlTerminal }),
     ),
   )
 }
 
 /** An independent right-side tab, not the existing shell terminal or Chat. */
 export const NATIVE_PAGE_ID = 'native-cli.terminal'
-export function NativeTerminalTab({ sessionId, createNative, inventory, openRelatedSession, observeTerminal }) {
+export function NativeTerminalTab({ sessionId, createNative, inventory, openRelatedSession, observeTerminal, controlTerminal }) {
   const [owned, setOwned] = React.useState(null)
   React.useEffect(() => {
     if (!createNative || !sessionId) return
@@ -175,7 +175,7 @@ export function NativeTerminalTab({ sessionId, createNative, inventory, openRela
   }, [sessionId, createNative])
   const view = owned && owned.sessionId === sessionId && owned.createNative === createNative ? owned.lease : null
   return h('div', { 'data-native-cli-page': true, style: { padding: 12 } },
-    view && h(NativeCliDock, { sessionId, parentView: view, initialOpen: true, inventory, openRelatedSession, observeTerminal }))
+    view && h(NativeCliDock, { sessionId, parentView: view, initialOpen: true, inventory, openRelatedSession, observeTerminal, controlTerminal }))
 }
 
 let xtermStyleInstalled = false
@@ -281,7 +281,7 @@ function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef, onNotic
   return h('div', { ref: hostRef, 'aria-label': '只读终端画面', role: 'group', style: { height: '100%', width: '100%' } })
 }
 
-function NativeInventory({ snapshot, sessionId, onRefresh, onOpenSession, observeTerminal }) {
+function NativeInventory({ snapshot, sessionId, onRefresh, onOpenSession, observeTerminal, controlTerminal }) {
   const rows = snapshot?.rows ?? []
   const [navigationError, setNavigationError] = React.useState('')
   const [watched, setWatched] = React.useState(null)
@@ -332,15 +332,16 @@ function NativeInventory({ snapshot, sessionId, onRefresh, onOpenSession, observ
       })),
     canOpenSession && rows.some(row => row.sessionId !== sessionId)
       && h('small', { 'data-native-cli-inventory-navigation-hint': true }, '“转到所属会话”会显示那里的原生终端，不控制终端；“只读观察”只查看输出，不发送输入。'),
-    watching && canObserve && h(NativeObservedTerminal, { key: watching.terminalId, row: watching, observeTerminal }),
+    watching && canObserve && h(NativeObservedTerminal, { key: watching.terminalId, row: watching, observeTerminal, controlTerminal }),
     navigationError && h('p', { 'data-native-cli-inventory-navigation-error': true, role: 'alert' },
       navigationError),
   )
 }
 
-function NativeObservedTerminal({ row, observeTerminal }) {
+function NativeObservedTerminal({ row, observeTerminal, controlTerminal }) {
   const [view, setView] = React.useState(null)
   const [leaseError, setLeaseError] = React.useState('')
+  const [controlRequested, setControlRequested] = React.useState(false)
   const state = useTerminalView(view)
   const outputRef = React.useRef(null)
   const screenApiRef = React.useRef(null)
@@ -348,26 +349,80 @@ function NativeObservedTerminal({ row, observeTerminal }) {
     let source
     setLeaseError('')
     try {
-      source = observeTerminal(row)
+      source = controlRequested ? controlTerminal(row) : observeTerminal(row)
       setView(source)
       void source.refresh()
     } catch {
-      setLeaseError('只读观察无法打开')
+      setLeaseError(controlRequested ? '接管输入无法打开' : '只读观察无法打开')
     }
     return () => {
       setView(current => current === source ? null : current)
       source?.dispose()
     }
-  }, [row.terminalId, row.sessionId, observeTerminal])
+  }, [row.terminalId, row.sessionId, observeTerminal, controlTerminal, controlRequested])
   const preset = presets.find(p => p.id === row.preset)?.name ?? row.preset
+  const isControl = controlRequested && !!view && typeof view.input === 'function'
   return h('section', {
     'data-native-cli-inventory-observation': row.terminalId,
-    'aria-label': `只读观察：${preset} · PID ${row.pid}`,
+    ...(isControl ? { 'data-native-cli-control-observation': row.terminalId } : {}),
+    'aria-label': isControl ? `正在接管输入：${preset} · PID ${row.pid}` : `只读观察：${preset} · PID ${row.pid}`,
   },
-  h('strong', null, `只读观察 · ${preset} · PID ${row.pid}`),
+  h('strong', null, `${isControl ? '正在接管输入' : '只读观察'} · ${preset} · PID ${row.pid}`),
+  isControl && h('button', { type: 'button', 'data-native-cli-control-exit': true,
+    onClick: () => setControlRequested(false) }, '退出接管，返回只读观察'),
   leaseError ? h('p', { role: 'status' }, leaseError) : state
-    ? h(NativeOutput, { state, outputRef, screenApiRef, view, identity: `观察:${row.terminalId}` })
+    ? h(React.Fragment, null,
+      h(NativeOutput, { state, outputRef, screenApiRef, view, identity: `${isControl ? '接管' : '观察'}:${row.terminalId}` }),
+      isControl && h(NativeRemoteInput, { key: row.terminalId, view, state }),
+      !isControl && controlRequested && h('p', { role: 'status' }, '正在打开接管输入…'),
+      !controlRequested && state.phase === 'running' && typeof controlTerminal === 'function'
+        && h('button', { type: 'button', 'data-native-cli-inventory-take-control': row.terminalId,
+          'aria-label': `接管输入：${preset} · PID ${row.pid}`,
+          onClick: () => setControlRequested(true) }, '接管输入'),
+      !controlRequested && state.phase === 'running' && typeof controlTerminal === 'function'
+        && h('small', { 'data-native-cli-inventory-control-hint': true },
+          '接管后可从当前视图向该终端发送文本；不会启动、调整尺寸或关闭它。退出接管只释放本视图，不关闭原终端。'))
     : h('p', { role: 'status' }, '正在打开只读观察…'))
+}
+
+function NativeRemoteInput({ view, state }) {
+  const [draft, setDraft] = React.useState('')
+  const [resuming, setResuming] = React.useState(false)
+  const inputRef = React.useRef(null)
+  const enabled = typeof view?.input === 'function' && state?.phase === 'running' && !state.inputPaused
+  const send = text => {
+    if (!enabled) return
+    setDraft('')
+    // The controller reports rejected writes through inputPaused/inputError.
+    void Promise.resolve(view.input(text)).then(() => inputRef.current?.focus(), () => {})
+  }
+  return h('div', { 'data-native-cli-control-input': true },
+    h('small', { 'data-native-cli-control-warning': true, role: 'note' },
+      '输入只发送到上方这个其他会话的原生终端，不在此启动、调整尺寸或关闭它。原会话仍保留自己的输入入口，请勿同时键入；退出接管只释放本视图，不关闭原终端。'),
+    h('input', { ref: inputRef, 'aria-label': '发送到接管的其他原生 CLI',
+      placeholder: '输入文本；回车追加换行并发送', autoComplete: 'off', spellCheck: false,
+      'data-native-cli-control-text': true, disabled: !enabled, value: draft,
+      onChange: e => setDraft(e.target.value),
+      onKeyDown: e => {
+        if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+          if (!enabled) return
+          e.preventDefault()
+          send(e.ctrlKey ? draft + '\n' : draft + '\r')
+        }
+      },
+    }),
+    h('button', { type: 'button', 'data-native-cli-control-send-enter': true, disabled: !enabled,
+      onClick: () => send(draft + '\r') }, '发送并回车'),
+    h('button', { type: 'button', 'data-native-cli-control-send-text': true, disabled: !enabled || !draft,
+      onClick: () => send(draft) }, '只发送文本（不追加回车）'),
+    state?.phase === 'running' && state.inputPaused && h('div', { 'data-native-cli-control-paused': true, role: 'alert' },
+      h('span', null, '向该终端输入已暂停：写入未确认。'),
+      h('button', { type: 'button', disabled: resuming, 'data-native-cli-control-resume': true,
+        onClick: async () => {
+          setResuming(true)
+          try { if (await view.resumeInput()) inputRef.current?.focus() } catch { /* the retained snapshot reports the failure */ }
+          finally { setResuming(false) }
+        } }, resuming ? '正在向宿主核验终端状态…' : '确认同一终端仍在运行，恢复接管输入')))
 }
 
 function NativeOutput({ state, outputRef, screenApiRef, view, identity }) {

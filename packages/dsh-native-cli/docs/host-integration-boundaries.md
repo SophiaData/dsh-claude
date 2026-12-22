@@ -1,6 +1,6 @@
 # 宿主集成边界
 
-本文记录 `@sophiadata-ai/dsh-native-cli` 在已安装的 DSH **0.3.0-rc.4** Desktop Web composition 中实际使用的公开面、与宿主既有终端能力的关系，以及尚未交付的壳层范围。事实依据是运行时 Client/Host Service 与 Slots 检索、已安装包的 `README.md`/`src/client/service.ts`，以及本包的探针和回归；不是完整官方插件目录，也不表示已安装或发布本包。
+本文记录 `@sophiadata-ai/dsh-native-cli` 在已安装的 DSH **0.3.0-rc.4** Desktop Web composition 中实际使用的公开面、与宿主既有终端能力的关系，以及尚未交付的壳层范围。事实依据是运行时 Client/Host Service 与 Slots 检索、已安装包的 `README.md`/`src/client/service.ts`，以及本包的探针和回归；不是完整官方插件目录，也不表示已安装或发布本包。所核的官方 Desktop 插件面提供的是 Web UI 扩展；`dsh-desktop-host` 是桌面应用的私有 Node-mode Host，并未导出 BrowserWindow/多窗口注册 API。
 
 ## Client 公开面与本包使用
 
@@ -18,7 +18,7 @@
 
 | 宿主公开面 | 运行中能力的含义 | 与本包的关系 |
 | --- | --- | --- |
-| Gateway RPC 与 `remoteAccess` | Gateway 在方法执行前按调用 principal、action 和资源做部署策略裁决；owner 隐式获准，非 owner 取决于部署策略。 | 本包通过真实 Gateway 的 `nativeTerminals/list/launch/input/resize/close/stream` 工作，不替换授权策略。`list({})` 可返回获准的全局归属；`stream` 仍单独按 action 经过 `remoteAccess`，并在放行后校验原始 session/terminal 与实时 Agent 的 `liveOwner` 关系。只获 list 放行的 guest 请求 stream 被真实 Gateway 拒绝；若部署策略也明确允许它 stream，它可观察该终端。非 owner 观察边界是部署策略，不是本服务独立的 owner-only 隔离。清单 UI 只读观察不增加 stream 授权。 |
+| Gateway RPC 与 `remoteAccess` | Gateway 在方法执行前按调用 principal、action 和资源做部署策略裁决；owner 隐式获准，非 owner 取决于部署策略。 | 本包通过真实 Gateway 的 `nativeTerminals/list/launch/input/resize/close/stream` 工作，不替换授权策略。`list({})` 可返回获准的全局归属；`stream`、`input` 分别按 action 经过 `remoteAccess`，放行后服务校验原始 session/terminal 与实时 Agent 的 `liveOwner` 关系，不区分调用者身份。只获 list 放行的 guest 请求 stream 被真实 Gateway 拒绝；若部署策略也明确允许它 stream/input，其可观察/写入该终端。非 owner 边界是部署策略，不是本服务独立的 owner-only 隔离；UI 接管输入不新增或继承 Gateway 权限。 |
 | `agents` / `typert` | 宿主 Agent 与 Remote schema/方法与插件注册的接线。 | Host 侧包入口注入它们，注册自己的 `NativeTerminalService`；不修改安装目录或宿主源码。 |
 | `terminals` | 官方进程内可替换 PTY 后端注册、按精确 Agent 的 spawn/read/send/signal/kill。 | **本包未复用**这项服务。原生 CLI 实验走自己的 `NativeTerminalService`、PTY 适配和输出环，独立管理双会话归属与清理确认。 |
 | `terminalController` | 官方内置终端的内建会话工作台：按 Session/Agent 的列表、创建、attach/watch/retain、关闭与交还等 Remote。 | **本包未接入或替换**官方内置终端；运行时 Slots 中仍可见其独立的 `@deepseek-ai/dsh-client-ui-sidebar-terminal` 注册。不能把本包的共享清单当成内置终端清单。 |
@@ -26,9 +26,10 @@
 
 ## 对“共享桌面管理壳”的约束
 
-- 当前交付是 **DSH Web 右侧栏中的实验性终端 + 宿主全局只读归属清单 + 其他归属终端的只读观察 + 回原会话的原生终端显示**。它利用真实宿主公开面，但没有独立多窗口壳、安装器或发布渠道。
+- 当前交付是 **DSH Web 右侧栏中的实验性终端 + 宿主全局只读归属清单 + 其他归属终端的只读观察/显式接管输入 + 回原会话的原生终端显示**。它利用真实宿主公开面，但没有独立多窗口壳、安装器或发布渠道。
 - “只读观察”把原始 sessionId/terminalId 交给现有 `nativeTerminals/stream`，在当前清单内以独立只读 xterm 展示回放/增量。它只暴露 `list/stream/readOutput/refresh/dispose`，不给予 launch/input/resize/close；停止或卸载释放自己的订阅，不关闭原会话终端。
+- “接管输入”是用户显式选择的独立租约 `nativeInputControlState`，冻结接口仅含显示、`input`、`resumeInput`、刷新/释放；内部传输只有 `list/stream/input`，且列表固定到原 sessionId+terminalId。它不会调用 launch、resize 或 close，也不在清单更新到新 terminalId 后跟随。退出接管只释放本视图，终端继续运行；原会话仍有输入入口，界面提示不能保证独占控制。该交互目前在真实浏览器中的输入端到端结果尚未确认，仅通过模拟传输回归与 CI，不能算作已完成的桌面管理工作台。
 - “转到所属会话”只是官方会话导航与原生终端标签显示；它不向其他会话发送 launch/input/resize/close。获得全局 `list` 权限不等于获得 stream 或终端写权限，Gateway 按实际动作裁决；`liveOwner` 校验对象归属和实时性，不区分 owner/guest。若要求即使部署允许非 owner stream 或写也必须拒绝，需要另行加入按调用者身份的授权，不能把当前部署策略边界当成产品级 owner-only 保证。
-- 若要实现清单内写入/启停其他会话终端或统一替代内置终端，需要另行设计并验证全局控制的授权、生命周期、输入冲突与状态隔离，不能仅凭现有 `list({})`、`stream` 或把 `sessionId` 换成 `terminalId` 推导。该控制能力不在当前实现内。
+- 若要实现清单内更广泛的写入/启停其他会话终端、独占输入租约或统一替代内置终端，需要另行设计并验证全局控制的授权、生命周期、输入冲突与状态隔离，不能仅凭现有 `list({})`、`stream` 或把 `sessionId` 换成 `terminalId` 推导。对终端的显式文本接管不等同于完整控制、完整共享桌面壳或官方 CLI 插件替代。
 
 [![](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)

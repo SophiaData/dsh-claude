@@ -5,6 +5,7 @@ import { NATIVE_PAGE_ID, NativeCliDock, NativeTerminalTab } from './panel.js'
 import { nativeClientContribution, nativePanelTransport } from './client-remote.js'
 import { nativeInventoryState } from './inventory-core.js'
 import { nativeObserverState } from './observer-core.js'
+import { nativeInputControlState } from './input-control-core.js'
 
 // Injected by the official Client Cordis composition. browser-entry.js only
 // defines the loopback transport for an authenticated disposable preview.
@@ -150,6 +151,7 @@ export async function apply(ctx) {
       inventory,
       openRelatedSession,
       observeTerminal: row => nativeObserverState({ transport, row }),
+      controlTerminal: row => nativeInputControlState({ transport, row }),
     }))))
     disposers.push(ctx.slots.inject('sidebar.right.pane.tab.title', () => ctx.slots.register({
       name: 'sidebar.right.pane.tab.title', key: pageId,
