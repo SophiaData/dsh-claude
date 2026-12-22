@@ -14149,7 +14149,7 @@ function NativeInventory({ snapshot, sessionId, onRefresh }) {
 		"data-native-cli-inventory-error": true,
 		role: "status",
 		style: { color: "#8a5a00" }
-	}, snapshot.loaded ? `本次刷新失败，以下为上次结果：${snapshot.error}` : `终端清单暂不可用：${snapshot.error}`), snapshot?.loading && !snapshot.loaded && h("p", null, "正在读取宿主终端清单…"), snapshot?.loaded && !rows.length && !snapshot.loading && h("p", { "data-native-cli-inventory-empty": true }, "宿主当前没有已归属的原生终端。"), rows.length > 0 && h("ul", {
+	}, snapshot.loaded ? rows.length ? `本次刷新失败，以下为上次结果：${snapshot.error}` : `本次刷新失败，上次结果为空（不代表当前为空）：${snapshot.error}` : `终端清单暂不可用：${snapshot.error}`), snapshot?.loading && !snapshot.loaded && h("p", null, "正在读取宿主终端清单…"), snapshot?.loaded && !rows.length && !snapshot.loading && !snapshot.error && h("p", { "data-native-cli-inventory-empty": true }, "宿主当前没有已归属的原生终端。"), rows.length > 0 && h("ul", {
 		"data-native-cli-inventory-rows": true,
 		style: {
 			paddingLeft: "18px",
@@ -28189,7 +28189,7 @@ function nativePanelTransport(remote) {
 function nativeInventoryState({ list }) {
 	if (typeof list !== "function") throw new TypeError("终端清单缺少读取函数");
 	let disposed = false;
-	let inflight = null;
+	let latest = 0;
 	const listeners = /* @__PURE__ */ new Set();
 	let snapshot = Object.freeze({
 		rows: Object.freeze([]),
@@ -28224,21 +28224,19 @@ function nativeInventoryState({ list }) {
 		},
 		refresh() {
 			if (disposed) return Promise.resolve(false);
-			if (inflight) return inflight;
+			const generation = ++latest;
 			publish({
 				loading: true,
 				error: null
 			});
-			const request = (async () => {
+			return (async () => {
 				await Promise.resolve();
-				if (disposed) return false;
+				if (disposed || generation !== latest) return false;
 				try {
 					const rows = await list({});
-					if (disposed) return false;
+					if (disposed || generation !== latest) return false;
 					if (!Array.isArray(rows) || rows.some((row) => !row || typeof row !== "object" || typeof row.sessionId !== "string" || !row.sessionId || typeof row.terminalId !== "string" || row.terminalId !== row.id)) throw new TypeError("终端清单响应无效");
 					const copy = rows.map((row) => Object.freeze({ ...row }));
-					inflight = null;
-					if (disposed) return false;
 					publish({
 						rows: copy,
 						loaded: true,
@@ -28247,8 +28245,7 @@ function nativeInventoryState({ list }) {
 					});
 					return true;
 				} catch (error) {
-					inflight = null;
-					if (disposed) return false;
+					if (disposed || generation !== latest) return false;
 					const message = (error instanceof Error ? error.message : String(error)).slice(0, 400);
 					publish({
 						loading: false,
@@ -28257,13 +28254,11 @@ function nativeInventoryState({ list }) {
 					return false;
 				}
 			})();
-			inflight = request;
-			return request;
 		},
 		dispose() {
 			if (disposed) return;
 			disposed = true;
-			inflight = null;
+			latest++;
 			listeners.clear();
 		}
 	};

@@ -273,9 +273,11 @@ function NativeInventory({ snapshot, sessionId, onRefresh }) {
     h('button', { type: 'button', 'data-native-cli-inventory-refresh': true, disabled: !!snapshot?.loading,
       onClick: onRefresh }, snapshot?.loading ? '正在刷新…' : '刷新终端清单'),
     snapshot?.error && h('p', { 'data-native-cli-inventory-error': true, role: 'status', style: { color: '#8a5a00' } },
-      snapshot.loaded ? `本次刷新失败，以下为上次结果：${snapshot.error}` : `终端清单暂不可用：${snapshot.error}`),
+      snapshot.loaded ? (rows.length ? `本次刷新失败，以下为上次结果：${snapshot.error}`
+        : `本次刷新失败，上次结果为空（不代表当前为空）：${snapshot.error}`) : `终端清单暂不可用：${snapshot.error}`),
     snapshot?.loading && !snapshot.loaded && h('p', null, '正在读取宿主终端清单…'),
-    snapshot?.loaded && !rows.length && !snapshot.loading && h('p', { 'data-native-cli-inventory-empty': true }, '宿主当前没有已归属的原生终端。'),
+    snapshot?.loaded && !rows.length && !snapshot.loading && !snapshot.error
+      && h('p', { 'data-native-cli-inventory-empty': true }, '宿主当前没有已归属的原生终端。'),
     rows.length > 0 && h('ul', { 'data-native-cli-inventory-rows': true, style: { paddingLeft: '18px', margin: '6px 0' } },
       rows.map(row => {
         const current = row.sessionId === sessionId

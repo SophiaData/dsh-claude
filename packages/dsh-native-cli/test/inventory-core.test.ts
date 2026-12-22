@@ -6,7 +6,7 @@ const row = (id: string, sessionId: string, preset = 'codex') => ({
   cols: 80, rows: 24, status: 'running', exitCode: null, startedAt: '2026-12-22T00:00:00.000Z',
 })
 
-it('refreshes an authorized global inventory once, publishes only the latest rows and preserves them on a failed refresh', async () => {
+it('lets only the latest inventory refresh publish, ignores its predecessor and preserves rows on a failed refresh', async () => {
   const replies: Array<{ resolve: (value: any) => void; reject: (error: Error) => void }> = []
   const list = vi.fn(() => new Promise((resolve, reject) => { replies.push({ resolve, reject }) }))
   const inventory = nativeInventoryState({ list })
@@ -18,34 +18,57 @@ it('refreshes an authorized global inventory once, publishes only the latest row
   expect(Object.isFrozen(initial.rows)).toBe(true)
 
   const first = inventory.refresh()
-  expect(inventory.refresh()).toBe(first)
   await Promise.resolve()
   expect(list).toHaveBeenCalledTimes(1)
-  expect(list).toHaveBeenCalledWith({})
+  const second = inventory.refresh()
+  await Promise.resolve()
+  expect(list).toHaveBeenCalledTimes(2)
+  expect(list.mock.calls).toEqual([[{}], [{}]])
   expect(inventory.getSnapshot()).toMatchObject({ loading: true, loaded: false, error: null })
   expect(inventory.getSnapshot().rows).toBe(initial.rows)
   const rows = [row('terminal-a', 'session-a'), row('terminal-b', 'session-b')]
-  replies[0].resolve(rows)
-  await expect(first).resolves.toBe(true)
+  replies[0].resolve([row('stale-terminal', 'stale-session')])
+  await expect(first).resolves.toBe(false)
+  expect(inventory.getSnapshot()).toMatchObject({ rows: [], loaded: false, loading: true, error: null })
+  replies[1].resolve(rows)
+  await expect(second).resolves.toBe(true)
   expect(inventory.getSnapshot()).toMatchObject({ rows, loaded: true, loading: false, error: null })
   expect(inventory.getSnapshot().rows).not.toBe(rows)
   expect(inventory.getSnapshot().revision).toBeGreaterThan(initial.revision)
   expect(listener).toHaveBeenCalled()
 
-  const second = inventory.refresh()
+  const third = inventory.refresh()
   expect(inventory.getSnapshot()).toMatchObject({ rows, loading: true, loaded: true, error: null })
   await Promise.resolve()
-  replies[1].reject(new Error('remote access denied'))
-  await expect(second).resolves.toBe(false)
+  replies[2].reject(new Error('remote access denied'))
+  await expect(third).resolves.toBe(false)
   expect(inventory.getSnapshot()).toMatchObject({ rows, loaded: true, loading: false, error: 'remote access denied' })
 
-  const third = inventory.refresh()
+  const fourth = inventory.refresh()
   expect(inventory.getSnapshot()).toMatchObject({ rows, loading: true, error: null })
   await Promise.resolve()
-  replies[2].resolve([row('terminal-b', 'session-b')])
-  await expect(third).resolves.toBe(true)
+  replies[3].resolve([row('terminal-b', 'session-b')])
+  await expect(fourth).resolves.toBe(true)
   expect(inventory.getSnapshot()).toMatchObject({ rows: [row('terminal-b', 'session-b')], loaded: true, error: null })
   stop()
+})
+
+it('does not let an older successful reply recover a newer failed refresh', async () => {
+  const replies: Array<{ resolve: (value: any) => void; reject: (error: Error) => void }> = []
+  const list = vi.fn(() => new Promise((resolve, reject) => { replies.push({ resolve, reject }) }))
+  const inventory = nativeInventoryState({ list })
+  const older = inventory.refresh()
+  await Promise.resolve()
+  expect(list).toHaveBeenCalledTimes(1)
+  const newer = inventory.refresh()
+  await Promise.resolve()
+  expect(list).toHaveBeenCalledTimes(2)
+  replies[1].reject(new Error('access revoked'))
+  await expect(newer).resolves.toBe(false)
+  expect(inventory.getSnapshot()).toMatchObject({ rows: [], loading: false, error: 'access revoked' })
+  replies[0].resolve([row('terminal-old', 'session-old')])
+  await expect(older).resolves.toBe(false)
+  expect(inventory.getSnapshot()).toMatchObject({ rows: [], loading: false, error: 'access revoked' })
 })
 
 it('rejects non-inventory rows without dropping a previous snapshot and has no control operations', async () => {

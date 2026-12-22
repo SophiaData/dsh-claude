@@ -299,7 +299,8 @@ it('shows a read-only shared inventory with denied and successful refresh isolat
     cwd: 'C:\\other', pid: 4200, cols: 80, rows: 24, status: 'exited', exitCode: 7, startedAt: '2026-12-22T00:00:00.000Z' }
   const own = { ...other, id: 'terminal-own', terminalId: 'terminal-own', sessionId: 's', preset: 'claude', cwd: 'C:\\own',
     pid: 4100, cols: 100, rows: 28, status: 'running', exitCode: null }
-  const list = vi.fn().mockRejectedValueOnce(new Error('remote access: denied')).mockResolvedValueOnce([own, other])
+  const list = vi.fn().mockRejectedValueOnce(new Error('remote access: denied')).mockResolvedValueOnce([])
+    .mockRejectedValueOnce(new Error('access revoked')).mockResolvedValueOnce([own, other])
   const inventory = nativeInventoryState({ list })
   host = document.createElement('div')
   document.body.appendChild(host)
@@ -316,16 +317,34 @@ it('shows a read-only shared inventory with denied and successful refresh isolat
   expect([...host.querySelectorAll('[data-native-cli-panel] button')].some(button => button.textContent === 'Claude')).toBe(true)
   expect(list.mock.calls.every(call => JSON.stringify(call) === '[{}]')).toBe(true)
   expect(view.launch).not.toHaveBeenCalled()
-  await act(async () => {
-    (host!.querySelector('[data-native-cli-inventory-refresh]') as HTMLButtonElement).click()
-    await tick(30)
-  })
+  const refresh = async () => {
+    await act(async () => {
+      (host!.querySelector('[data-native-cli-inventory-refresh]') as HTMLButtonElement).click()
+      await tick(30)
+    })
+  }
+  await refresh()
+  await vi.waitFor(() => expect(host!.querySelector('[data-native-cli-inventory-empty]')?.textContent)
+    .toBe('宿主当前没有已归属的原生终端。'), { timeout: 2500 })
+  expect(host.querySelector('[data-native-cli-inventory-error]')).toBeNull()
+  await refresh()
+  await vi.waitFor(() => expect(host!.querySelector('[data-native-cli-inventory-error]')?.textContent)
+    .toContain('本次刷新失败，上次结果为空（不代表当前为空）：access revoked'), { timeout: 2500 })
+  expect(host.querySelector('[data-native-cli-inventory-empty]')).toBeNull()
+  expect(host.querySelectorAll('[data-native-cli-inventory-row]')).toHaveLength(0)
+  await refresh()
   await vi.waitFor(() => expect(host!.querySelectorAll('[data-native-cli-inventory-row]')).toHaveLength(2), { timeout: 2500 })
   expect(host.querySelector('[data-native-cli-inventory-current="true"]')?.textContent)
     .toContain('Claude · PID 4100 · 运行中 · 100 × 28 · 当前会话')
   expect(host.querySelector('[data-native-cli-inventory-current="false"]')?.textContent)
     .toContain('Codex · PID 4200 · 已退出（退出码 7） · 80 × 24 · 其他已归属会话')
   expect(host.querySelector('[data-native-cli-inventory-error]')).toBeNull()
+  list.mockRejectedValueOnce(new Error('refresh revoked'))
+  await refresh()
+  await vi.waitFor(() => expect(host!.querySelector('[data-native-cli-inventory-error]')?.textContent)
+    .toContain('本次刷新失败，以下为上次结果：refresh revoked'), { timeout: 2500 })
+  expect(host.querySelectorAll('[data-native-cli-inventory-row]')).toHaveLength(2)
+  expect(host.querySelector('[data-native-cli-inventory-empty]')).toBeNull()
   expect(host.querySelector('[data-native-cli-inventory]')?.querySelectorAll('button')).toHaveLength(1)
   expect(list.mock.calls.every(call => JSON.stringify(call) === '[{}]')).toBe(true)
   for (const action of [view.launch, view.input, view.resize, view.close, view.dispose]) expect(action).not.toHaveBeenCalled()
