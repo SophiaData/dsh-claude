@@ -28,7 +28,7 @@
 
 - 当前交付是 **DSH Web 右侧栏中的实验性终端 + 宿主全局只读归属清单 + 其他归属终端的只读观察/显式接管输入 + 回原会话的原生终端显示**。它利用真实宿主公开面，但没有独立多窗口壳、安装器或发布渠道。
 - “只读观察”把原始 sessionId/terminalId 交给现有 `nativeTerminals/stream`，在当前清单内以独立只读 xterm 展示回放/增量。它只暴露 `list/stream/readOutput/refresh/dispose`，不给予 launch/input/resize/close；停止或卸载释放自己的订阅，不关闭原会话终端。
-- “接管输入”是用户显式选择的独立租约 `nativeInputControlState`，冻结接口仅含显示、`input`、`resumeInput`、刷新/释放；内部传输只有 `list/stream/input`，且列表固定到原 sessionId+terminalId。它不会调用 launch、resize 或 close，也不在清单更新到新 terminalId 后跟随。退出接管只释放本视图，终端继续运行；原会话仍有输入入口，界面提示不能保证独占控制。真实 Gateway/Client 的内存合成探针验证了实际 `input` Remote 写入合成 PTY；隔离真实 DSH Web 的 owner 环境也实测显式接管后只发送纯文本、真实 Claude TUI 回显、退出仍同 PID、导航回原会话并由拥有者关闭。该功能测试不等同于完整桌面管理工作台；实际窗口存在底部行裁切的可见布局问题，非 owner 输入放行/拒绝的真实浏览器证据仍缺，详见 `verification.md`。
+- “接管输入”是用户显式选择的独立租约 `nativeInputControlState`，冻结接口仅含显示、`input`、`resumeInput`、刷新/释放；内部传输只有 `list/stream/input`，且列表固定到原 sessionId+terminalId。它不会调用 launch、resize 或 close，也不在清单更新到新 terminalId 后跟随。退出接管只释放本视图，终端继续运行；原会话仍有输入入口，界面提示不能保证独占控制。真实 Gateway/Client 的内存合成探针验证了实际 `input` Remote 写入合成 PTY；隔离真实 DSH Web 的 owner 环境也实测显式接管后只发送纯文本、真实 Claude TUI 回显、退出仍同 PID、导航回原会话并由拥有者关闭。输出框随 xterm 完整网格增高，实测底部回声行直接位于可视边界内；更宽终端的横向滚动体验与完整响应式视觉验收仍未覆盖。该功能测试不等同于完整桌面管理工作台，非 owner 输入放行/拒绝的真实浏览器证据仍缺，详见 `verification.md`。
 - “转到所属会话”只是官方会话导航与原生终端标签显示；它不向其他会话发送 launch/input/resize/close。获得全局 `list` 权限不等于获得 stream 或终端写权限，Gateway 按实际动作裁决；`liveOwner` 校验对象归属和实时性，不区分 owner/guest。若要求即使部署允许非 owner stream 或写也必须拒绝，需要另行加入按调用者身份的授权，不能把当前部署策略边界当成产品级 owner-only 保证。
 - 若要实现清单内更广泛的写入/启停其他会话终端、独占输入租约或统一替代内置终端，需要另行设计并验证全局控制的授权、生命周期、输入冲突与状态隔离，不能仅凭现有 `list({})`、`stream` 或把 `sessionId` 换成 `terminalId` 推导。对终端的显式文本接管不等同于完整控制、完整共享桌面壳或官方 CLI 插件替代。
 

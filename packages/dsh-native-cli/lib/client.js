@@ -14143,7 +14143,7 @@ function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef, onNotic
 		"aria-label": "只读终端画面",
 		role: "group",
 		style: {
-			height: "100%",
+			minHeight: "100%",
 			width: "100%"
 		}
 	});
@@ -14357,9 +14357,9 @@ function NativeOutput({ state, outputRef, screenApiRef, view, identity }) {
 		style: {
 			background: "#15171c",
 			padding: "6px",
-			height: "40vh",
+			height: "auto",
 			minHeight: "220px",
-			overflow: "hidden",
+			overflow: "auto",
 			boxSizing: "content-box"
 		}
 	}, !showsScreen ? h("span", { style: { color: "#a9b1bf" } }, "尚无终端输出") : h(NativeScreen, {

@@ -278,7 +278,7 @@ function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef, onNotic
     if (!terminal || !Number.isInteger(cols) || !Number.isInteger(rows) || cols < 2 || rows < 1) return
     if (terminal.cols !== cols || terminal.rows !== rows) terminal.resize(cols, rows)
   }, [cols, rows, screenApiRef])
-  return h('div', { ref: hostRef, 'aria-label': '只读终端画面', role: 'group', style: { height: '100%', width: '100%' } })
+  return h('div', { ref: hostRef, 'aria-label': '只读终端画面', role: 'group', style: { minHeight: '100%', width: '100%' } })
 }
 
 function NativeInventory({ snapshot, sessionId, onRefresh, onOpenSession, observeTerminal, controlTerminal }) {
@@ -433,8 +433,12 @@ function NativeOutput({ state, outputRef, screenApiRef, view, identity }) {
   return h('div', null,
     h('p', { role: 'status' }, state.error ?? (state.phase === 'running' && state.inputPaused
       ? `输入已暂停：${state.inputError ?? '终端写入未确认'}` : phaseText)),
+    // The emulator keeps the Host's confirmed grid; do not cap or clip its
+    // height to a shorter box. Grow with every row and let the page scroll.
+    // Horizontal overflow remains scrollable for a terminal wider than its pane.
     h('div', { ref: outputRef, 'data-native-cli-output': true, 'data-native-cli-render-epoch': state.renderEpoch,
-      style: { background: '#15171c', padding: '6px', height: '40vh', minHeight: '220px', overflow: 'hidden', boxSizing: 'content-box' } },
+      style: { background: '#15171c', padding: '6px', height: 'auto', minHeight: '220px',
+        overflow: 'auto', boxSizing: 'content-box' } },
       !showsScreen
         ? h('span', { style: { color: '#a9b1bf' } }, '尚无终端输出')
         : h(NativeScreen, { key: `${identity}:${state.renderEpoch}`, view, epoch: state.renderEpoch,

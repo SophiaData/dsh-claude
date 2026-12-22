@@ -126,7 +126,7 @@ it('uses a new read-only screen when the Dock switches to another session with t
   await act(async () => root.unmount())
 })
 
-it('rebuilds after a replay gap and puts its visible warning outside the clipped terminal area', async () => {
+it('rebuilds after a replay gap and keeps its visible warning outside the scrollable terminal area', async () => {
   const { view, publish, root } = await mountScreen()
   const output = () => host!.querySelector('[data-native-cli-output]') as HTMLElement
   const rows = () => [...output().querySelectorAll('.xterm-rows>div')].map(row => row.textContent ?? '').join('\n')
@@ -145,7 +145,12 @@ it('rebuilds after a replay gap and puts its visible warning outside the clipped
   expect(warning.textContent).not.toContain('宿主持有')
   expect(output().contains(warning)).toBe(false)
   expect(warning.parentElement).toBe(output().parentElement)
-  expect(getComputedStyle(output()).overflow).toBe('hidden')
+  // Grow to the confirmed 100x28 grid instead of clipping the bottom prompt
+  // rows. No inner height cap: xterm consumes wheel events, so a nested
+  // vertical scroller would strand its bottom rows on short windows.
+  expect(getComputedStyle(output()).overflow).toBe('auto')
+  expect(output().style.height).toBe('auto')
+  expect(output().style.maxHeight).toBe('')
   expect(output().querySelectorAll('.xterm')).toHaveLength(1)
   expect(view.input).not.toHaveBeenCalled()
   await publish({ renderEpoch: 2, append: '\x1b[2J\x1b[HFresh-session-state' })
