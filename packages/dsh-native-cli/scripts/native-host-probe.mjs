@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
 import { Context, Service } from '@deepseek-ai/cordis'
 import { TypertRegistry } from '@deepseek-ai/dsh-typert-registry'
 import TypertGatewayService from '@deepseek-ai/dsh-api-gateway'
@@ -15,8 +16,32 @@ import { NativeTerminalService } from '../src/terminal-service.ts'
 // services and its lifetime; the transport, parser and gateway belong to DSH.
 class AgentDirectory extends Service {
   static inject = []
-  constructor(ctx) { super(ctx, 'agents') }
+  constructor(ctx) { super(ctx, 'agents'); this.store = new Map() }
   get(id) { return this.store.get(id) }
+}
+class RemotePolicy extends Service {
+  static inject = []
+  constructor(ctx) { super(ctx, 'remoteAccess'); this.calls = []; this.allowedKinds = new Set() }
+  decide(request) {
+    this.calls.push(request)
+    return this.allowedKinds.has(request.principal.kind)
+      ? { kind: 'allow' } : { kind: 'deny', reason: 'probe-policy-denies-global' }
+  }
+}
+const ptys = []
+const backend = {
+  spawn() {
+    const emitter = new EventEmitter()
+    const pid = 6100 + ptys.length
+    const pty = Object.assign(emitter, {
+      pid, process: { pid }, kill() {}, write() {}, resize() {},
+      onData(listener) { emitter.on('data', listener); return { dispose() { emitter.off('data', listener) } } },
+      onExit(listener) { emitter.on('exit', listener); return { dispose() { emitter.off('exit', listener) } } },
+    })
+    ptys.push(pty)
+    return pty
+  },
+  async terminate() {},
 }
 const root = new Context()
 let stage = 'composition'
@@ -24,7 +49,16 @@ let service, peer
 try {
   await root.plugin(TypertRegistry)
   await root.plugin(AgentDirectory)
-  service = await root.plugin(NativeTerminalService, {})
+  await root.plugin(RemotePolicy)
+  await root.plugin(NativeTerminalService, { backend, env: { PATH: process.env.PATH ?? '' }, codexPath: process.execPath, graceMs: 100 })
+  service = root.get('nativeTerminals')
+  const policy = root.get('remoteAccess')
+  for (const id of ['session-a', 'session-b']) {
+    root.get('agents').store.set(id, { id, session: { header: { cwd: process.cwd() } } })
+  }
+  const terminalA = (await service.launch({ sessionId: 'session-a', preset: 'codex', cols: 80, rows: 24 })).terminal
+  const terminalB = (await service.launch({ sessionId: 'session-b', preset: 'codex', cols: 80, rows: 24 })).terminal
+  const expectedOwnership = [['session-a', terminalA.id], ['session-b', terminalB.id]]
   const gateway = new TypertGatewayService(root, TypertGatewayService.Config({}))
   const gatewayPeer = new AbortController()
   peer = { principal: { kind: 'owner' }, signal: gatewayPeer.signal }
@@ -36,7 +70,27 @@ try {
   const direct = await directCall('nativeTerminals/list', { args: {} })
   console.info('native host probe: real Gateway returned', direct.ok, direct.ok ? direct.value : direct.error?.code)
   assert.equal(direct.ok, true)
-  assert.deepEqual(direct.value, [])
+  assert.deepEqual(direct.value.map(row => [row.sessionId, row.terminalId]), expectedOwnership)
+  assert.equal(policy.calls.length, 0, 'owner call must not be treated as a non-owner policy lookup')
+  stage = 'invoke-host-unauthorized'
+  const guest = { kind: 'probe-guest', id: 'restricted-peer' }
+  const guestPeer = { principal: guest, signal: new AbortController().signal }
+  const denied = await gateway.invokeRpc('nativeTerminals/list', { args: {} }, new AbortController().signal, guestPeer)
+  console.info('native host probe: real Gateway non-owner without policy', denied.ok, denied.error?.code)
+  assert.equal(denied.ok, false)
+  assert.equal(denied.error?.code, 'remote-access/denied')
+  assert.equal(JSON.stringify(denied).includes(terminalA.id), false)
+  assert.equal(JSON.stringify(denied).includes(terminalB.id), false)
+  assert.equal(policy.calls.length, 1)
+  assert.equal(policy.calls[0].action, 'nativeTerminals/list')
+  assert.deepEqual(policy.calls[0].resources, [{ kind: 'global' }])
+  stage = 'invoke-host-policy-allowed'
+  policy.allowedKinds.add(guest.kind)
+  const allowed = await gateway.invokeRpc('nativeTerminals/list', { args: {} }, new AbortController().signal, guestPeer)
+  assert.equal(allowed.ok, true)
+  assert.deepEqual(allowed.value.map(row => [row.sessionId, row.terminalId]), expectedOwnership)
+  assert.equal(policy.calls.length, 2)
+  console.info('native host probe: policy-authorized global list returns owner-bound non-empty rows; no independent owner-only check')
   const info = nativeClientContribution(z)
   stage = 'client-mount'
   try {
@@ -64,7 +118,7 @@ try {
       const mounted = await browser.get('remote.nativeTerminals').list({})
       console.info('native host probe: real Client.list returned', mounted.ok, mounted.ok ? mounted.value : mounted.error?.code)
       assert.equal(mounted.ok, true)
-      assert.deepEqual(mounted.value, [])
+      assert.deepEqual(mounted.value.map(row => [row.sessionId, row.terminalId]), expectedOwnership)
       await disposeRemote()
     } finally {
       await browser.fiber.dispose()
