@@ -45,7 +45,7 @@ describe('native CLIENT stream lifetime', () => {
     await expect(nativePanelTransport(remote).close({})).rejects.toThrow('终端RPC返回了无效结果')
   })
 
-  it('decodes owner-principal inventory rows with their session identity', () => {
+  it('decodes authorized global inventory rows with their session identity', () => {
     const list = nativeClientContribution(z).descriptors.find(descriptor => descriptor.method === 'list')!
     const row = { id: 'terminal-b', preset: 'codex', cwd: 'C:\\work', cols: 80, rows: 24,
       pid: 4200, status: 'cleaning', exitCode: null, startedAt: '2026-12-22T00:00:00.000Z',

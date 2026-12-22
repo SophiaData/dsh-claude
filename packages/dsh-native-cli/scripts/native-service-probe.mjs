@@ -233,7 +233,7 @@ async function inventoryOwnership() {
     })
     const a = (await h.service.launch(request)).terminal
     const b = (await h.service.launch(second)).terminal
-    // The owner-principal inventory is derived from actual Service ownership.
+    // The authorized global inventory is derived from actual Service ownership.
     // A terminal id alone is insufficient to address a different session.
     assert.deepEqual(h.service.list({}).map(row => [row.sessionId, row.terminalId])
       .sort((left, right) => left[0].localeCompare(right[0])),
@@ -246,7 +246,7 @@ async function inventoryOwnership() {
     assert.deepEqual(h.service.list({}), [{ ...b, terminalId: b.id, sessionId: second.sessionId }])
     assert.equal((await h.service.close({ sessionId: second.sessionId, id: b.id })).exitCode, null)
     assert.deepEqual(h.service.list({}), [])
-    console.info('native service probe: owner-principal inventory maps each terminal only to its owning live session and drops confirmed rows')
+    console.info('native service probe: authorized global inventory maps each terminal to its owning session and drops confirmed rows')
   } finally { await shut().catch(() => {}) }
 }
 
@@ -266,7 +266,7 @@ async function inventoryUnconfirmedOwnership() {
     assert.equal(rows[0].status, 'cleaning')
     assert.equal(rows[0].exitCode, null)
     assert.equal(h.terminations(), 1)
-    console.info('native service probe: owner-principal inventory retains an unconfirmed terminal with its original owner')
+    console.info('native service probe: authorized global inventory retains an unconfirmed terminal with its original owner')
   } finally { await shut().catch(() => {}) }
 }
 
