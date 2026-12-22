@@ -31,8 +31,13 @@ function runNpm(args, cwd, workDir, timeout = 240_000) {
   let commandArgs
   if (windows) {
     command = process.env.ComSpec ?? 'cmd.exe'
-    const quoted = args.map(arg => `"${String(arg).replace(/"/g, '\\"')}"`)
-    commandArgs = ['/d', '/s', '/c', ['npm', ...quoted].join(' ')]
+    // Keep the npm subcommand unquoted: npm.cmd forwards quoted command names
+    // literally on cmd.exe. Only arguments containing shell metacharacters or
+    // whitespace need quotes (for example a temp path).
+    const quoteArg = arg => /[\s"&|<>^]/u.test(String(arg))
+      ? `"${String(arg).replace(/"/g, '\\"')}"`
+      : String(arg)
+    commandArgs = ['/d', '/s', '/c', ['npm', ...args.map(quoteArg)].join(' ')]
   } else {
     command = 'npm'
     commandArgs = args
