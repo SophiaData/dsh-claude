@@ -103,7 +103,9 @@ export async function createNativeCliForSession({ createNative, refreshInventory
     view = createNative(sessionId)
     await view.refresh()
     let state = view.getSnapshot()
-    if (state?.error) return { ok: false, error: state.error }
+    // A read-only refresh failure cannot veto the user's explicit choice. If
+    // it found no live terminal, still ask the Host to launch; its reply (or
+    // its refusal) is authoritative. Existing live terminals are never relaunched.
     if (!livePhases.has(state?.phase)) {
       await view.launch(preset)
       state = view.getSnapshot()

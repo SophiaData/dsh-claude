@@ -14873,10 +14873,6 @@ async function createNativeCliForSession({ createNative, refreshInventory, selec
 		view = createNative(sessionId);
 		await view.refresh();
 		let state = view.getSnapshot();
-		if (state?.error) return {
-			ok: false,
-			error: state.error
-		};
 		if (!livePhases.has(state?.phase)) {
 			await view.launch(preset);
 			state = view.getSnapshot();

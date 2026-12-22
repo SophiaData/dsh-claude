@@ -197,6 +197,20 @@ describe('createNativeCliForSession', () => {
     expect(f.selectPanel).not.toHaveBeenCalled()
   })
 
+  it('still lets the Host answer launch when the preceding read-only refresh failed', async () => {
+    const f = fixture()
+    f.view.refresh.mockImplementation(async () => { f.state.phase = 'failed'; f.state.error = 'list timeout' })
+    f.view.launch.mockImplementation(async () => { f.state.phase = 'running'; f.state.error = null })
+    const result = await createNativeCliForSession({
+      createNative: f.createNative, refreshInventory: f.refreshInventory, selectPanel: f.selectPanel,
+    }, 's-new', 'claude')
+    expect(result).toEqual({ ok: true })
+    expect(f.view.launch).toHaveBeenCalledTimes(1)
+    expect(f.view.launch).toHaveBeenCalledWith('claude')
+    expect(f.selectPanel).toHaveBeenCalledWith('native-cli')
+    expect(f.view.dispose).toHaveBeenCalledTimes(1)
+  })
+
   it('reports a thrown launch error once and still disposes the temporary view', async () => {
     const f = fixture()
     f.view.launch.mockRejectedValueOnce(new Error('network unavailable'))
