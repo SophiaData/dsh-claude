@@ -20,12 +20,13 @@
 - 同一内存探针额外加载实际 `nativeInputControlState`：用真实 Client Remote 的 `list`/`input`、真实 `Gateway.stream` 给固定原行建立租约，确认门面无 launch/resize/close，真实 `input` 只将指定文本写入该合成 PTY 的记录数组一次；释放租约后该终端仍为 `running`。它验证控制核心到真实 Gateway/Client/Service 的接线与输入写入，不启动真实 CLI，也不替代浏览器 UI 验收。
 - 写权限边界另有真实 Gateway 负例：测试策略已允许同一 guest 的 `nativeTerminals/list` 与 `nativeTerminals/stream`，它也已知道真实 terminalId；请求 `nativeTerminals/input` 仍得到 `remote-access/denied`，错误不含终端 ID 或待写文本，合成 PTY 的写入记录保持为空。随后只测试 owner 控制租约写入一次。该结果证明这三个 action 分别授权，观察权限不能推出写入权限；若部署明确再允许非 owner input，服务现有 liveOwner 不按调用者身份拦截，该策略边界仍如上所述。
 - 已有隔离 Windows DSH Web 验收真实启动 Claude、Codex、Agy、读取首屏、清单、只读观察和关闭回收；真实 Claude 运行中，B 的自有终端仍是当前会话不存在但可观察到 A 的实际 TUI，停止/重连不影响原 PID，也可回原会话并显示既有终端。观察区复用 xterm 的只读画面（`disableStdin`、不接 `onData`，隐藏辅助 textarea 不参与 Tab 顺序），观察状态不渲染终端输入控件。
-- **接管输入在本提交的真实浏览器端到端结果未确认**：隔离 Web 加载本提交正式包后，一次真实 Claude 启动（PID 47340）确曾渲染首屏 `Claude Code v2.1.351`，但切到另一会话时标签视口变为 0，流程在进入观察/接管前停止。后续全新 EgoLite 任务多次成功启动真实 Claude、清单显示运行 PID 并启用接管控件，面板经纯 CSS transitions `finish()` 后位于宽1379视口内；然而即使页面 visible/focus、等待21秒、xterm存在28行，行内容持续为空，无法确认首屏或实际文本回声。因而没有实际输入回声、接管中退出后同 PID 存活或该路径真关闭的浏览器证据；这些失败流程没有发送任何 CLI 输入。本项由上述本地核心/React回归、真实 Gateway/Client/Service 内存合成PTY探针与CI覆盖，仍不列为真实浏览器端到端通过；先前启动首屏/只读观察不作为接管输入可用性的证明。该临时包从未安装到用户Desktop。
+- **接管输入已在隔离真实 DSH Web 浏览器完成端到端验证**（仅 owner 测试策略，临时 scratch 正式产物）：在会话 A 的真实终端点击启动 Claude，真实 PID **15420** 运行并显示 `Claude Code v2.1.351` 首屏。切到会话 B（自有终端为“当前会话不存在”）后，共享清单把同一 PID 显示为“其他已归属会话”；点击“只读观察”读到实际 TUI，再点击“接管输入”显示警告并启用输入框。用真实输入控件填入 `takeover-web-333-echo`，点击**“只发送文本（不追加回车）”**后，xterm 实际行出现 `❯ takeover-web-333-echo`（草稿清空，无错误/暂停提示），没有发送 Enter 或模型消息。点击“退出接管，返回只读观察”后输入控件消失、只读画面仍含该回声，进程仍只有 PID 15420；点击“转到所属会话”回到 A，当前行仍是同一 PID，拥有者 xterm 同样保留该回声。最后在该拥有者视图点击“关闭终端进程”，显示“终端已关闭（退出码未确认）”，清单行/观察清空且 PowerShell CIM `claude.exe=0`。测试 EgoLite 任务已关闭，scratch 服务器端口已停止，未安装到主 Desktop。
+- **真实截图时发现的布局限制**：该次实测窗口 `innerWidth≈1446` 时 xterm 内容高度476px，而输出外层裁切容器 `clientHeight=345/scrollHeight=482` 且 `overflow:hidden`；输入回显所在的底部行起初在裁切窗口之外，实拍证据通过脚本将裁切祖先 `scrollTop=137` 才把回显行滚入可见区域。回显在真实 xterm DOM 与真实 PTY 写入确已成立，但不能据此声称普通用户无需滚动即可看到底部提示，也未验证普通滚轮是否能访问该区域；这属于仍待修/核实的可见布局问题，不能从截图视口完整推断整个终端界面都已视觉验收。
 
 ## 不在当前交付
 
 - 清单可在用户显式接管后向其他归属运行中终端发送文本/回车；这不是独占控制，原会话仍可输入。未交付在清单内启动、调整尺寸或关闭其他会话终端、raw 按键直通、命令重放或批量启停；这些管理操作仍须回到原会话。没有独立窗口壳、安装器、发布或自动合并。
-- 真实网页未同时运行两个 live 终端验证当前与其他的两行同屏；未对 Mac/Linux 做真实 PTY 验证；未验证生产 Desktop 安装、真实浏览器中的非 owner 拒绝警示、登录/多轮模型任务、物理窗口切换动效或完整像素级视觉审阅。
-- 历史测试副作用披露保留：早先候选的一个 raw 输入回归曾因行残留误发按键并触发真实模型回复；当前接管路径的真实验收在切到另一会话/取得可确认接管画面阶段停止，没有实际发送 CLI 文本/Enter 或模型消息；接管 UI 交互由模拟传输回归覆盖，输入控制核心另经真实 Gateway/Client 的内存合成 PTY 探针验证。
+- 真实网页未同时运行两个 live 终端验证当前与其他的两行同屏；未对 Mac/Linux 做真实 PTY 验证；未验证生产 Desktop 安装、真实浏览器中的非 owner 拒绝警示、非 owner 实际放行 input、登录/多轮模型任务或物理窗口切换动效。已核对真实控件的截图与回显，但未做完整像素级/响应式视觉审阅，且如上仍有底部行被裁切的布局问题。
+- 历史测试副作用披露保留：早先候选的一个 raw 输入回归曾因行残留误发按键并触发真实模型回复；本次真实浏览器接管验收只发送纯文本标记 `takeover-web-333-echo`，未追加回车、未提交模型消息。真实浏览器 UI 的成功路径（显式接管→只发送文本→真实回声→退出仍同 PID→回原会话→真关闭）已测；输入失败暂停/显式恢复的失败路径仍仅由本地模拟传输核心/React回归覆盖，不是本次真机实测。
 
 [![](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)
