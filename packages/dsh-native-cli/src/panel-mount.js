@@ -122,13 +122,13 @@ export async function apply(ctx) {
     if (!sessionId || typeof sessionId !== 'string') throw new Error('尚未打开真实项目会话')
     const key = idKey(sessionId)
     let state = keyedSessions.get(key)
-    if (!state || state.disposed || state.invalidation.signal.aborted) {
+    if (!state || state.invalidation.signal.aborted) {
       state = createView(sessionId)
       keyedSessions.set(key, state)
     }
     const invalidation = state.invalidation.signal
     return new Proxy(state.view(), { get(target, key, receiver) {
-      if (mountRetired) return () => undefined
+      if (mountRetired) return key === 'subscribe' ? () => () => {} : () => undefined
       const value = Reflect.get(target, key, receiver)
       if (key === 'dispose') return value
       return (...args) => {

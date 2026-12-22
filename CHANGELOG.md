@@ -10,11 +10,6 @@ as `@sophiadata-ai/dsh-claude` and built for the DSH `0.2.1-rc.5` package line.
 
 ## [Unreleased]
 
-### Fixed
-
-- `pnpm release` creates the GitHub release notes through `--notes-file`, so a
-  multi-line commit list no longer breaks `gh release create` on Windows.
-
 ## [0.3.3] - 2026-12-19
 
 ### Fixed
@@ -60,6 +55,23 @@ as `@sophiadata-ai/dsh-claude` and built for the DSH `0.2.1-rc.5` package line.
 - The catalog resolves exact reasoning metadata for the Session's selection
   alone, not for every listed model: a long catalog across many routes spent the
   route's budget on metadata the menu never needed.
+
+## [0.2.5] - 2026-11-17
+
+### Added
+
+- Claude model selection is scoped to the Session preset. A dedicated Claude
+  picker follows the preset/provider rule, reads provider catalogs in parallel
+  under independent time limits, starts each reload empty, and restores the
+  previous selection when a model write is refused.
+- Teammate roster cards and the teammate tab show each subagent's run duration,
+  tool count, last tool, and settlement summary, with the failure reason when
+  settlement did not complete.
+
+### Fixed
+
+- `pnpm release` creates the GitHub release notes through `--notes-file`, so a
+  multi-line commit list no longer breaks `gh release create` on Windows.
 
 ## [0.2.4] - 2026-11-13
 
