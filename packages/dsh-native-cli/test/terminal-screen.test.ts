@@ -5,6 +5,7 @@ import { act } from 'react-dom/test-utils'
 import { afterEach, expect, it, vi } from 'vitest'
 import { NativeCliDock } from '../src/panel.js'
 import { apply as applyPanel } from '../src/panel-mount.js'
+import { nativeInventoryState } from '../src/inventory-core.js'
 
 const tick = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms))
 let host: HTMLDivElement | undefined
@@ -172,8 +173,12 @@ it('keeps a real lease subscribed through StrictMode and collapse during a pendi
     id: 'terminal-real-lease', terminalId: 'terminal-real-lease', status: 'running', exitCode: null, cols: 100, rows: 28,
     preset: 'claude', cwd: 'C:\\work', pid: 4100, startedAt: '2026-12-22T00:00:00.000Z', sessionId: 'session-real-lease',
   }
+  const otherRow = { ...row, id: 'terminal-other', terminalId: 'terminal-other', sessionId: 'session-other',
+    preset: 'codex', cwd: 'C:\\other-work', pid: 4200 }
+  let launchAccepted = false
   const service = {
-    list: vi.fn(async () => ({ ok: true, value: [] })),
+    list: vi.fn(async (request: { sessionId?: string } = {}) => ({ ok: true, value: request.sessionId ? []
+      : [otherRow, ...(launchAccepted ? [row] : [])] })),
     launch: vi.fn(() => new Promise(resolve => { resolveLaunch = resolve })),
     input: vi.fn(async () => ({ ok: false, error: { message: 'write rejected by Host' } })), resize: vi.fn(async () => ({ ok: true, value: undefined })),
     close: vi.fn(async () => ({ ok: true, value: { exitCode: 0 } })), stream: vi.fn(() => handle),
@@ -211,6 +216,9 @@ it('keeps a real lease subscribed through StrictMode and collapse during a pendi
   expect(launch).toBeTruthy()
   await act(async () => { launch.dispatchEvent(new MouseEvent('click', { bubbles: true })); await tick(30) })
   expect(service.launch).toHaveBeenCalledTimes(1)
+  await vi.waitFor(() => expect(host!.querySelector('[data-native-cli-inventory-row="terminal-other"]')?.textContent)
+    .toContain('Codex · PID 4200 · 运行中 · 100 × 28 · 其他已归属会话'), { timeout: 2500 })
+  expect(host.querySelector('[data-native-cli-inventory-current="true"]')).toBeNull()
   // Collapsing only hides the body. It must not dispose the controller while
   // the launch RPC is still pending, which would make late-launch cleanup
   // close the newly created native CLI even though the user just folded it.
@@ -220,6 +228,8 @@ it('keeps a real lease subscribed through StrictMode and collapse during a pendi
   expect(host.querySelector('input[aria-label="发送到原生 CLI"]')).toBeNull()
   expect(service.close).not.toHaveBeenCalled()
   expect(service.stream).not.toHaveBeenCalled()
+  expect(host.querySelector('[data-native-cli-inventory]')).toBeNull()
+  launchAccepted = true
   await act(async () => {
     resolveLaunch({ ok: true, value: { sessionId: 'session-real-lease', terminal: { ...row } } })
     await tick(40)
@@ -237,6 +247,9 @@ it('keeps a real lease subscribed through StrictMode and collapse during a pendi
   const rows = () => [...host!.querySelectorAll('[data-native-cli-output] .xterm-rows>div')].map(el => el.textContent ?? '').join('\n')
   await vi.waitFor(() => expect(rows()).toContain('After-Strict-replay'), { timeout: 2500 })
   expect(host.querySelector('[data-native-cli-panel] [role=status]')?.textContent).toBe('原生终端运行中')
+  await vi.waitFor(() => expect(host!.querySelector('[data-native-cli-inventory-current="true"]')?.textContent)
+    .toContain('Claude · PID 4100 · 运行中 · 100 × 28 · 当前会话'), { timeout: 2500 })
+  expect(host.querySelectorAll('[data-native-cli-inventory-row]')).toHaveLength(2)
   expect(service.stream).toHaveBeenCalledTimes(1)
   expect(service.close).not.toHaveBeenCalled()
   // Force the explicit input path to fail, then fold the same tab. Pause is
@@ -276,4 +289,46 @@ it('keeps a real lease subscribed through StrictMode and collapse during a pendi
   expect(host.querySelector('[data-native-cli-panel] [role=status]')?.textContent).toBe('未启动')
   expect(service.close).not.toHaveBeenCalled()
   await act(async () => root.unmount())
+})
+
+it('shows a read-only shared inventory with denied and successful refresh isolated from terminal controls', async () => {
+  const snapshot = { phase: 'idle', text: '', renderEpoch: 1, outputRevision: 0, cols: 100, rows: 28,
+    error: null, inputPaused: false, inputError: null, resizeError: null, exitCode: null }
+  const view = { getSnapshot: () => snapshot, subscribe: () => () => {}, launch: vi.fn(), input: vi.fn(), resize: vi.fn(), close: vi.fn(), dispose: vi.fn() }
+  const other = { id: 'terminal-other', terminalId: 'terminal-other', sessionId: 'session-other', preset: 'codex',
+    cwd: 'C:\\other', pid: 4200, cols: 80, rows: 24, status: 'exited', exitCode: 7, startedAt: '2026-12-22T00:00:00.000Z' }
+  const own = { ...other, id: 'terminal-own', terminalId: 'terminal-own', sessionId: 's', preset: 'claude', cwd: 'C:\\own',
+    pid: 4100, cols: 100, rows: 28, status: 'running', exitCode: null }
+  const list = vi.fn().mockRejectedValueOnce(new Error('remote access: denied')).mockResolvedValueOnce([own, other])
+  const inventory = nativeInventoryState({ list })
+  host = document.createElement('div')
+  document.body.appendChild(host)
+  const root = createRoot(host)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  await act(async () => {
+    root.render(React.createElement(React.StrictMode, null,
+      React.createElement(NativeCliDock, { sessionId: 's', parentView: view, initialOpen: true, inventory })))
+    await tick(30)
+  })
+  await vi.waitFor(() => expect(host!.querySelector('[data-native-cli-inventory-error]')?.textContent)
+    .toContain('终端清单暂不可用：remote access: denied'), { timeout: 2500 })
+  expect(host.querySelector('[data-native-cli-inventory]')?.getAttribute('aria-label')).toBe('共享终端清单（只读）')
+  expect([...host.querySelectorAll('[data-native-cli-panel] button')].some(button => button.textContent === 'Claude')).toBe(true)
+  expect(list.mock.calls.every(call => JSON.stringify(call) === '[{}]')).toBe(true)
+  expect(view.launch).not.toHaveBeenCalled()
+  await act(async () => {
+    (host!.querySelector('[data-native-cli-inventory-refresh]') as HTMLButtonElement).click()
+    await tick(30)
+  })
+  await vi.waitFor(() => expect(host!.querySelectorAll('[data-native-cli-inventory-row]')).toHaveLength(2), { timeout: 2500 })
+  expect(host.querySelector('[data-native-cli-inventory-current="true"]')?.textContent)
+    .toContain('Claude · PID 4100 · 运行中 · 100 × 28 · 当前会话')
+  expect(host.querySelector('[data-native-cli-inventory-current="false"]')?.textContent)
+    .toContain('Codex · PID 4200 · 已退出（退出码 7） · 80 × 24 · 其他已归属会话')
+  expect(host.querySelector('[data-native-cli-inventory-error]')).toBeNull()
+  expect(host.querySelector('[data-native-cli-inventory]')?.querySelectorAll('button')).toHaveLength(1)
+  expect(list.mock.calls.every(call => JSON.stringify(call) === '[{}]')).toBe(true)
+  for (const action of [view.launch, view.input, view.resize, view.close, view.dispose]) expect(action).not.toHaveBeenCalled()
+  await act(async () => root.unmount())
+  inventory.dispose()
 })

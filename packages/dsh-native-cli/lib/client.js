@@ -13791,7 +13791,7 @@ function useTerminalView(view) {
 	return react.default.useSyncExternalStore(view ? view.subscribe : noSubscribe, view ? view.getSnapshot : noSnapshot);
 }
 /** Mounting the panel is opt-in; it never runs a CLI on conversation open. */
-function NativeCliDock({ sessionId, createNative, parentView, initialOpen = false }) {
+function NativeCliDock({ sessionId, createNative, parentView, initialOpen = false, inventory }) {
 	const [open, setOpen] = react.default.useState(initialOpen);
 	const [ownedView, setOwnedView] = react.default.useState(null);
 	const [draft, setDraft] = react.default.useState("");
@@ -13803,6 +13803,7 @@ function NativeCliDock({ sessionId, createNative, parentView, initialOpen = fals
 	const screenApiRef = react.default.useRef(null);
 	const view = parentView ?? ownedView;
 	const state = useTerminalView(view);
+	const inventoryState = react.default.useSyncExternalStore(inventory ? inventory.subscribe : noSubscribe, inventory ? inventory.getSnapshot : noSnapshot);
 	react.default.useEffect(() => {
 		if (!createNative || parentView || !open || !sessionId) return;
 		const panel = createNative(sessionId);
@@ -13817,6 +13818,15 @@ function NativeCliDock({ sessionId, createNative, parentView, initialOpen = fals
 		sessionId,
 		createNative,
 		parentView
+	]);
+	react.default.useEffect(() => {
+		if (!open || !inventory) return;
+		inventory.refresh();
+	}, [
+		open,
+		inventory,
+		sessionId,
+		state?.phase
 	]);
 	const fitTerminal = () => {
 		const node = outputRef.current;
@@ -13844,7 +13854,7 @@ function NativeCliDock({ sessionId, createNative, parentView, initialOpen = fals
 		type: "button",
 		disabled: !view || !sessionId,
 		onClick: () => {
-			view?.launch(p.id);
+			Promise.resolve(view?.launch(p.id)).then(() => inventory?.refresh(), () => inventory?.refresh());
 		}
 	}, p.name)), h("button", {
 		type: "button",
@@ -13902,7 +13912,7 @@ function NativeCliDock({ sessionId, createNative, parentView, initialOpen = fals
 		type: "button",
 		disabled: !view,
 		onClick: () => {
-			view?.close();
+			Promise.resolve(view?.close()).then(() => inventory?.refresh(), () => inventory?.refresh());
 		}
 	}, "关闭终端进程"), state?.phase === "running" && state.inputPaused && h("div", {
 		"data-native-cli-input-paused": true,
@@ -13932,11 +13942,17 @@ function NativeCliDock({ sessionId, createNative, parentView, initialOpen = fals
 		screenApiRef,
 		view,
 		identity: sessionId ?? ""
+	}), inventory && h(NativeInventory, {
+		snapshot: inventoryState,
+		sessionId,
+		onRefresh: () => {
+			inventory.refresh();
+		}
 	})));
 }
 /** An independent right-side tab, not the existing shell terminal or Chat. */
 const NATIVE_PAGE_ID = "native-cli.terminal";
-function NativeTerminalTab({ sessionId, createNative }) {
+function NativeTerminalTab({ sessionId, createNative, inventory }) {
 	const [owned, setOwned] = react.default.useState(null);
 	react.default.useEffect(() => {
 		if (!createNative || !sessionId) return;
@@ -13959,7 +13975,8 @@ function NativeTerminalTab({ sessionId, createNative }) {
 	}, view && h(NativeCliDock, {
 		sessionId,
 		parentView: view,
-		initialOpen: true
+		initialOpen: true,
+		inventory
 	}));
 }
 let xtermStyleInstalled = false;
@@ -14109,6 +14126,50 @@ function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef, onNotic
 			width: "100%"
 		}
 	});
+}
+function NativeInventory({ snapshot, sessionId, onRefresh }) {
+	const rows = snapshot?.rows ?? [];
+	return h("section", {
+		"data-native-cli-inventory": true,
+		"aria-label": "共享终端清单（只读）",
+		"aria-busy": snapshot?.loading ? "true" : "false",
+		style: {
+			marginTop: "12px",
+			whiteSpace: "normal"
+		}
+	}, h("h3", { style: {
+		fontSize: "small",
+		margin: "0 0 4px"
+	} }, `共享终端清单（只读） · ${rows.length}`), h("button", {
+		type: "button",
+		"data-native-cli-inventory-refresh": true,
+		disabled: !!snapshot?.loading,
+		onClick: onRefresh
+	}, snapshot?.loading ? "正在刷新…" : "刷新终端清单"), snapshot?.error && h("p", {
+		"data-native-cli-inventory-error": true,
+		role: "status",
+		style: { color: "#8a5a00" }
+	}, snapshot.loaded ? `本次刷新失败，以下为上次结果：${snapshot.error}` : `终端清单暂不可用：${snapshot.error}`), snapshot?.loading && !snapshot.loaded && h("p", null, "正在读取宿主终端清单…"), snapshot?.loaded && !rows.length && !snapshot.loading && h("p", { "data-native-cli-inventory-empty": true }, "宿主当前没有已归属的原生终端。"), rows.length > 0 && h("ul", {
+		"data-native-cli-inventory-rows": true,
+		style: {
+			paddingLeft: "18px",
+			margin: "6px 0"
+		}
+	}, rows.map((row) => {
+		const current = row.sessionId === sessionId;
+		const status = {
+			running: "运行中",
+			exited: "已退出",
+			cleaning: "清理中"
+		}[row.status] ?? row.status;
+		const exit = row.status === "exited" ? `（退出码 ${row.exitCode ?? "未确认"}）` : "";
+		const preset = presets.find((p) => p.id === row.preset)?.name ?? row.preset;
+		return h("li", {
+			key: row.terminalId,
+			"data-native-cli-inventory-row": row.terminalId,
+			"data-native-cli-inventory-current": current ? "true" : "false"
+		}, `${preset} · PID ${row.pid} · ${status}${exit} · ${row.cols} × ${row.rows} · ${current ? "当前会话" : "其他已归属会话"}`, h("div", null, h("small", null, row.cwd)));
+	})));
 }
 function NativeOutput({ state, outputRef, screenApiRef, view, identity }) {
 	const [notice, setNotice] = react.default.useState("");
@@ -28123,6 +28184,91 @@ function nativePanelTransport(remote) {
 	};
 }
 //#endregion
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/src/inventory-core.js
+/** Read-only, host-wide terminal inventory. It has no control methods. */
+function nativeInventoryState({ list }) {
+	if (typeof list !== "function") throw new TypeError("终端清单缺少读取函数");
+	let disposed = false;
+	let inflight = null;
+	const listeners = /* @__PURE__ */ new Set();
+	let snapshot = Object.freeze({
+		rows: Object.freeze([]),
+		loaded: false,
+		loading: false,
+		error: null,
+		revision: 0
+	});
+	const publish = (patch) => {
+		const rows = patch.rows ?? snapshot.rows;
+		const nextRows = patch.rows ? Object.freeze([...patch.rows]) : rows;
+		snapshot = Object.freeze({
+			...snapshot,
+			...patch,
+			rows: nextRows,
+			revision: snapshot.revision + 1
+		});
+		for (const listener of [...listeners]) try {
+			listener();
+		} catch (error) {
+			console.error("共享终端清单订阅者更新失败", error);
+		}
+	};
+	return {
+		getSnapshot: () => snapshot,
+		subscribe(listener) {
+			if (disposed || typeof listener !== "function") return () => {};
+			listeners.add(listener);
+			return () => {
+				listeners.delete(listener);
+			};
+		},
+		refresh() {
+			if (disposed) return Promise.resolve(false);
+			if (inflight) return inflight;
+			publish({
+				loading: true,
+				error: null
+			});
+			const request = (async () => {
+				await Promise.resolve();
+				if (disposed) return false;
+				try {
+					const rows = await list({});
+					if (disposed) return false;
+					if (!Array.isArray(rows) || rows.some((row) => !row || typeof row !== "object" || typeof row.sessionId !== "string" || !row.sessionId || typeof row.terminalId !== "string" || row.terminalId !== row.id)) throw new TypeError("终端清单响应无效");
+					const copy = rows.map((row) => Object.freeze({ ...row }));
+					inflight = null;
+					if (disposed) return false;
+					publish({
+						rows: copy,
+						loaded: true,
+						loading: false,
+						error: null
+					});
+					return true;
+				} catch (error) {
+					inflight = null;
+					if (disposed) return false;
+					const message = (error instanceof Error ? error.message : String(error)).slice(0, 400);
+					publish({
+						loading: false,
+						error: message || "终端清单读取失败"
+					});
+					return false;
+				}
+			})();
+			inflight = request;
+			return request;
+		},
+		dispose() {
+			if (disposed) return;
+			disposed = true;
+			inflight = null;
+			listeners.clear();
+		}
+	};
+}
+//#endregion
 //#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/src/panel-mount.js
 /** Client UI assembly for the existing sidebar. No new shell or terminal API. */
 const inject = [
@@ -28226,6 +28372,8 @@ async function apply(ctx) {
 		const service = ctx.get("remote.nativeTerminals");
 		if (!service) throw new Error("原生终端Remote命名空间不可用");
 		transport = nativePanelTransport(service);
+		const inventory = nativeInventoryState({ list: (request) => transport.list(request) });
+		disposers.push(ctx.effect(() => () => inventory.dispose(), "native-cli: release inventory"));
 		disposers.push(ctx.slots.inject("sidebar.right.pane.tab", () => ctx.slots.register({
 			name: "sidebar.right.pane.tab",
 			key: pageId,
@@ -28233,7 +28381,8 @@ async function apply(ctx) {
 		}, (props) => react.default.createElement(NativeTerminalTab, {
 			...props,
 			sessionId: props.nativeSessionId,
-			createNative
+			createNative,
+			inventory
 		}))));
 		disposers.push(ctx.slots.inject("sidebar.right.pane.tab.title", () => ctx.slots.register({
 			name: "sidebar.right.pane.tab.title",

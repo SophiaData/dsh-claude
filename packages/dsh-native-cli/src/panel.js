@@ -18,7 +18,7 @@ function useTerminalView(view) {
 }
 
 /** Mounting the panel is opt-in; it never runs a CLI on conversation open. */
-export function NativeCliDock({ sessionId, createNative, parentView, initialOpen = false }) {
+export function NativeCliDock({ sessionId, createNative, parentView, initialOpen = false, inventory }) {
   const [open, setOpen] = React.useState(initialOpen)
   const [ownedView, setOwnedView] = React.useState(null)
   const [draft, setDraft] = React.useState('')
@@ -30,6 +30,10 @@ export function NativeCliDock({ sessionId, createNative, parentView, initialOpen
   const screenApiRef = React.useRef(null)
   const view = parentView ?? ownedView
   const state = useTerminalView(view)
+  const inventoryState = React.useSyncExternalStore(
+    inventory ? inventory.subscribe : noSubscribe,
+    inventory ? inventory.getSnapshot : noSnapshot,
+  )
   React.useEffect(() => {
     if (!createNative || parentView || !open || !sessionId) return
     const panel = createNative(sessionId)
@@ -40,6 +44,12 @@ export function NativeCliDock({ sessionId, createNative, parentView, initialOpen
       panel.dispose()
     }
   }, [open, sessionId, createNative, parentView])
+  React.useEffect(() => {
+    if (!open || !inventory) return
+    // Opening or a visible own-terminal phase change may alter Host inventory.
+    // Output revisions do not: this query is never driven by terminal bytes.
+    void inventory.refresh()
+  }, [open, inventory, sessionId, state?.phase])
   const fitTerminal = () => {
     // Resolve the live screen and view at click time. Folding the panel can
     // dispose an xterm instance while the Host process remains running.
@@ -63,7 +73,7 @@ export function NativeCliDock({ sessionId, createNative, parentView, initialOpen
       !sessionId && h('p', null, '打开一个项目会话后可使用终端。'),
       presets.map(p => h('button', {
         key: p.id, type: 'button', disabled: !view || !sessionId,
-        onClick: () => { void view?.launch(p.id) },
+        onClick: () => { void Promise.resolve(view?.launch(p.id)).then(() => inventory?.refresh(), () => inventory?.refresh()) },
       }, p.name)),
       h('button', {
         type: 'button', 'aria-pressed': rawMode, 'data-native-cli-keymode': rawMode ? 'raw' : 'line',
@@ -107,7 +117,7 @@ export function NativeCliDock({ sessionId, createNative, parentView, initialOpen
           }
         },
       }),
-      h('button', { type: 'button', disabled: !view, onClick: () => { void view?.close() } }, '关闭终端进程'),
+      h('button', { type: 'button', disabled: !view, onClick: () => { void Promise.resolve(view?.close()).then(() => inventory?.refresh(), () => inventory?.refresh()) } }, '关闭终端进程'),
       state?.phase === 'running' && state.inputPaused && h('div', { 'data-native-cli-input-paused': true, role: 'alert' },
         h('span', null, '终端仍在运行，输入已暂停；先确认它仍可接收按键。'),
         h('button', {
@@ -125,13 +135,14 @@ export function NativeCliDock({ sessionId, createNative, parentView, initialOpen
       state?.resizeError && h('small', { 'data-native-cli-resize-error': true, role: 'alert' }, `终端尺寸调整未确认：${state.resizeError}`),
       h(NativeOutput, { key: `${sessionId ?? ''}:${state?.renderEpoch ?? 'none'}:${viewKey(view)}`,
         state, outputRef, screenApiRef, view, identity: sessionId ?? '' }),
+      inventory && h(NativeInventory, { snapshot: inventoryState, sessionId, onRefresh: () => { void inventory.refresh() } }),
     ),
   )
 }
 
 /** An independent right-side tab, not the existing shell terminal or Chat. */
 export const NATIVE_PAGE_ID = 'native-cli.terminal'
-export function NativeTerminalTab({ sessionId, createNative }) {
+export function NativeTerminalTab({ sessionId, createNative, inventory }) {
   const [owned, setOwned] = React.useState(null)
   React.useEffect(() => {
     if (!createNative || !sessionId) return
@@ -148,7 +159,7 @@ export function NativeTerminalTab({ sessionId, createNative }) {
   }, [sessionId, createNative])
   const view = owned && owned.sessionId === sessionId && owned.createNative === createNative ? owned.lease : null
   return h('div', { 'data-native-cli-page': true, style: { padding: 12 } },
-    view && h(NativeCliDock, { sessionId, parentView: view, initialOpen: true }))
+    view && h(NativeCliDock, { sessionId, parentView: view, initialOpen: true, inventory }))
 }
 
 let xtermStyleInstalled = false
@@ -252,6 +263,31 @@ function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef, onNotic
     if (terminal.cols !== cols || terminal.rows !== rows) terminal.resize(cols, rows)
   }, [cols, rows, screenApiRef])
   return h('div', { ref: hostRef, 'aria-label': '只读终端画面', role: 'group', style: { height: '100%', width: '100%' } })
+}
+
+function NativeInventory({ snapshot, sessionId, onRefresh }) {
+  const rows = snapshot?.rows ?? []
+  return h('section', { 'data-native-cli-inventory': true, 'aria-label': '共享终端清单（只读）',
+    'aria-busy': snapshot?.loading ? 'true' : 'false', style: { marginTop: '12px', whiteSpace: 'normal' } },
+    h('h3', { style: { fontSize: 'small', margin: '0 0 4px' } }, `共享终端清单（只读） · ${rows.length}`),
+    h('button', { type: 'button', 'data-native-cli-inventory-refresh': true, disabled: !!snapshot?.loading,
+      onClick: onRefresh }, snapshot?.loading ? '正在刷新…' : '刷新终端清单'),
+    snapshot?.error && h('p', { 'data-native-cli-inventory-error': true, role: 'status', style: { color: '#8a5a00' } },
+      snapshot.loaded ? `本次刷新失败，以下为上次结果：${snapshot.error}` : `终端清单暂不可用：${snapshot.error}`),
+    snapshot?.loading && !snapshot.loaded && h('p', null, '正在读取宿主终端清单…'),
+    snapshot?.loaded && !rows.length && !snapshot.loading && h('p', { 'data-native-cli-inventory-empty': true }, '宿主当前没有已归属的原生终端。'),
+    rows.length > 0 && h('ul', { 'data-native-cli-inventory-rows': true, style: { paddingLeft: '18px', margin: '6px 0' } },
+      rows.map(row => {
+        const current = row.sessionId === sessionId
+        const status = ({ running: '运行中', exited: '已退出', cleaning: '清理中' })[row.status] ?? row.status
+        const exit = row.status === 'exited' ? `（退出码 ${row.exitCode ?? '未确认'}）` : ''
+        const preset = presets.find(p => p.id === row.preset)?.name ?? row.preset
+        return h('li', { key: row.terminalId, 'data-native-cli-inventory-row': row.terminalId,
+          'data-native-cli-inventory-current': current ? 'true' : 'false' },
+          `${preset} · PID ${row.pid} · ${status}${exit} · ${row.cols} × ${row.rows} · ${current ? '当前会话' : '其他已归属会话'}`,
+          h('div', null, h('small', null, row.cwd)))
+      })),
+  )
 }
 
 function NativeOutput({ state, outputRef, screenApiRef, view, identity }) {

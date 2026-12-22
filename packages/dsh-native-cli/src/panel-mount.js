@@ -3,6 +3,7 @@ import React from 'react'
 import { presets, nativePanelState } from './panel-core.js'
 import { NATIVE_PAGE_ID, NativeCliDock, NativeTerminalTab } from './panel.js'
 import { nativeClientContribution, nativePanelTransport } from './client-remote.js'
+import { nativeInventoryState } from './inventory-core.js'
 
 // Injected by the official Client Cordis composition. browser-entry.js only
 // defines the loopback transport for an authenticated disposable preview.
@@ -90,6 +91,8 @@ export async function apply(ctx) {
     const service = ctx.get('remote.nativeTerminals')
     if (!service) throw new Error('原生终端Remote命名空间不可用')
     transport = nativePanelTransport(service)
+    const inventory = nativeInventoryState({ list: request => transport.list(request) })
+    disposers.push(ctx.effect(() => () => inventory.dispose(), 'native-cli: release inventory'))
     disposers.push(ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
       name: 'sidebar.right.pane.tab', key: pageId,
       // A real session-scoped inject receives the rendered Session ID.
@@ -100,6 +103,7 @@ export async function apply(ctx) {
       ...props,
       sessionId: props.nativeSessionId,
       createNative,
+      inventory,
     }))))
     disposers.push(ctx.slots.inject('sidebar.right.pane.tab.title', () => ctx.slots.register({
       name: 'sidebar.right.pane.tab.title', key: pageId,
