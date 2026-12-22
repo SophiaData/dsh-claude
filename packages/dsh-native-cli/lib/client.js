@@ -14727,9 +14727,10 @@ function NativeMainWorkspaceIcon({ size = 16 }) {
 }
 /**
 * Global main panels are root-scoped, so the host supplies no sessionId prop.
-* Bind explicitly to a real session from the public session list. The selected
-* session is the only one launched here; switching attaches its existing
-* owner lease without touching any other session's terminal.
+* Bind to the Workspace's main-view session from the public session list;
+* the dropdown can override it without changing the host's conversation.
+* Only the bound session is refreshed and launched here; changing the binding
+* attaches its owner lease without touching any other session's terminal.
 */
 function NativeMainWorkspace({ useSessions, createNative }) {
 	react.default.useEffect(() => {
@@ -14741,7 +14742,8 @@ function NativeMainWorkspace({ useSessions, createNative }) {
 	react.default.useEffect(() => {
 		if (chosen !== null && !ids.includes(chosen)) setChosen(null);
 	}, [chosen, ids]);
-	const sessionId = chosen !== null && ids.includes(chosen) ? chosen : ids[0] ?? null;
+	const current = ids.find((id) => (sessions?.byId?.[id]?.retainedBy?.mainView ?? 0) > 0) ?? null;
+	const sessionId = chosen !== null && ids.includes(chosen) ? chosen : current ?? ids[0] ?? null;
 	const label = (id) => sessions?.byId?.[id]?.displayTitle || sessions?.byId?.[id]?.title || "未命名会话";
 	return h("main", {
 		className: "dsh-nm",

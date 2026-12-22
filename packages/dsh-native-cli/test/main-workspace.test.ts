@@ -28,8 +28,8 @@ function idleView() {
 const sessions = {
   ids: ['session-a', 'session-b'],
   byId: {
-    'session-a': { id: 'session-a', displayTitle: '终端布局实验', title: '终端布局实验' },
-    'session-b': { id: 'session-b', displayTitle: '发布检查', title: '发布检查' },
+    'session-a': { id: 'session-a', displayTitle: '终端布局实验', title: '终端布局实验', retainedBy: { mainView: 1 } },
+    'session-b': { id: 'session-b', displayTitle: '发布检查', title: '发布检查', retainedBy: { recentViews: 1 } },
   },
 }
 
@@ -103,6 +103,38 @@ describe('main-canvas terminal', () => {
     expect(views['session-b']!.refresh).toHaveBeenCalledTimes(1)
     expect(views['session-b']!.launch).not.toHaveBeenCalled()
     expect(views['session-b']!.input).not.toHaveBeenCalled()
+    await act(async () => root.unmount())
+  })
+
+  it('binds the real mainView-retained session by default instead of trusting list order', async () => {
+    const viewList: Record<string, ReturnType<typeof idleView>> = {
+      'session-a': idleView(), 'session-b': idleView(), 'session-c': idleView(),
+    }
+    const createNative = vi.fn((id: string) => viewList[id])
+    const snapshot = {
+      ids: ['session-a', 'session-b', 'session-c'],
+      byId: {
+        'session-a': { id: 'session-a', displayTitle: '最近浏览', retainedBy: { recentViews: 1 } },
+        'session-b': { id: 'session-b', displayTitle: '正在继续的会话', retainedBy: { recentViews: 1, mainView: 1 } },
+        'session-c': { id: 'session-c', displayTitle: '另一个会话', retainedBy: {} },
+      },
+    }
+    const useSessions = (selector: (state: typeof snapshot) => unknown) => selector(snapshot)
+    host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    await act(async () => {
+      root.render(React.createElement(NativeMainWorkspace, { useSessions, createNative }))
+      await tick(25)
+    })
+    const select = host.querySelector('select[aria-label="选择终端关联的会话"]') as HTMLSelectElement
+    expect(select.value).toBe('session-b')
+    expect(createNative.mock.calls).toEqual([['session-b']])
+    expect(viewList['session-b']!.refresh).toHaveBeenCalledTimes(1)
+    expect(viewList['session-a']!.refresh).not.toHaveBeenCalled()
+    expect(viewList['session-c']!.refresh).not.toHaveBeenCalled()
+    for (const v of Object.values(viewList)) expect(v.launch).not.toHaveBeenCalled()
     await act(async () => root.unmount())
   })
 
