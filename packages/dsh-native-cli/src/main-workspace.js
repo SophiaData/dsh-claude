@@ -69,6 +69,6 @@ export function NativeMainWorkspace({ useSessions, createNative }) {
           h('strong', null, '先打开一个项目会话'),
           h('p', null, '原生终端需要关联到一个真实会话。请在左侧新建或打开会话，然后回到「原生 CLI」启动终端。'))),
     h('footer', { className: 'dsh-nm-foot' },
-      h('span', { className: 'nm-hints' }, h('kbd', null, 'Enter'), ' 发送 · ', h('kbd', null, 'Ctrl+Enter'), ' 换行 · ', h('kbd', null, 'Ctrl+Shift+Backspace'), ' 退出直传'),
+      h('span', { className: 'nm-hints' }, h('kbd', null, 'Enter'), ' 发送 · ', h('kbd', null, 'Ctrl+Shift+Backspace'), ' 退出直传'),
       h('span', null, '输入仅发送到所选会话的原生终端 · 进程由宿主管理')))
 }

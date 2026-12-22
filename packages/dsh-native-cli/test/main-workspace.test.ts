@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { NativeMainWorkspace, NATIVE_MAIN_PANEL_ID } from '../src/main-workspace.js'
+import { NATIVE_SESSION_CLI_OPTION_ID } from '../src/new-session-cli.js'
 import { apply as applyPanel } from '../src/panel-mount.js'
 
 const tick = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms))
@@ -52,6 +53,10 @@ describe('main-canvas terminal', () => {
     const entry = registrations.filter(entry => entry.options.name === 'sidebar.panellist')
     expect(main).toHaveLength(1)
     expect(main[0]!.options).toEqual({ name: 'main', key: NATIVE_MAIN_PANEL_ID })
+    const heroOptions = registrations.filter(entry => entry.options.name === 'conversation.hero.options')
+    expect(heroOptions).toHaveLength(1)
+    expect(heroOptions[0]!.options).toEqual({ name: 'conversation.hero.options', id: NATIVE_SESSION_CLI_OPTION_ID, order: 30 })
+    expect(heroOptions[0]!.component).toBeTypeOf('function')
     expect(entry).toHaveLength(1)
     expect(entry[0]!.options).toMatchObject({ name: 'sidebar.panellist', id: NATIVE_MAIN_PANEL_ID, order: 30, label: '原生 CLI' })
     expect(entry[0]!.component).toBeTypeOf('function')
@@ -87,6 +92,8 @@ describe('main-canvas terminal', () => {
     expect(host.querySelector('[data-native-cli-surface]')?.getAttribute('data-native-cli-phase')).toBe('idle')
     expect(host.querySelector('[data-native-cli-output]')?.textContent).toContain('尚无终端输出')
     expect(host.querySelector('[data-native-cli-output] .xterm')).toBeNull() // no emulator or launch before output
+    expect(host.querySelector('.dsh-nm-foot')?.textContent).toContain('Enter 发送')
+    expect(host.querySelector('.dsh-nm-foot')?.textContent).not.toContain('Ctrl+Enter') // not yet verified as a multiline key for real CLIs
     for (const action of [views['session-a']!.launch, views['session-a']!.input, views['session-a']!.resize, views['session-a']!.close, views['session-b']!.launch]) expect(action).not.toHaveBeenCalled()
     const claude = host.querySelector('[data-native-cli-preset="claude"]') as HTMLButtonElement
     expect(claude.textContent).toBe('Claude')

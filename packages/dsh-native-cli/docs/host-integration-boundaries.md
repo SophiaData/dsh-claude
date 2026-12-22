@@ -7,13 +7,14 @@
 | 宿主公开面 | 实际契约 | 本包如何使用 |
 | --- | --- | --- |
 | `slots.register` 的 root-scoped `main` keyed slot、`sidebar.panellist` 与 `ctx.layout.selectPanel` | `dsh-client-ui-layout` 文档与运行时 Slots 明确：所有全局面板占 `main`；`conversation` 保留给内置会话；同一字符串 id 配置 `sidebar.panellist` 图标与标签后，左侧栏按钮会选中对应 `main` 面板。 | 注册 `native-cli` 全局工作区与同名侧栏入口“原生 CLI”；不替换 `conversation`、不遮蔽任何已有面板，也不编辑侧栏 DOM。终端可直接占满中央主画布。全局面板是 root-scoped，没有 sessionId owner prop；主组件读取公开 `useSessions` 行的 `retainedBy.mainView` 标记来绑定 Workspace 当前主视图会话，也可以从下拉框临时覆盖关联目标而不改宿主会话。选择未存活的持久会话时 Host 会拒绝，界面原样报错，不暗中改用其他会话。 |
+| `slots.register` 的 `conversation.hero.options`（新会话空白页） | `dsh-client-ui-conversation` 的 Hero 在真实空白会话时渲染右侧紧凑选项列表；传入 `sessionId` 与 `useSessions`。这是官方为“新会话选项”保留的位置，已有执行环境和 worktree 控件使用它。 | 默认“不创建”；下拉可选 Claude、Codex 或 Agy。只有用户在新建会话页明确选定后才为该精确 `sessionId` 调原生 `launch`，成功进入中央 `main` 工作区；不会因挂载、首条消息或打开其他会话自动启动。若该会话已有终端，清单只显示“Claude · 运行中 →”之类实况和打开按钮，不重复 launch；非空白会话不渲染。选定后的 Host 进程不属于这个临时 UI 视图，视图释放不关闭终端。侧栏“原生 CLI”是回到已有工作区的快捷方式，不是创建入口。 |
 | `slots.register` 的 `sidebar.right.pane.tab` | 右侧栏每个标签的 session-scoped 内容，携带 `nativeSessionId`；tab 标题在 `.title` 槽注册。 | 注册实验性的原生 CLI 标签，按传入的真实会话创建控制器；租约属于标签，不属于单次折叠。 |
 | `sidebarRightTabs.register` / `sidebarRight.openTab` | 标签类型注册表；已注册 kind 可被右侧栏指南打开，页面显示由右侧栏控制器负责。 | 用 `sidebarRightTabs.register` 以 `native-cli-terminal` 注册页面，提供 Claude、Codex、Agy 的本会话入口；不替换内置 Chat 或其他终端。跳回原会话后由 `sidebarRight.openTab` 显示它。 |
 | `uiWorkspace.openSession(target)` | 选择一个已知 Session 并显示其 Conversation；当前实现同步返回 `void`。 | 只读清单的“转到所属会话”将原始 `row.sessionId` 交给它，不直接写会话选择状态。 |
 | `sidebarRight.mounted.getSnapshot()` | 当前屏幕上的 Session 的可观察快照；全局面板替代会话时可为空。 | 仅在值等于目标 Session 时再调用页面打开；捕获同步异常并有限重试，用户切走后不抢导航。 |
 | `sidebarRight.openTab(kind, options?)` | 官方右侧栏页面打开、揭示/聚焦或展开；命令作用于当前屏幕 Session 的 adopted store，不存在/未就绪时抛错。 | 在目标 Session 就绪后显示 `native-cli-terminal`，不写私有布局存储，不调用终端控制。该服务按可选能力取得，缺失时保留导航但不调度。 |
 
-右侧栏布局仍由官方插件拥有，按 Session 分开持久化；原有右栏标签保留作兼容入口，但中央 `main` 工作区是当前主界面。它仍复用官方按钮、主题 token、会话列表与 Slot；没有独立 BrowserWindow、自建会话选择存储或另一套授权。主工作区随公开 `mainView` 租赁识别当前会话；下拉覆盖只属于该次挂载，切回主画布后重新跟随当前会话。折叠内容、切换关联会话与标签/租约释放以实际挂载、宿主进程和生命周期回归为准。
+右侧栏布局仍由官方插件拥有，按 Session 分开持久化；原有右栏标签保留作兼容入口，中央 `main` 工作区是新会话选择 CLI 后进入的界面。它仍复用官方按钮、主题 token、会话列表与 Slot；没有独立 BrowserWindow、自建会话选择存储或另一套授权。主工作区随公开 `mainView` 租赁识别当前会话；下拉覆盖只属于该次挂载，切回主画布后重新跟随当前会话。折叠内容、切换关联会话与标签/租约释放以实际挂载、宿主进程和生命周期回归为准。
 
 ## Host 公开面与本包关系
 

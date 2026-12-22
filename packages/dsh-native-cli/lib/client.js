@@ -13783,7 +13783,7 @@ const xtermCss = "/**\n * Copyright (c) 2014 The xterm.js authors. All rights re
 //#endregion
 //#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/src/panel.js
 /** Native CLI dock. Plain React/createElement so it can be mounted by the existing Web runtime. */
-const h$1 = react.default.createElement;
+const h$2 = react.default.createElement;
 const noSubscribe = () => () => {};
 const noSnapshot = () => null;
 /** The view owns its subscription. A parent does not have to inject a hook. */
@@ -13858,13 +13858,13 @@ function NativeCliDock({ sessionId, createNative, parentView, initialOpen = fals
 		if (!proposed || !Number.isInteger(proposed.cols) || !Number.isInteger(proposed.rows) || proposed.cols < 2 || proposed.cols > 1e3 || proposed.rows < 1 || proposed.rows > 500) return;
 		view.resize(proposed.cols, proposed.rows).catch(() => {});
 	};
-	return h$1("section", {
+	return h$2("section", {
 		"data-native-cli-panel": true,
 		"aria-label": "原生 CLI 终端"
-	}, h$1("button", {
+	}, h$2("button", {
 		type: "button",
 		onClick: () => setOpen((value) => !value)
-	}, open ? "收起终端" : "原生 CLI 终端"), open && h$1("div", null, !sessionId && h$1("p", null, "打开一个项目会话后可使用终端。"), presets.map((p) => h$1("button", {
+	}, open ? "收起终端" : "原生 CLI 终端"), open && h$2("div", null, !sessionId && h$2("p", null, "打开一个项目会话后可使用终端。"), presets.map((p) => h$2("button", {
 		key: p.id,
 		type: "button",
 		"data-native-cli-preset": p.id,
@@ -13872,7 +13872,7 @@ function NativeCliDock({ sessionId, createNative, parentView, initialOpen = fals
 		onClick: () => {
 			Promise.resolve(view?.launch(p.id)).then(() => inventory?.refresh(), () => inventory?.refresh());
 		}
-	}, p.name)), h$1("button", {
+	}, p.name)), h$2("button", {
 		type: "button",
 		"aria-pressed": rawMode,
 		"data-native-cli-keymode": rawMode ? "raw" : "line",
@@ -13882,10 +13882,10 @@ function NativeCliDock({ sessionId, createNative, parentView, initialOpen = fals
 			setDraft("");
 			if (!rawMode) inputRef.current?.focus();
 		}
-	}, rawMode ? "按键直传：开" : "按键直传：关"), rawMode && h$1("small", { "data-native-cli-keyhint": true }, "按键立即发送；按 Ctrl+Shift+Backspace 退出直传，再可用 Tab 切换控件。关闭后可用整行输入和粘贴。Alt/Meta 快捷键与输入法组合保留给浏览器。"), !rawMode && showHandoff && h$1("small", {
+	}, rawMode ? "按键直传：开" : "按键直传：关"), rawMode && h$2("small", { "data-native-cli-keyhint": true }, "按键立即发送；按 Ctrl+Shift+Backspace 退出直传，再可用 Tab 切换控件。关闭后可用整行输入和粘贴。Alt/Meta 快捷键与输入法组合保留给浏览器。"), !rawMode && showHandoff && h$2("small", {
 		"data-native-cli-modehint": true,
 		role: "note"
-	}, "已停止直传；此前发送的按键可能仍留在 CLI 输入行。请先核对终端内容，再决定是否按 Enter。"), h$1("input", {
+	}, "已停止直传；此前发送的按键可能仍留在 CLI 输入行。请先核对终端内容，再决定是否按 Enter。"), h$2("input", {
 		ref: inputRef,
 		"aria-label": "发送到原生 CLI",
 		placeholder: "直接输入终端按键或命令",
@@ -13924,17 +13924,17 @@ function NativeCliDock({ sessionId, createNative, parentView, initialOpen = fals
 				setShowHandoff(false);
 			}
 		}
-	}), h$1("button", {
+	}), h$2("button", {
 		type: "button",
 		"data-native-cli-close": true,
 		disabled: !view,
 		onClick: () => {
 			Promise.resolve(view?.close()).then(() => inventory?.refresh(), () => inventory?.refresh());
 		}
-	}, "关闭终端进程"), state?.phase === "running" && state.inputPaused && h$1("div", {
+	}, "关闭终端进程"), state?.phase === "running" && state.inputPaused && h$2("div", {
 		"data-native-cli-input-paused": true,
 		role: "alert"
-	}, h$1("span", null, "终端仍在运行，输入已暂停；先确认它仍可接收按键。"), h$1("button", {
+	}, h$2("span", null, "终端仍在运行，输入已暂停；先确认它仍可接收按键。"), h$2("button", {
 		type: "button",
 		disabled: resuming,
 		onClick: async () => {
@@ -13945,21 +13945,21 @@ function NativeCliDock({ sessionId, createNative, parentView, initialOpen = fals
 				setResuming(false);
 			}
 		}
-	}, resuming ? "正在向宿主核验终端状态…" : "确认终端仍在运行，恢复输入")), state?.phase === "running" && h$1("div", { "data-native-cli-size-controls": true }, Number.isInteger(state.cols) && Number.isInteger(state.rows) && h$1("small", { "data-native-cli-size": true }, `终端尺寸：${state.cols} × ${state.rows}`), h$1("button", {
+	}, resuming ? "正在向宿主核验终端状态…" : "确认终端仍在运行，恢复输入")), state?.phase === "running" && h$2("div", { "data-native-cli-size-controls": true }, Number.isInteger(state.cols) && Number.isInteger(state.rows) && h$2("small", { "data-native-cli-size": true }, `终端尺寸：${state.cols} × ${state.rows}`), h$2("button", {
 		type: "button",
 		"data-native-cli-fit": true,
 		onClick: fitTerminal
-	}, "适配终端尺寸")), state?.resizeError && h$1("small", {
+	}, "适配终端尺寸")), state?.resizeError && h$2("small", {
 		"data-native-cli-resize-error": true,
 		role: "alert"
-	}, `终端尺寸调整未确认：${state.resizeError}`), h$1(NativeOutput, {
+	}, `终端尺寸调整未确认：${state.resizeError}`), h$2(NativeOutput, {
 		key: `${sessionId ?? ""}:${state?.renderEpoch ?? "none"}:${viewKey(view)}`,
 		state,
 		outputRef,
 		screenApiRef,
 		view,
 		identity: sessionId ?? ""
-	}), inventory && h$1(NativeInventory, {
+	}), inventory && h$2(NativeInventory, {
 		snapshot: inventoryState,
 		sessionId,
 		onRefresh: () => {
@@ -13989,10 +13989,10 @@ function NativeTerminalTab({ sessionId, createNative, inventory, openRelatedSess
 		};
 	}, [sessionId, createNative]);
 	const view = owned && owned.sessionId === sessionId && owned.createNative === createNative ? owned.lease : null;
-	return h$1("div", {
+	return h$2("div", {
 		"data-native-cli-page": true,
 		style: { padding: 12 }
-	}, view && h$1(NativeCliDock, {
+	}, view && h$2(NativeCliDock, {
 		sessionId,
 		parentView: view,
 		initialOpen: true,
@@ -14140,7 +14140,7 @@ function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef, onNotic
 		rows,
 		screenApiRef
 	]);
-	return h$1("div", {
+	return h$2("div", {
 		ref: hostRef,
 		"aria-label": "只读终端画面",
 		role: "group",
@@ -14165,7 +14165,7 @@ function NativeInventory({ snapshot, sessionId, onRefresh, onOpenSession, observ
 			setNavigationError("无法打开所属会话，请先从 DSH 会话列表选择");
 		}
 	};
-	return h$1("section", {
+	return h$2("section", {
 		"data-native-cli-inventory": true,
 		"aria-label": "共享终端清单（只读）",
 		"aria-busy": snapshot?.loading ? "true" : "false",
@@ -14173,19 +14173,19 @@ function NativeInventory({ snapshot, sessionId, onRefresh, onOpenSession, observ
 			marginTop: "12px",
 			whiteSpace: "normal"
 		}
-	}, h$1("h3", { style: {
+	}, h$2("h3", { style: {
 		fontSize: "small",
 		margin: "0 0 4px"
-	} }, `共享终端清单（只读） · ${rows.length}`), h$1("button", {
+	} }, `共享终端清单（只读） · ${rows.length}`), h$2("button", {
 		type: "button",
 		"data-native-cli-inventory-refresh": true,
 		disabled: !!snapshot?.loading,
 		onClick: onRefresh
-	}, snapshot?.loading ? "正在刷新…" : "刷新终端清单"), snapshot?.error && h$1("p", {
+	}, snapshot?.loading ? "正在刷新…" : "刷新终端清单"), snapshot?.error && h$2("p", {
 		"data-native-cli-inventory-error": true,
 		role: "status",
 		style: { color: "#8a5a00" }
-	}, snapshot.loaded ? rows.length ? `本次刷新失败，以下为上次结果：${snapshot.error}` : `本次刷新失败，上次结果为空（不代表当前为空）：${snapshot.error}` : `终端清单暂不可用：${snapshot.error}`), snapshot?.loading && !snapshot.loaded && h$1("p", null, "正在读取宿主终端清单…"), snapshot?.loaded && !rows.length && !snapshot.loading && !snapshot.error && h$1("p", { "data-native-cli-inventory-empty": true }, "宿主当前没有已归属的原生终端。"), rows.length > 0 && h$1("ul", {
+	}, snapshot.loaded ? rows.length ? `本次刷新失败，以下为上次结果：${snapshot.error}` : `本次刷新失败，上次结果为空（不代表当前为空）：${snapshot.error}` : `终端清单暂不可用：${snapshot.error}`), snapshot?.loading && !snapshot.loaded && h$2("p", null, "正在读取宿主终端清单…"), snapshot?.loaded && !rows.length && !snapshot.loading && !snapshot.error && h$2("p", { "data-native-cli-inventory-empty": true }, "宿主当前没有已归属的原生终端。"), rows.length > 0 && h$2("ul", {
 		"data-native-cli-inventory-rows": true,
 		style: {
 			paddingLeft: "18px",
@@ -14200,29 +14200,29 @@ function NativeInventory({ snapshot, sessionId, onRefresh, onOpenSession, observ
 		}[row.status] ?? row.status;
 		const exit = row.status === "exited" ? `（退出码 ${row.exitCode ?? "未确认"}）` : "";
 		const preset = presets.find((p) => p.id === row.preset)?.name ?? row.preset;
-		return h$1("li", {
+		return h$2("li", {
 			key: row.terminalId,
 			"data-native-cli-inventory-row": row.terminalId,
 			"data-native-cli-inventory-current": current ? "true" : "false"
-		}, `${preset} · PID ${row.pid} · ${status}${exit} · ${row.cols} × ${row.rows} · ${current ? "当前会话" : "其他已归属会话"}`, h$1("div", null, h$1("small", null, row.cwd)), !current && canObserve && h$1("button", {
+		}, `${preset} · PID ${row.pid} · ${status}${exit} · ${row.cols} × ${row.rows} · ${current ? "当前会话" : "其他已归属会话"}`, h$2("div", null, h$2("small", null, row.cwd)), !current && canObserve && h$2("button", {
 			type: "button",
 			"data-native-cli-inventory-observe": row.terminalId,
 			"aria-pressed": watched?.terminalId === row.terminalId ? "true" : "false",
 			"aria-label": `${watched?.terminalId === row.terminalId ? "停止只读观察" : "只读观察"}：${preset} · PID ${row.pid}`,
 			onClick: () => setWatched(watched?.terminalId === row.terminalId ? null : row)
-		}, watched?.terminalId === row.terminalId ? "停止只读观察" : "只读观察"), !current && canOpenSession && h$1("button", {
+		}, watched?.terminalId === row.terminalId ? "停止只读观察" : "只读观察"), !current && canOpenSession && h$2("button", {
 			type: "button",
 			"data-native-cli-inventory-open": row.terminalId,
 			"aria-label": `转到所属会话：${preset} · PID ${row.pid}`,
 			title: "切回原会话并显示其原生终端；不启动、关闭或向终端发送输入",
 			onClick: () => openSession(row)
 		}, "转到所属会话"));
-	})), canOpenSession && rows.some((row) => row.sessionId !== sessionId) && h$1("small", { "data-native-cli-inventory-navigation-hint": true }, "“转到所属会话”会显示那里的原生终端，不控制终端；“只读观察”只查看输出，不发送输入。"), watching && canObserve && h$1(NativeObservedTerminal, {
+	})), canOpenSession && rows.some((row) => row.sessionId !== sessionId) && h$2("small", { "data-native-cli-inventory-navigation-hint": true }, "“转到所属会话”会显示那里的原生终端，不控制终端；“只读观察”只查看输出，不发送输入。"), watching && canObserve && h$2(NativeObservedTerminal, {
 		key: watching.terminalId,
 		row: watching,
 		observeTerminal,
 		controlTerminal
-	}), navigationError && h$1("p", {
+	}), navigationError && h$2("p", {
 		"data-native-cli-inventory-navigation-error": true,
 		role: "alert"
 	}, navigationError));
@@ -14257,30 +14257,30 @@ function NativeObservedTerminal({ row, observeTerminal, controlTerminal }) {
 	]);
 	const preset = presets.find((p) => p.id === row.preset)?.name ?? row.preset;
 	const isControl = controlRequested && !!view && typeof view.input === "function";
-	return h$1("section", {
+	return h$2("section", {
 		"data-native-cli-inventory-observation": row.terminalId,
 		...isControl ? { "data-native-cli-control-observation": row.terminalId } : {},
 		"aria-label": isControl ? `正在接管输入：${preset} · PID ${row.pid}` : `只读观察：${preset} · PID ${row.pid}`
-	}, h$1("strong", null, `${isControl ? "正在接管输入" : "只读观察"} · ${preset} · PID ${row.pid}`), isControl && h$1("button", {
+	}, h$2("strong", null, `${isControl ? "正在接管输入" : "只读观察"} · ${preset} · PID ${row.pid}`), isControl && h$2("button", {
 		type: "button",
 		"data-native-cli-control-exit": true,
 		onClick: () => setControlRequested(false)
-	}, "退出接管，返回只读观察"), leaseError ? h$1("p", { role: "status" }, leaseError) : state ? h$1(react.default.Fragment, null, h$1(NativeOutput, {
+	}, "退出接管，返回只读观察"), leaseError ? h$2("p", { role: "status" }, leaseError) : state ? h$2(react.default.Fragment, null, h$2(NativeOutput, {
 		state,
 		outputRef,
 		screenApiRef,
 		view,
 		identity: `${isControl ? "接管" : "观察"}:${row.terminalId}`
-	}), isControl && h$1(NativeRemoteInput, {
+	}), isControl && h$2(NativeRemoteInput, {
 		key: row.terminalId,
 		view,
 		state
-	}), !isControl && controlRequested && h$1("p", { role: "status" }, "正在打开接管输入…"), !controlRequested && state.phase === "running" && typeof controlTerminal === "function" && h$1("button", {
+	}), !isControl && controlRequested && h$2("p", { role: "status" }, "正在打开接管输入…"), !controlRequested && state.phase === "running" && typeof controlTerminal === "function" && h$2("button", {
 		type: "button",
 		"data-native-cli-inventory-take-control": row.terminalId,
 		"aria-label": `接管输入：${preset} · PID ${row.pid}`,
 		onClick: () => setControlRequested(true)
-	}, "接管输入"), !controlRequested && state.phase === "running" && typeof controlTerminal === "function" && h$1("small", { "data-native-cli-inventory-control-hint": true }, "接管后可从当前视图向该终端发送文本；不会启动、调整尺寸或关闭它。退出接管只释放本视图，不关闭原终端。")) : h$1("p", { role: "status" }, "正在打开只读观察…"));
+	}, "接管输入"), !controlRequested && state.phase === "running" && typeof controlTerminal === "function" && h$2("small", { "data-native-cli-inventory-control-hint": true }, "接管后可从当前视图向该终端发送文本；不会启动、调整尺寸或关闭它。退出接管只释放本视图，不关闭原终端。")) : h$2("p", { role: "status" }, "正在打开只读观察…"));
 }
 function NativeRemoteInput({ view, state }) {
 	const [draft, setDraft] = react.default.useState("");
@@ -14292,10 +14292,10 @@ function NativeRemoteInput({ view, state }) {
 		setDraft("");
 		Promise.resolve(view.input(text)).then(() => inputRef.current?.focus(), () => {});
 	};
-	return h$1("div", { "data-native-cli-control-input": true }, h$1("small", {
+	return h$2("div", { "data-native-cli-control-input": true }, h$2("small", {
 		"data-native-cli-control-warning": true,
 		role: "note"
-	}, "输入只发送到上方这个其他会话的原生终端，不在此启动、调整尺寸或关闭它。原会话仍保留自己的输入入口，请勿同时键入；退出接管只释放本视图，不关闭原终端。"), h$1("input", {
+	}, "输入只发送到上方这个其他会话的原生终端，不在此启动、调整尺寸或关闭它。原会话仍保留自己的输入入口，请勿同时键入；退出接管只释放本视图，不关闭原终端。"), h$2("input", {
 		ref: inputRef,
 		"aria-label": "发送到接管的其他原生 CLI",
 		placeholder: "输入文本；回车追加换行并发送",
@@ -14312,20 +14312,20 @@ function NativeRemoteInput({ view, state }) {
 				send(e.ctrlKey ? draft + "\n" : draft + "\r");
 			}
 		}
-	}), h$1("button", {
+	}), h$2("button", {
 		type: "button",
 		"data-native-cli-control-send-enter": true,
 		disabled: !enabled,
 		onClick: () => send(draft + "\r")
-	}, "发送并回车"), h$1("button", {
+	}, "发送并回车"), h$2("button", {
 		type: "button",
 		"data-native-cli-control-send-text": true,
 		disabled: !enabled || !draft,
 		onClick: () => send(draft)
-	}, "只发送文本（不追加回车）"), state?.phase === "running" && state.inputPaused && h$1("div", {
+	}, "只发送文本（不追加回车）"), state?.phase === "running" && state.inputPaused && h$2("div", {
 		"data-native-cli-control-paused": true,
 		role: "alert"
-	}, h$1("span", null, "向该终端输入已暂停：写入未确认。"), h$1("button", {
+	}, h$2("span", null, "向该终端输入已暂停：写入未确认。"), h$2("button", {
 		type: "button",
 		disabled: resuming,
 		"data-native-cli-control-resume": true,
@@ -14352,10 +14352,10 @@ function NativeOutput({ state, outputRef, screenApiRef, view, identity }) {
 		failed: "操作未完成或失败，确认后方可重新操作"
 	}[state.phase] ?? state.phase;
 	const showsScreen = !(!state.text && ["idle", "starting"].includes(state.phase));
-	return h$1("div", {
+	return h$2("div", {
 		"data-native-cli-surface": true,
 		"data-native-cli-phase": state.phase
-	}, h$1("p", { role: "status" }, state.error ?? (state.phase === "running" && state.inputPaused ? `输入已暂停：${state.inputError ?? "终端写入未确认"}` : phaseText)), h$1("div", {
+	}, h$2("p", { role: "status" }, state.error ?? (state.phase === "running" && state.inputPaused ? `输入已暂停：${state.inputError ?? "终端写入未确认"}` : phaseText)), h$2("div", {
 		ref: outputRef,
 		"data-native-cli-output": true,
 		"data-native-cli-render-epoch": state.renderEpoch,
@@ -14367,7 +14367,7 @@ function NativeOutput({ state, outputRef, screenApiRef, view, identity }) {
 			overflow: "auto",
 			boxSizing: "content-box"
 		}
-	}, !showsScreen ? h$1("span", { style: { color: "#a9b1bf" } }, "尚无终端输出") : h$1(NativeScreen, {
+	}, !showsScreen ? h$2("span", { style: { color: "#a9b1bf" } }, "尚无终端输出") : h$2(NativeScreen, {
 		key: `${identity}:${state.renderEpoch}`,
 		view,
 		epoch: state.renderEpoch,
@@ -14376,7 +14376,7 @@ function NativeOutput({ state, outputRef, screenApiRef, view, identity }) {
 		rows: state.rows,
 		screenApiRef,
 		onNotice: setNotice
-	})), showsScreen && notice && h$1("p", {
+	})), showsScreen && notice && h$2("p", {
 		"data-native-cli-render-notice": true,
 		role: "note",
 		style: {
@@ -14682,29 +14682,29 @@ const mainWorkspaceCss = `
 //#endregion
 //#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/src/main-workspace.js
 /** Main-canvas workspace: official global `main` panel, not the sidebar terminal mock. */
-const h = react.default.createElement;
+const h$1 = react.default.createElement;
 const NATIVE_MAIN_PANEL_ID = "native-cli";
-let installed = false;
+let installed$1 = false;
 function installMainWorkspaceStyle() {
-	if (installed || typeof document === "undefined") return;
+	if (installed$1 || typeof document === "undefined") return;
 	if (!document.getElementById("dsh-native-cli-main-style")) {
 		const style = document.createElement("style");
 		style.id = "dsh-native-cli-main-style";
 		style.textContent = mainWorkspaceCss;
 		document.head.appendChild(style);
 	}
-	installed = true;
+	installed$1 = true;
 }
 /** The sidebar owns navigation, label, selection and icon sizing. */
 function NativeMainWorkspaceIcon({ size = 16 }) {
 	const edge = Number.isFinite(size) ? size : 16;
-	return h("svg", {
+	return h$1("svg", {
 		width: edge,
 		height: edge,
 		viewBox: "0 0 20 20",
 		fill: "none",
 		"aria-hidden": true
-	}, h("rect", {
+	}, h$1("rect", {
 		x: 2.25,
 		y: 3.25,
 		width: 15.5,
@@ -14712,13 +14712,13 @@ function NativeMainWorkspaceIcon({ size = 16 }) {
 		rx: 3.4,
 		stroke: "currentColor",
 		strokeWidth: 1.45
-	}), h("path", {
+	}), h$1("path", {
 		d: "M5.8 7.7l3 2.4-3 2.4",
 		stroke: "currentColor",
 		strokeWidth: 1.55,
 		strokeLinecap: "round",
 		strokeLinejoin: "round"
-	}), h("path", {
+	}), h$1("path", {
 		d: "M10.4 12.6h3.6",
 		stroke: "currentColor",
 		strokeWidth: 1.55,
@@ -14745,29 +14745,263 @@ function NativeMainWorkspace({ useSessions, createNative }) {
 	const current = ids.find((id) => (sessions?.byId?.[id]?.retainedBy?.mainView ?? 0) > 0) ?? null;
 	const sessionId = chosen !== null && ids.includes(chosen) ? chosen : current ?? ids[0] ?? null;
 	const label = (id) => sessions?.byId?.[id]?.displayTitle || sessions?.byId?.[id]?.title || "未命名会话";
-	return h("main", {
+	return h$1("main", {
 		className: "dsh-nm",
 		"data-native-cli-main": true,
 		"aria-label": "原生 CLI 工作区"
-	}, h("header", { className: "dsh-nm-header" }, h("div", { className: "dsh-nm-brand" }, h("span", {
+	}, h$1("header", { className: "dsh-nm-header" }, h$1("div", { className: "dsh-nm-brand" }, h$1("span", {
 		className: "dsh-nm-logo",
 		"aria-hidden": true
-	}, ">_"), h("div", null, h("div", { className: "dsh-nm-eyebrow" }, "LOCAL CLI WORKSPACE"), h("h1", { className: "dsh-nm-title" }, "原生 CLI 工作区"), h("p", { className: "dsh-nm-sub" }, "在主画布中直接运行与操作原生编码代理"))), h("div", { className: "dsh-nm-meta" }, ids.length > 0 && h("label", { className: "dsh-nm-session" }, h("span", null, "关联会话"), h("select", {
+	}, ">_"), h$1("div", null, h$1("div", { className: "dsh-nm-eyebrow" }, "LOCAL CLI WORKSPACE"), h$1("h1", { className: "dsh-nm-title" }, "原生 CLI 工作区"), h$1("p", { className: "dsh-nm-sub" }, "在主画布中直接运行与操作原生编码代理"))), h$1("div", { className: "dsh-nm-meta" }, ids.length > 0 && h$1("label", { className: "dsh-nm-session" }, h$1("span", null, "关联会话"), h$1("select", {
 		value: sessionId ?? "",
 		"aria-label": "选择终端关联的会话",
 		onChange: (event) => setChosen(event.target.value)
-	}, ids.map((id) => h("option", {
+	}, ids.map((id) => h$1("option", {
 		key: id,
 		value: id
-	}, label(id))))), h("span", { className: "dsh-nm-badge" }, "本机原生 PTY"))), h("div", { className: "dsh-nm-stage" }, sessionId ? h(NativeCliDock, {
+	}, label(id))))), h$1("span", { className: "dsh-nm-badge" }, "本机原生 PTY"))), h$1("div", { className: "dsh-nm-stage" }, sessionId ? h$1(NativeCliDock, {
 		key: sessionId,
 		sessionId,
 		createNative,
 		initialOpen: true
-	}) : h("div", {
+	}) : h$1("div", {
 		className: "dsh-nm-empty",
 		role: "status"
-	}, h("strong", null, "先打开一个项目会话"), h("p", null, "原生终端需要关联到一个真实会话。请在左侧新建或打开会话，然后回到「原生 CLI」启动终端。"))), h("footer", { className: "dsh-nm-foot" }, h("span", { className: "nm-hints" }, h("kbd", null, "Enter"), " 发送 · ", h("kbd", null, "Ctrl+Enter"), " 换行 · ", h("kbd", null, "Ctrl+Shift+Backspace"), " 退出直传"), h("span", null, "输入仅发送到所选会话的原生终端 · 进程由宿主管理")));
+	}, h$1("strong", null, "先打开一个项目会话"), h$1("p", null, "原生终端需要关联到一个真实会话。请在左侧新建或打开会话，然后回到「原生 CLI」启动终端。"))), h$1("footer", { className: "dsh-nm-foot" }, h$1("span", { className: "nm-hints" }, h$1("kbd", null, "Enter"), " 发送 · ", h$1("kbd", null, "Ctrl+Shift+Backspace"), " 退出直传"), h$1("span", null, "输入仅发送到所选会话的原生终端 · 进程由宿主管理")));
+}
+//#endregion
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/src/new-session-cli.js
+/** Optional native CLI creation on the official blank New Session surface. */
+const h = react.default.createElement;
+const NATIVE_SESSION_CLI_OPTION_ID = "native-cli-new-session";
+const livePhases = /* @__PURE__ */ new Set([
+	"running",
+	"starting",
+	"unknown",
+	"clearing"
+]);
+let installed = false;
+const newSessionCliCss = `
+.dsh-nsi {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 28px;
+  padding: 0 4px 0 8px;
+  border: none;
+  border-radius: var(--dsw-radius-sm, 8px);
+  color: var(--dsw-alias-label-secondary, #5b6575);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 20px;
+  white-space: nowrap;
+}
+.dsh-nsi:hover, .dsh-nsi:focus-within { background: var(--dsw-alias-interactive-bg-hover, rgba(15, 23, 42, .06)); }
+.dsh-nsi[data-pending="true"] { cursor: progress; }
+.dsh-nsi-label { color: var(--dsw-alias-label-secondary, #5b6575); }
+.dsh-nsi-select {
+  max-width: 112px;
+  height: 26px;
+  padding: 0 1px;
+  border: 0;
+  outline-offset: 2px;
+  background: transparent;
+  color: var(--dsw-alias-label-primary, #111827);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.dsh-nsi-select:disabled { opacity: .58; cursor: progress; }
+.dsh-nsi-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  outline-offset: 2px;
+  border-radius: inherit;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+.dsh-nsi-state { color: var(--dsw-alias-label-primary, #111827); }
+.dsh-nsi-arrow { color: var(--dsw-alias-label-tertiary, #87909e); font-size: 12px; }
+.dsh-nsi-error {
+  position: absolute;
+  top: calc(100% + 5px);
+  right: 0;
+  z-index: 30;
+  max-width: 280px;
+  padding: 5px 8px;
+  border: 1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary, #b42318) 30%, var(--dsw-alias-border-l1, #d5d9e0));
+  border-radius: 7px;
+  color: var(--dsw-alias-state-error-primary, #b42318);
+  background: var(--dsw-alias-bg-layer-1, #fff);
+  font-size: 11.5px;
+  line-height: 1.45;
+  white-space: normal;
+}
+`;
+function installNewSessionCliStyle() {
+	if (installed || typeof document === "undefined") return;
+	if (!document.getElementById("dsh-native-cli-new-session-style")) {
+		const style = document.createElement("style");
+		style.id = "dsh-native-cli-new-session-style";
+		style.textContent = newSessionCliCss;
+		document.head.appendChild(style);
+	}
+	installed = true;
+}
+const messageOf = (error) => error instanceof Error ? error.message : String(error || "");
+/**
+* Create only for the explicitly selected blank Session, then reveal the
+* existing central workspace. A live terminal is reused by NativeCliDock and
+* never launched a second time here. Releasing this short-lived client view
+* only detaches it; the Host owns process lifetime.
+*/
+async function createNativeCliForSession({ createNative, refreshInventory, selectPanel }, sessionId, preset) {
+	if (!sessionId || !presets.some((item) => item.id === preset)) return {
+		ok: false,
+		error: "请选择一个原生 CLI"
+	};
+	let view;
+	try {
+		view = createNative(sessionId);
+		await view.refresh();
+		let state = view.getSnapshot();
+		if (state?.error) return {
+			ok: false,
+			error: state.error
+		};
+		if (!livePhases.has(state?.phase)) {
+			await view.launch(preset);
+			state = view.getSnapshot();
+		}
+		if (state?.error) return {
+			ok: false,
+			error: state.error
+		};
+		if (![
+			"running",
+			"starting",
+			"unknown"
+		].includes(state?.phase)) return {
+			ok: false,
+			error: "原生 CLI 未能启动，请查看终端状态"
+		};
+		try {
+			Promise.resolve(refreshInventory()).catch(() => {});
+		} catch {}
+		if (typeof selectPanel !== "function") return {
+			ok: false,
+			error: "当前客户端无法打开原生 CLI 主画布"
+		};
+		if (selectPanel("native-cli") === false) return {
+			ok: false,
+			error: "当前客户端无法打开原生 CLI 主画布"
+		};
+		return { ok: true };
+	} catch (error) {
+		return {
+			ok: false,
+			error: messageOf(error) || "原生 CLI 启动请求失败"
+		};
+	} finally {
+		try {
+			view?.dispose();
+		} catch {}
+	}
+}
+const statusText = {
+	running: "运行中",
+	exited: "已退出",
+	cleaning: "清理中"
+};
+function NativeSessionCliOption({ sessionId, useSessions, inventory, launchNative, openNative }) {
+	react.default.useEffect(() => {
+		installNewSessionCliStyle();
+	}, []);
+	const blank = useSessions((snapshot) => sessionId !== void 0 && snapshot?.byId?.[sessionId]?.blank === true);
+	const inventorySnapshot = react.default.useSyncExternalStore(inventory.subscribe, inventory.getSnapshot);
+	const [choice, setChoice] = react.default.useState("");
+	const [pending, setPending] = react.default.useState(null);
+	const [error, setError] = react.default.useState("");
+	react.default.useEffect(() => {
+		if (blank) inventory.refresh();
+	}, [
+		blank,
+		inventory,
+		sessionId
+	]);
+	if (!blank) return null;
+	const existing = inventorySnapshot.rows.find((row) => row.sessionId === sessionId);
+	if (existing) {
+		const name = presets.find((item) => item.id === existing.preset)?.name ?? existing.preset;
+		const status = statusText[existing.status] ?? existing.status;
+		return h("span", {
+			className: "dsh-nsi",
+			"data-native-cli-new-session": "existing"
+		}, h("button", {
+			type: "button",
+			className: "dsh-nsi-open",
+			onClick: openNative,
+			"aria-label": `打开此会话的原生 CLI：${name}，${status}`
+		}, h("span", { className: "dsh-nsi-label" }, "原生 CLI"), h("span", { className: "dsh-nsi-state" }, `${name} · ${status}`), h("span", {
+			className: "dsh-nsi-arrow",
+			"aria-hidden": true
+		}, "→")));
+	}
+	const choose = async (event) => {
+		const preset = event.currentTarget.value;
+		setError("");
+		if (!preset) {
+			setChoice("");
+			return;
+		}
+		setChoice(preset);
+		setPending(preset);
+		let result;
+		try {
+			result = await launchNative(sessionId, preset);
+		} catch (failure) {
+			result = {
+				ok: false,
+				error: messageOf(failure)
+			};
+		}
+		if (!result?.ok) {
+			setChoice("");
+			setError(result?.error || "原生 CLI 未能启动");
+		}
+		setPending(null);
+	};
+	return h("span", {
+		className: "dsh-nsi",
+		"data-native-cli-new-session": "chooser",
+		"data-pending": pending === null ? "false" : "true"
+	}, h("span", {
+		className: "dsh-nsi-label",
+		"aria-hidden": true
+	}, "原生 CLI"), h("select", {
+		className: "dsh-nsi-select",
+		"aria-label": "是否为此新会话创建原生 CLI",
+		value: choice,
+		disabled: pending !== null,
+		"aria-busy": pending !== null,
+		title: "为这个新会话创建原生 CLI 终端；默认不创建。",
+		onChange: choose
+	}, h("option", { value: "" }, "不创建"), presets.map((item) => h("option", {
+		key: item.id,
+		value: item.id
+	}, item.name))), error && h("span", {
+		className: "dsh-nsi-error",
+		role: "alert",
+		title: error
+	}, error));
 }
 //#endregion
 //#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/core.js
@@ -29030,6 +29264,28 @@ async function apply(ctx) {
 		const inventory = nativeInventoryState({ list: (request) => transport.list(request) });
 		disposers.push(ctx.effect(() => () => inventory.dispose(), "native-cli: release inventory"));
 		disposers.push(ctx.effect(() => () => cancelReveal(), "native-cli: cancel pending terminal reveal"));
+		const showNativeWorkspace = () => {
+			const layout = ctx.get("layout");
+			if (!layout || typeof layout.selectPanel !== "function") return false;
+			layout.selectPanel(NATIVE_MAIN_PANEL_ID);
+			return true;
+		};
+		const launchFromNewSession = (sessionId, preset) => createNativeCliForSession({
+			createNative,
+			refreshInventory: () => inventory.refresh(),
+			selectPanel: showNativeWorkspace
+		}, sessionId, preset);
+		disposers.push(ctx.slots.inject("conversation.hero.options", () => ctx.slots.register({
+			name: "conversation.hero.options",
+			id: NATIVE_SESSION_CLI_OPTION_ID,
+			order: 30
+		}, (props) => react.default.createElement(NativeSessionCliOption, {
+			sessionId: props.sessionId,
+			useSessions: props.useSessions,
+			inventory,
+			launchNative: launchFromNewSession,
+			openNative: showNativeWorkspace
+		}))));
 		disposers.push(ctx.slots.inject("main", () => ctx.slots.register({
 			name: "main",
 			key: NATIVE_MAIN_PANEL_ID

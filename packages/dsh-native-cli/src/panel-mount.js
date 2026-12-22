@@ -3,6 +3,7 @@ import React from 'react'
 import { presets, nativePanelState } from './panel-core.js'
 import { NATIVE_PAGE_ID, NativeCliDock, NativeTerminalTab } from './panel.js'
 import { NATIVE_MAIN_PANEL_ID, NativeMainWorkspace, NativeMainWorkspaceIcon } from './main-workspace.js'
+import { NATIVE_SESSION_CLI_OPTION_ID, NativeSessionCliOption, createNativeCliForSession } from './new-session-cli.js'
 import { nativeClientContribution, nativePanelTransport } from './client-remote.js'
 import { nativeInventoryState } from './inventory-core.js'
 import { nativeObserverState } from './observer-core.js'
@@ -139,6 +140,28 @@ export async function apply(ctx) {
     const inventory = nativeInventoryState({ list: request => transport.list(request) })
     disposers.push(ctx.effect(() => () => inventory.dispose(), 'native-cli: release inventory'))
     disposers.push(ctx.effect(() => () => cancelReveal(), 'native-cli: cancel pending terminal reveal'))
+    const showNativeWorkspace = () => {
+      const layout = ctx.get('layout')
+      if (!layout || typeof layout.selectPanel !== 'function') return false
+      layout.selectPanel(NATIVE_MAIN_PANEL_ID)
+      return true
+    }
+    const launchFromNewSession = (sessionId, preset) => createNativeCliForSession({
+      createNative,
+      refreshInventory: () => inventory.refresh(),
+      selectPanel: showNativeWorkspace,
+    }, sessionId, preset)
+    // The official blank New Session options row is the opt-in point. Normal
+    // sessions and the first turn never trigger a CLI launch from here.
+    disposers.push(ctx.slots.inject('conversation.hero.options', () => ctx.slots.register({
+      name: 'conversation.hero.options', id: NATIVE_SESSION_CLI_OPTION_ID, order: 30,
+    }, props => React.createElement(NativeSessionCliOption, {
+      sessionId: props.sessionId,
+      useSessions: props.useSessions,
+      inventory,
+      launchNative: launchFromNewSession,
+      openNative: showNativeWorkspace,
+    }))))
     // The public global-panel API renders the terminal in the central column.
     // The same id gives the sidebar its icon, label and selection target.
     disposers.push(ctx.slots.inject('main', () => ctx.slots.register({
