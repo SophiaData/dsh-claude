@@ -35,7 +35,7 @@ Add the published package to the profile used by your running DSH instance. The 
 dsh plugin --profile desktop add @sophiadata-ai/dsh-claude
 ```
 
-npm's `latest` tag and the GitHub release below both carry `0.3.3`. Use the release tarball to pin that build.
+npm's `latest` tag and the GitHub release below both carry `0.3.3`. Install that published npm build, or use the GitHub repository URL below if you prefer not to use npm.
 
 Wait for the profile rebuild to finish, then quit DSH Desktop completely and reopen it. Create a new conversation and select **Claude** from the Agent Preset picker.
 
@@ -47,22 +47,11 @@ The repository carries the built `lib/`, so the plugin manager installs it strai
 dsh plugin --profile desktop add https://github.com/SophiaData/dsh-claude
 ```
 
-### Install from the GitHub release (no npm account needed)
+### GitHub release assets (optional prebuilt tarball)
 
-Each release also carries the same build as a prebuilt tarball. Download that asset and add it to the profile:
+The current `v0.3.3` GitHub release has no attached `.tgz` asset. Install `0.3.3` from npm or directly from the GitHub repository using the options above. A prebuilt tarball is optional for a future release: use one only when that release's **Assets** lists a `.tgz`; it can pin that published build.
 
-```sh
-gh release download v0.3.3 --repo SophiaData/dsh-claude --pattern '*.tgz'
-dsh plugin --profile desktop add ./sophiadata-ai-dsh-claude-0.3.3.tgz
-```
-
-The asset URL works the same way:
-
-```sh
-dsh plugin --profile desktop add https://github.com/SophiaData/dsh-claude/releases/download/v0.3.3/sophiadata-ai-dsh-claude-0.3.3.tgz
-```
-
-Use the `.tgz` in the release's **Assets** as a pin to one published build. A Git URL resolves the repository's `master` head **when installed**; an existing profile does not update automatically. The Settings updater only upgrades packages installed from this fork's npm scope. For Git URL, release asset and linked-checkout update instructions, see [distribution and release preflight](docs/release-preflight.md).
+A Git URL resolves the repository's `master` head **when installed**; an existing profile does not update automatically. The Settings updater only upgrades packages installed from this fork's npm scope. For Git URL, release asset and linked-checkout update instructions, see [distribution and release preflight](docs/release-preflight.md).
 
 ### Install from source
 
