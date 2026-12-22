@@ -693,7 +693,6 @@ function NativeCliDock({ sessionId, createNative, parentView, initialOpen = fals
 	const [resuming, setResuming] = react.default.useState(false);
 	const inputRef = react.default.useRef(null);
 	const outputRef = react.default.useRef(null);
-	const fitRef = react.default.useRef(null);
 	const view = parentView ?? ownedView;
 	const state = useTerminalView(view);
 	react.default.useEffect(() => {
@@ -711,27 +710,23 @@ function NativeCliDock({ sessionId, createNative, parentView, initialOpen = fals
 		createNative,
 		parentView
 	]);
-	react.default.useEffect(() => {
+	const fitTerminal = () => {
 		const node = outputRef.current;
-		if (!node || !view || typeof view.resize !== "function" || state?.phase !== "running") return;
-		fitRef.current = () => {
-			const style = window.getComputedStyle(node);
-			const width = node.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
-			const height = node.clientHeight - (parseFloat(style.paddingTop) || 0) - (parseFloat(style.paddingBottom) || 0);
-			const context = document.createElement("canvas").getContext("2d");
-			if (!context || width < 160 || height < 120) return;
-			context.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
-			const charWidth = context.measureText("M").width;
-			const lineHeight = parseFloat(style.lineHeight) || (parseFloat(style.fontSize) || 16) * 1.2;
-			if (!(charWidth > 0) || !(lineHeight > 0)) return;
-			const cols = Math.max(20, Math.min(1e3, Math.floor(width / charWidth)));
-			const rows = Math.max(8, Math.min(500, Math.floor(height / lineHeight)));
-			view.resize(cols, rows);
-		};
-		return () => {
-			fitRef.current = null;
-		};
-	}, [view, state?.phase]);
+		const latest = view?.getSnapshot?.() ?? state;
+		if (!node || !view || typeof view.resize !== "function" || latest?.phase !== "running") return;
+		const style = window.getComputedStyle(node);
+		const width = node.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
+		const height = node.clientHeight - (parseFloat(style.paddingTop) || 0) - (parseFloat(style.paddingBottom) || 0);
+		const context = document.createElement("canvas").getContext("2d");
+		if (!context || width < 160 || height < 120) return;
+		context.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+		const charWidth = context.measureText("M").width;
+		const lineHeight = parseFloat(style.lineHeight) || (parseFloat(style.fontSize) || 16) * 1.2;
+		if (!(charWidth > 0) || !(lineHeight > 0)) return;
+		const cols = Math.max(20, Math.min(1e3, Math.floor(width / charWidth)));
+		const rows = Math.max(8, Math.min(500, Math.floor(height / lineHeight)));
+		view.resize(cols, rows);
+	};
 	return h("section", {
 		"data-native-cli-panel": true,
 		"aria-label": "原生 CLI 终端"
@@ -820,7 +815,7 @@ function NativeCliDock({ sessionId, createNative, parentView, initialOpen = fals
 	}, resuming ? "正在向宿主核验终端状态…" : "确认终端仍在运行，恢复输入")), state?.phase === "running" && h("div", { "data-native-cli-size-controls": true }, Number.isInteger(state.cols) && Number.isInteger(state.rows) && h("small", { "data-native-cli-size": true }, `终端尺寸：${state.cols} × ${state.rows}`), h("button", {
 		type: "button",
 		"data-native-cli-fit": true,
-		onClick: () => fitRef.current?.()
+		onClick: fitTerminal
 	}, "适配终端尺寸")), state?.resizeError && h("small", {
 		"data-native-cli-resize-error": true,
 		role: "alert"

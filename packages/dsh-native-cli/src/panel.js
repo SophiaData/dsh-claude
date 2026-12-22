@@ -24,7 +24,6 @@ export function NativeCliDock({ sessionId, createNative, parentView, initialOpen
   const [resuming, setResuming] = React.useState(false)
   const inputRef = React.useRef(null)
   const outputRef = React.useRef(null)
-  const fitRef = React.useRef(null)
   const view = parentView ?? ownedView
   const state = useTerminalView(view)
   React.useEffect(() => {
@@ -37,28 +36,26 @@ export function NativeCliDock({ sessionId, createNative, parentView, initialOpen
       panel.dispose()
     }
   }, [open, sessionId, createNative, parentView])
-  React.useEffect(() => {
+  const fitTerminal = () => {
+    // Resolve the live DOM node and view at click time. The panel body can be
+    // collapsed while its terminal remains running and later expanded without
+    // changing view or phase, so an effect-captured old <pre> would be detached.
     const node = outputRef.current
-    if (!node || !view || typeof view.resize !== 'function' || state?.phase !== 'running') return
-    // Explicit action: real browser layout can still be settling when ready
-    // arrives, and automatic fits then briefly requested undersized grids.
-    // Measure only when the user asks, and publish only the Host's confirmed grid.
-    fitRef.current = () => {
-      const style = window.getComputedStyle(node)
-      const width = node.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0)
-      const height = node.clientHeight - (parseFloat(style.paddingTop) || 0) - (parseFloat(style.paddingBottom) || 0)
-      const context = document.createElement('canvas').getContext('2d')
-      if (!context || width < 160 || height < 120) return
-      context.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
-      const charWidth = context.measureText('M').width
-      const lineHeight = parseFloat(style.lineHeight) || (parseFloat(style.fontSize) || 16) * 1.2
-      if (!(charWidth > 0) || !(lineHeight > 0)) return
-      const cols = Math.max(20, Math.min(1000, Math.floor(width / charWidth)))
-      const rows = Math.max(8, Math.min(500, Math.floor(height / lineHeight)))
-      void view.resize(cols, rows)
-    }
-    return () => { fitRef.current = null }
-  }, [view, state?.phase])
+    const latest = view?.getSnapshot?.() ?? state
+    if (!node || !view || typeof view.resize !== 'function' || latest?.phase !== 'running') return
+    const style = window.getComputedStyle(node)
+    const width = node.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0)
+    const height = node.clientHeight - (parseFloat(style.paddingTop) || 0) - (parseFloat(style.paddingBottom) || 0)
+    const context = document.createElement('canvas').getContext('2d')
+    if (!context || width < 160 || height < 120) return
+    context.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
+    const charWidth = context.measureText('M').width
+    const lineHeight = parseFloat(style.lineHeight) || (parseFloat(style.fontSize) || 16) * 1.2
+    if (!(charWidth > 0) || !(lineHeight > 0)) return
+    const cols = Math.max(20, Math.min(1000, Math.floor(width / charWidth)))
+    const rows = Math.max(8, Math.min(500, Math.floor(height / lineHeight)))
+    void view.resize(cols, rows)
+  }
   return h('section', { 'data-native-cli-panel': true, 'aria-label': '原生 CLI 终端' },
     h('button', { type: 'button', onClick: () => setOpen(value => !value) }, open ? '收起终端' : '原生 CLI 终端'),
     open && h('div', null,
@@ -123,7 +120,7 @@ export function NativeCliDock({ sessionId, createNative, parentView, initialOpen
       state?.phase === 'running' && h('div', { 'data-native-cli-size-controls': true },
         Number.isInteger(state.cols) && Number.isInteger(state.rows)
           && h('small', { 'data-native-cli-size': true }, `终端尺寸：${state.cols} × ${state.rows}`),
-        h('button', { type: 'button', 'data-native-cli-fit': true, onClick: () => fitRef.current?.() }, '适配终端尺寸')),
+        h('button', { type: 'button', 'data-native-cli-fit': true, onClick: fitTerminal }, '适配终端尺寸')),
       state?.resizeError && h('small', { 'data-native-cli-resize-error': true, role: 'alert' }, `终端尺寸调整未确认：${state.resizeError}`),
       h(NativeOutput, { state, outputRef }),
     ),
