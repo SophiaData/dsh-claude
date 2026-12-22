@@ -736,7 +736,16 @@ let NativeTerminalService = (() => {
 					sessionId: agent.id
 				}] : [];
 			}
-			return this.terminals.listSessions();
+			const ownerByTerminal = /* @__PURE__ */ new Map();
+			for (const [sessionId, owned] of this.owners) ownerByTerminal.set(owned.id, sessionId);
+			return this.terminals.listSessions().flatMap((row) => {
+				const sessionId = ownerByTerminal.get(row.id);
+				return sessionId === void 0 ? [] : [{
+					...row,
+					terminalId: row.id,
+					sessionId
+				}];
+			});
 		}
 		async launch(request) {
 			const agent = this.ctx.agents.get(request.sessionId);

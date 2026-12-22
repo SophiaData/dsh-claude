@@ -85,7 +85,15 @@ export class NativeTerminalService extends Service {
     }
     // Only owner-principal calls reach this branch. No arbitrary session or
     // executable selection: nativeChildren are already-created terminal rows.
-    return this.terminals.listSessions()
+    // Expose the existing owner relation, never infer it from a path or PID.
+    // Keep the original session identity even while a disposed Agent waits
+    // for confirmed cleanup, so an unconfirmed terminal does not vanish.
+    const ownerByTerminal = new Map<string, string>()
+    for (const [sessionId, owned] of this.owners) ownerByTerminal.set(owned.id, sessionId)
+    return this.terminals.listSessions().flatMap(row => {
+      const sessionId = ownerByTerminal.get(row.id)
+      return sessionId === undefined ? [] : [{ ...row, terminalId: row.id, sessionId }]
+    })
   }
 
   @Remote('launch')
