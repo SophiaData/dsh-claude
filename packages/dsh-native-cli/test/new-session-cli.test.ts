@@ -20,6 +20,9 @@ afterEach(async () => {
 const session = (blank: boolean) => (selector: (snapshot: any) => unknown) => selector({
   ids: ['s-new'], byId: { 's-new': { id: 's-new', blank } },
 })
+const blankSessions = (...ids: string[]) => (selector: (snapshot: any) => unknown) => selector({
+  ids, byId: Object.fromEntries(ids.map(id => [id, { id, blank: true }])),
+})
 
 function inventory(rows: Array<Record<string, unknown>> = []) {
   const snapshot = { rows, loaded: true, loading: false, error: null, revision: 1 }
@@ -100,6 +103,61 @@ describe('native CLI option on a new session', () => {
     await act(async () => root.unmount())
   })
 
+  it('shows a rejected launch request as an error without retrying', async () => {
+    const launchNative = vi.fn(async () => { throw new Error('RPC unavailable') })
+    const { root, select } = await renderOption({ launchNative })
+    await act(async () => {
+      choose(select(), 'claude')
+      await tick(30)
+    })
+    expect(launchNative).toHaveBeenCalledTimes(1)
+    expect(select().value).toBe('')
+    expect(select().disabled).toBe(false)
+    expect(host!.querySelector('[role="alert"]')?.textContent).toBe('RPC unavailable')
+    await act(async () => { await tick(40) })
+    expect(launchNative).toHaveBeenCalledTimes(1)
+    await act(async () => root.unmount())
+  })
+
+  it('resets the option and ignores a late reply when the session changes', async () => {
+    let finish!: (result: { ok: boolean; error?: string }) => void
+    const launchNative = vi.fn(() => new Promise<{ ok: boolean; error?: string }>(resolve => { finish = resolve }))
+    const { root, props, select } = await renderOption({ launchNative })
+    await act(async () => {
+      choose(select(), 'claude')
+      await tick(20)
+    })
+    expect(select().value).toBe('claude')
+    expect(select().disabled).toBe(true)
+    await act(async () => {
+      root.render(React.createElement(NativeSessionCliOption, {
+        ...props, sessionId: 's-other', useSessions: blankSessions('s-other'),
+      }))
+      await tick(25)
+    })
+    expect(select().value).toBe('')
+    expect(select().disabled).toBe(false)
+    expect(launchNative).toHaveBeenCalledWith('s-new', 'claude')
+    await act(async () => { finish({ ok: false, error: 'stale failure' }); await tick(20) })
+    expect(select().value).toBe('')
+    expect(select().disabled).toBe(false)
+    expect(host!.querySelector('[role="alert"]')).toBeNull()
+    await act(async () => root.unmount())
+  })
+
+  it('ignores a late resolved reply after the option unmounts', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    let finish!: (result: { ok: boolean }) => void
+    const launchNative = vi.fn(() => new Promise<{ ok: boolean }>(resolve => { finish = resolve }))
+    const { root, props, select } = await renderOption({ launchNative })
+    await act(async () => { choose(select(), 'codex'); await tick(20) })
+    await act(async () => { await root.unmount(); await tick(10) })
+    await act(async () => { finish({ ok: false }); await tick(20) })
+    expect(launchNative).toHaveBeenCalledWith('s-new', 'codex')
+    expect(props.openNative).not.toHaveBeenCalled()
+    expect(errorSpy).not.toHaveBeenCalled()
+  })
+
   it('reuses this session’s existing CLI by opening the workspace, never launching a duplicate', async () => {
     const inv = inventory([{ sessionId: 's-new', preset: 'claude', status: 'running' }])
     const { root, props } = await renderOption({ inventory: inv })
@@ -108,6 +166,19 @@ describe('native CLI option on a new session', () => {
     expect(open.getAttribute('aria-label')).toBe('打开此会话的原生 CLI：Claude，运行中')
     await act(async () => { open.click(); await tick(10) })
     expect(props.openNative).toHaveBeenCalledTimes(1)
+    expect(props.launchNative).not.toHaveBeenCalled()
+    await act(async () => root.unmount())
+  })
+
+  it('ignores exited or cleaning rows for this session and keeps the creation chooser', async () => {
+    const inv = inventory([
+      { sessionId: 's-new', preset: 'claude', status: 'exited', exitCode: 7 },
+      { sessionId: 's-new', preset: 'codex', status: 'cleaning' },
+      { sessionId: 'another-session', preset: 'agy', status: 'running' },
+    ])
+    const { root, props, select } = await renderOption({ inventory: inv })
+    expect(host!.querySelector('[data-native-cli-new-session="existing"]')).toBeNull()
+    expect(select().value).toBe('')
     expect(props.launchNative).not.toHaveBeenCalled()
     await act(async () => root.unmount())
   })
@@ -172,6 +243,17 @@ describe('createNativeCliForSession', () => {
     expect(result).toEqual({ ok: true })
     expect(f.view.launch).toHaveBeenCalledTimes(1)
     expect(f.selectPanel).toHaveBeenCalledWith('native-cli')
+    expect(f.view.dispose).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports when the launched workspace cannot be selected and still releases its client view', async () => {
+    const f = fixture()
+    f.selectPanel.mockReturnValue(false)
+    const result = await createNativeCliForSession({
+      createNative: f.createNative, refreshInventory: f.refreshInventory, selectPanel: f.selectPanel,
+    }, 's-new', 'claude')
+    expect(result).toEqual({ ok: false, error: '当前客户端无法打开原生 CLI 主画布' })
+    expect(f.view.launch).toHaveBeenCalledTimes(1)
     expect(f.view.dispose).toHaveBeenCalledTimes(1)
   })
 

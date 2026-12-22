@@ -132,11 +132,30 @@ export function NativeSessionCliOption({ sessionId, useSessions, inventory, laun
   const [choice, setChoice] = React.useState('')
   const [pending, setPending] = React.useState(null)
   const [error, setError] = React.useState('')
+  const sessionRef = React.useRef(sessionId)
+  const mountedRef = React.useRef(false)
+  const requestRef = React.useRef(0)
+  sessionRef.current = sessionId
+  React.useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      // A late reply from this mount must never alter a replacement option.
+      requestRef.current++
+    }
+  }, [])
+  React.useEffect(() => {
+    requestRef.current++
+    setChoice('')
+    setPending(null)
+    setError('')
+  }, [sessionId])
   React.useEffect(() => {
     if (blank) void inventory.refresh()
   }, [blank, inventory, sessionId])
   if (!blank) return null
-  const existing = inventorySnapshot.rows.find(row => row.sessionId === sessionId)
+  const existing = inventorySnapshot.rows.find(row => row.sessionId === sessionId
+    && row.status !== 'exited' && row.status !== 'cleaning')
   if (existing) {
     const name = presets.find(item => item.id === existing.preset)?.name ?? existing.preset
     const status = statusText[existing.status] ?? existing.status
@@ -148,13 +167,16 @@ export function NativeSessionCliOption({ sessionId, useSessions, inventory, laun
       h('span', { className: 'dsh-nsi-arrow', 'aria-hidden': true }, '→')))
   }
   const choose = async event => {
+    const chosenSession = sessionId
+    const request = ++requestRef.current
     const preset = event.currentTarget.value
     setError('')
     if (!preset) { setChoice(''); return }
     setChoice(preset)
     setPending(preset)
     let result
-    try { result = await launchNative(sessionId, preset) } catch (failure) { result = { ok: false, error: messageOf(failure) } }
+    try { result = await launchNative(chosenSession, preset) } catch (failure) { result = { ok: false, error: messageOf(failure) } }
+    if (!mountedRef.current || sessionRef.current !== chosenSession || request !== requestRef.current) return
     if (!result?.ok) {
       setChoice('')
       setError(result?.error || '原生 CLI 未能启动')

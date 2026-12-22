@@ -15,11 +15,14 @@
       "inject": [
         "@deepseek-ai/dsh-client-ui-slots",
         "@deepseek-ai/dsh-api-remotes",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-workspace",
         "@deepseek-ai/dsh-client-ui-sidebar-right"
       ]
     }
   },
-  "description": "Experimental Windows native CLI PTY dock for DSH Web; does not replace Chat",
+  "description": "Experimental Windows native CLI workspace for DSH Web: optional Claude, Codex or Agy PTY at new-session creation; uses the main canvas, not a replacement Chat",
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit"

@@ -13829,7 +13829,7 @@ function NativeCliDock({ sessionId, createNative, parentView, initialOpen = fals
 		state?.phase
 	]);
 	react.default.useEffect(() => {
-		if (!open || !inventory) return;
+		if (!open || !inventory || typeof window === "undefined" || typeof document === "undefined") return;
 		const onFocus = () => {
 			if (typeof document === "undefined" || document.visibilityState !== "hidden") inventory.refresh();
 		};
@@ -14158,9 +14158,18 @@ function NativeInventory({ snapshot, sessionId, onRefresh, onOpenSession, observ
 	const canObserve = typeof observeTerminal === "function";
 	const watching = watched && rows.find((row) => row.terminalId === watched.terminalId) || null;
 	const openSession = (row) => {
+		setNavigationError("");
 		try {
-			const error = onOpenSession(row.sessionId);
-			setNavigationError(typeof error === "string" ? error : "");
+			const result = onOpenSession(row.sessionId);
+			if (result && typeof result.then === "function") {
+				Promise.resolve(result).then((message) => {
+					setNavigationError(typeof message === "string" ? message : "");
+				}, () => {
+					setNavigationError("无法打开所属会话，请先从 DSH 会话列表选择");
+				});
+				return;
+			}
+			setNavigationError(typeof result === "string" ? result : "");
 		} catch {
 			setNavigationError("无法打开所属会话，请先从 DSH 会话列表选择");
 		}
@@ -14261,7 +14270,7 @@ function NativeObservedTerminal({ row, observeTerminal, controlTerminal }) {
 		"data-native-cli-inventory-observation": row.terminalId,
 		...isControl ? { "data-native-cli-control-observation": row.terminalId } : {},
 		"aria-label": isControl ? `正在接管输入：${preset} · PID ${row.pid}` : `只读观察：${preset} · PID ${row.pid}`
-	}, h$2("strong", null, `${isControl ? "正在接管输入" : "只读观察"} · ${preset} · PID ${row.pid}`), isControl && h$2("button", {
+	}, h$2("strong", null, `${isControl ? "正在接管输入" : "只读观察"} · ${preset} · PID ${row.pid}`), controlRequested && h$2("button", {
 		type: "button",
 		"data-native-cli-control-exit": true,
 		onClick: () => setControlRequested(false)
@@ -14289,8 +14298,14 @@ function NativeRemoteInput({ view, state }) {
 	const enabled = typeof view?.input === "function" && state?.phase === "running" && !state.inputPaused;
 	const send = (text) => {
 		if (!enabled) return;
-		setDraft("");
-		Promise.resolve(view.input(text)).then(() => inputRef.current?.focus(), () => {});
+		(async () => {
+			try {
+				await view.input(text);
+				if (view.getSnapshot?.()?.inputPaused) return;
+				setDraft("");
+				inputRef.current?.focus();
+			} catch {}
+		})();
 	};
 	return h$2("div", { "data-native-cli-control-input": true }, h$2("small", {
 		"data-native-cli-control-warning": true,
@@ -14298,7 +14313,7 @@ function NativeRemoteInput({ view, state }) {
 	}, "输入只发送到上方这个其他会话的原生终端，不在此启动、调整尺寸或关闭它。原会话仍保留自己的输入入口，请勿同时键入；退出接管只释放本视图，不关闭原终端。"), h$2("input", {
 		ref: inputRef,
 		"aria-label": "发送到接管的其他原生 CLI",
-		placeholder: "输入文本；回车追加换行并发送",
+		placeholder: "输入文本；回车发送，Ctrl+Enter 换行",
 		autoComplete: "off",
 		spellCheck: false,
 		"data-native-cli-control-text": true,
@@ -14409,6 +14424,8 @@ const mainWorkspaceCss = `
   min-height: 0;
   display: flex;
   flex-direction: column;
+  /* The main canvas is a viewport-sized workbench. The shell and surface own
+     a fixed frame; in a short viewport the terminal output below scrolls. */
   overflow: hidden;
   padding: 0 24px 10px;
   color: var(--nm-text);
@@ -14618,6 +14635,8 @@ const mainWorkspaceCss = `
   height: 100%;
   display: flex;
   flex-direction: column;
+  /* This rounded surface clips only its own frame. The output child is the
+     single vertical/horizontal scrollport when its rows do not fit. */
   overflow: hidden;
   padding: 10px 12px 12px;
   border: 1px solid var(--nm-border);
@@ -14647,6 +14666,11 @@ const mainWorkspaceCss = `
   flex: 1 1 auto;
   width: 100%;
   min-width: 0;
+  /* Override the shared panel's inline 220px floor so a short main-canvas
+     row can shrink the box. At normal height all confirmed rows remain
+     visible; below that, scrolling happens inside this output only. */
+  min-height: 0 !important;
+  overflow: auto !important;
   box-sizing: border-box !important;
   border-radius: 11px;
   padding: 12px 14px !important;
@@ -14926,6 +14950,23 @@ function NativeSessionCliOption({ sessionId, useSessions, inventory, launchNativ
 	const [choice, setChoice] = react.default.useState("");
 	const [pending, setPending] = react.default.useState(null);
 	const [error, setError] = react.default.useState("");
+	const sessionRef = react.default.useRef(sessionId);
+	const mountedRef = react.default.useRef(false);
+	const requestRef = react.default.useRef(0);
+	sessionRef.current = sessionId;
+	react.default.useEffect(() => {
+		mountedRef.current = true;
+		return () => {
+			mountedRef.current = false;
+			requestRef.current++;
+		};
+	}, []);
+	react.default.useEffect(() => {
+		requestRef.current++;
+		setChoice("");
+		setPending(null);
+		setError("");
+	}, [sessionId]);
 	react.default.useEffect(() => {
 		if (blank) inventory.refresh();
 	}, [
@@ -14934,7 +14975,7 @@ function NativeSessionCliOption({ sessionId, useSessions, inventory, launchNativ
 		sessionId
 	]);
 	if (!blank) return null;
-	const existing = inventorySnapshot.rows.find((row) => row.sessionId === sessionId);
+	const existing = inventorySnapshot.rows.find((row) => row.sessionId === sessionId && row.status !== "exited" && row.status !== "cleaning");
 	if (existing) {
 		const name = presets.find((item) => item.id === existing.preset)?.name ?? existing.preset;
 		const status = statusText[existing.status] ?? existing.status;
@@ -14952,6 +14993,8 @@ function NativeSessionCliOption({ sessionId, useSessions, inventory, launchNativ
 		}, "→")));
 	}
 	const choose = async (event) => {
+		const chosenSession = sessionId;
+		const request = ++requestRef.current;
 		const preset = event.currentTarget.value;
 		setError("");
 		if (!preset) {
@@ -14962,13 +15005,14 @@ function NativeSessionCliOption({ sessionId, useSessions, inventory, launchNativ
 		setPending(preset);
 		let result;
 		try {
-			result = await launchNative(sessionId, preset);
+			result = await launchNative(chosenSession, preset);
 		} catch (failure) {
 			result = {
 				ok: false,
 				error: messageOf(failure)
 			};
 		}
+		if (!mountedRef.current || sessionRef.current !== chosenSession || request !== requestRef.current) return;
 		if (!result?.ok) {
 			setChoice("");
 			setError(result?.error || "原生 CLI 未能启动");
@@ -29019,7 +29063,7 @@ function nativeInventoryState({ list }) {
 				try {
 					const rows = await list({});
 					if (disposed || generation !== latest) return false;
-					if (!Array.isArray(rows) || rows.some((row) => !row || typeof row !== "object" || typeof row.sessionId !== "string" || !row.sessionId || typeof row.terminalId !== "string" || row.terminalId !== row.id)) throw new TypeError("终端清单响应无效");
+					if (!Array.isArray(rows) || rows.some((row) => !row || typeof row !== "object" || typeof row.sessionId !== "string" || !row.sessionId || typeof row.terminalId !== "string" || !row.terminalId || row.terminalId !== row.id)) throw new TypeError("终端清单响应无效");
 					const copy = rows.map((row) => Object.freeze({ ...row }));
 					publish({
 						rows: copy,
@@ -29223,13 +29267,19 @@ async function apply(ctx) {
 	};
 	const openRelatedSession = (sessionId) => {
 		const workspace = ctx.get("uiWorkspace");
+		const failure = "无法打开所属会话，请先从 DSH 会话列表选择";
 		if (!workspace || typeof workspace.openSession !== "function") return "当前客户端不支持打开所属会话";
 		try {
-			workspace.openSession(sessionId);
+			const opened = workspace.openSession(sessionId);
+			if (opened && typeof opened.then === "function") return Promise.resolve(opened).then(() => {
+				if (mountRetired) return "";
+				revealNativeTerminal(sessionId);
+				return "";
+			}, () => failure);
 			revealNativeTerminal(sessionId);
 			return "";
 		} catch {
-			return "无法打开所属会话，请先从 DSH 会话列表选择";
+			return failure;
 		}
 	};
 	const createNative = (sessionId) => {
@@ -29257,14 +29307,21 @@ async function apply(ctx) {
 		const service = ctx.get("remote.nativeTerminals");
 		if (!service) throw new Error("原生终端Remote命名空间不可用");
 		transport = nativePanelTransport(service);
+		const observeTerminal = (row) => nativeObserverState({
+			transport,
+			row
+		});
+		const controlTerminal = (row) => nativeInputControlState({
+			transport,
+			row
+		});
 		const inventory = nativeInventoryState({ list: (request) => transport.list(request) });
 		disposers.push(ctx.effect(() => () => inventory.dispose(), "native-cli: release inventory"));
 		disposers.push(ctx.effect(() => () => cancelReveal(), "native-cli: cancel pending terminal reveal"));
 		const showNativeWorkspace = () => {
 			const layout = ctx.get("layout");
 			if (!layout || typeof layout.selectPanel !== "function") return false;
-			layout.selectPanel(NATIVE_MAIN_PANEL_ID);
-			return true;
+			return layout.selectPanel(NATIVE_MAIN_PANEL_ID) !== false;
 		};
 		const launchFromNewSession = (sessionId, preset) => createNativeCliForSession({
 			createNative,
@@ -29276,6 +29333,7 @@ async function apply(ctx) {
 			id: NATIVE_SESSION_CLI_OPTION_ID,
 			order: 30
 		}, (props) => react.default.createElement(NativeSessionCliOption, {
+			key: props.sessionId,
 			sessionId: props.sessionId,
 			useSessions: props.useSessions,
 			inventory,
@@ -29305,14 +29363,8 @@ async function apply(ctx) {
 			createNative,
 			inventory,
 			openRelatedSession,
-			observeTerminal: (row) => nativeObserverState({
-				transport,
-				row
-			}),
-			controlTerminal: (row) => nativeInputControlState({
-				transport,
-				row
-			})
+			observeTerminal,
+			controlTerminal
 		}))));
 		disposers.push(ctx.slots.inject("sidebar.right.pane.tab.title", () => ctx.slots.register({
 			name: "sidebar.right.pane.tab.title",

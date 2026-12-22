@@ -19,6 +19,8 @@ export const mainWorkspaceCss = `
   min-height: 0;
   display: flex;
   flex-direction: column;
+  /* The main canvas is a viewport-sized workbench. The shell and surface own
+     a fixed frame; in a short viewport the terminal output below scrolls. */
   overflow: hidden;
   padding: 0 24px 10px;
   color: var(--nm-text);
@@ -228,6 +230,8 @@ export const mainWorkspaceCss = `
   height: 100%;
   display: flex;
   flex-direction: column;
+  /* This rounded surface clips only its own frame. The output child is the
+     single vertical/horizontal scrollport when its rows do not fit. */
   overflow: hidden;
   padding: 10px 12px 12px;
   border: 1px solid var(--nm-border);
@@ -257,6 +261,11 @@ export const mainWorkspaceCss = `
   flex: 1 1 auto;
   width: 100%;
   min-width: 0;
+  /* Override the shared panel's inline 220px floor so a short main-canvas
+     row can shrink the box. At normal height all confirmed rows remain
+     visible; below that, scrolling happens inside this output only. */
+  min-height: 0 !important;
+  overflow: auto !important;
   box-sizing: border-box !important;
   border-radius: 11px;
   padding: 12px 14px !important;

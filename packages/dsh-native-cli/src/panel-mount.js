@@ -101,13 +101,21 @@ export async function apply(ctx) {
   // owning Session from a successful inventory reply, never a guessed title.
   const openRelatedSession = sessionId => {
     const workspace = ctx.get('uiWorkspace')
+    const failure = '无法打开所属会话，请先从 DSH 会话列表选择'
     if (!workspace || typeof workspace.openSession !== 'function') return '当前客户端不支持打开所属会话'
     try {
-      workspace.openSession(sessionId)
+      const opened = workspace.openSession(sessionId)
+      if (opened && typeof opened.then === 'function') {
+        return Promise.resolve(opened).then(() => {
+          if (mountRetired) return ''
+          revealNativeTerminal(sessionId)
+          return ''
+        }, () => failure)
+      }
       revealNativeTerminal(sessionId)
       return ''
     } catch {
-      return '无法打开所属会话，请先从 DSH 会话列表选择'
+      return failure
     }
   }
   const createNative = (sessionId) => {
@@ -137,14 +145,18 @@ export async function apply(ctx) {
     const service = ctx.get('remote.nativeTerminals')
     if (!service) throw new Error('原生终端Remote命名空间不可用')
     transport = nativePanelTransport(service)
+    // Keep these lease factories stable for the tab lifetime. Creating a new
+    // function on every parent render would replay the observation effect,
+    // disposing and reconnecting a perfectly healthy read/control stream.
+    const observeTerminal = row => nativeObserverState({ transport, row })
+    const controlTerminal = row => nativeInputControlState({ transport, row })
     const inventory = nativeInventoryState({ list: request => transport.list(request) })
     disposers.push(ctx.effect(() => () => inventory.dispose(), 'native-cli: release inventory'))
     disposers.push(ctx.effect(() => () => cancelReveal(), 'native-cli: cancel pending terminal reveal'))
     const showNativeWorkspace = () => {
       const layout = ctx.get('layout')
       if (!layout || typeof layout.selectPanel !== 'function') return false
-      layout.selectPanel(NATIVE_MAIN_PANEL_ID)
-      return true
+      return layout.selectPanel(NATIVE_MAIN_PANEL_ID) !== false
     }
     const launchFromNewSession = (sessionId, preset) => createNativeCliForSession({
       createNative,
@@ -156,6 +168,7 @@ export async function apply(ctx) {
     disposers.push(ctx.slots.inject('conversation.hero.options', () => ctx.slots.register({
       name: 'conversation.hero.options', id: NATIVE_SESSION_CLI_OPTION_ID, order: 30,
     }, props => React.createElement(NativeSessionCliOption, {
+      key: props.sessionId,
       sessionId: props.sessionId,
       useSessions: props.useSessions,
       inventory,
@@ -185,8 +198,8 @@ export async function apply(ctx) {
       createNative,
       inventory,
       openRelatedSession,
-      observeTerminal: row => nativeObserverState({ transport, row }),
-      controlTerminal: row => nativeInputControlState({ transport, row }),
+      observeTerminal,
+      controlTerminal,
     }))))
     disposers.push(ctx.slots.inject('sidebar.right.pane.tab.title', () => ctx.slots.register({
       name: 'sidebar.right.pane.tab.title', key: pageId,

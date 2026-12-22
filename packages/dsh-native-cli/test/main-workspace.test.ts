@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { NativeMainWorkspace, NATIVE_MAIN_PANEL_ID } from '../src/main-workspace.js'
 import { NATIVE_SESSION_CLI_OPTION_ID } from '../src/new-session-cli.js'
 import { apply as applyPanel } from '../src/panel-mount.js'
+import { mainWorkspaceCss } from '../src/main-workspace-style.js'
 
 const tick = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms))
 let host: HTMLDivElement | undefined
@@ -160,5 +161,66 @@ describe('main-canvas terminal', () => {
     expect(host.querySelector('[data-native-cli-preset]')).toBeNull()
     expect(createNative).not.toHaveBeenCalled()
     await act(async () => root.unmount())
+  })
+
+  it('keeps the main canvas bounded while its inner terminal output owns short-viewport scrolling', () => {
+    const declarations = (selector: string) => {
+      const start = mainWorkspaceCss.indexOf(`${selector} {`)
+      expect(start).toBeGreaterThanOrEqual(0)
+      const open = mainWorkspaceCss.indexOf('{', start)
+      return mainWorkspaceCss.slice(open + 1, mainWorkspaceCss.indexOf('}', open))
+    }
+    expect(declarations('.dsh-nm')).toMatch(/height:\s*100%/)
+    expect(declarations('.dsh-nm')).toMatch(/overflow:\s*hidden/)
+    expect(declarations('.dsh-nm [data-native-cli-surface]')).toMatch(/height:\s*100%/)
+    expect(declarations('.dsh-nm [data-native-cli-surface]')).toMatch(/overflow:\s*hidden/)
+    // The shared sidebar output has an inline 220px floor. Only the bounded
+    // main-canvas output overrides that floor and becomes a real scrollport;
+    // normal-height layouts still show every confirmed row without scrolling.
+    const output = declarations('.dsh-nm [data-native-cli-output]')
+    expect(output).toMatch(/flex:\s*1 1 auto/)
+    expect(output).toMatch(/min-height:\s*0\s*!important/)
+    expect(output).toMatch(/overflow:\s*auto\s*!important/)
+  })
+})
+
+describe('native CLI slot wiring', () => {
+  it('keeps lease factories stable, keys blank-session options and reports navigation and layout failures', async () => {
+    const registrations: Array<{ options: any; component: any }> = []
+    const remote = { list: vi.fn(), launch: vi.fn(), input: vi.fn(), resize: vi.fn(), close: vi.fn(), stream: vi.fn() }
+    const layout = { selectPanel: vi.fn(() => false) }
+    const sidebarRight = { mounted: { getSnapshot: vi.fn(() => 'session-other') }, openTab: vi.fn() }
+    const uiWorkspace = { openSession: vi.fn(async () => { throw new Error('navigation rejected') }) }
+    const ctx = {
+      remote: { $mount: vi.fn(async () => vi.fn()) },
+      get: (key: string) => ({
+        'remote.nativeTerminals': remote, layout, sidebarRight, uiWorkspace,
+      } as Record<string, any>)[key],
+      slots: {
+        register: (options: any, component: any) => { registrations.push({ options, component }); return component },
+        inject: (_name: string, factory: () => any) => { factory(); return vi.fn() },
+      },
+      sidebarRightTabs: { register: vi.fn(() => vi.fn()) },
+      effect: () => vi.fn(),
+    }
+    await applyPanel(ctx as any)
+    const tab = registrations.find(entry => entry.options.name === 'sidebar.right.pane.tab')!.component
+    const first = tab({ nativeSessionId: 'session-a' })
+    const second = tab({ nativeSessionId: 'session-a' })
+    expect(first.props.observeTerminal).toBeTypeOf('function')
+    expect(first.props.controlTerminal).toBeTypeOf('function')
+    expect(first.props.observeTerminal).toBe(second.props.observeTerminal)
+    expect(first.props.controlTerminal).toBe(second.props.controlTerminal)
+    const hero = registrations.find(entry => entry.options.name === 'conversation.hero.options')!.component
+    const heroA = hero({ sessionId: 'session-a' })
+    const heroB = hero({ sessionId: 'session-b' })
+    expect(heroA.key).toBe('session-a')
+    expect(heroB.key).toBe('session-b')
+    expect(heroA.props.openNative()).toBe(false)
+    expect(layout.selectPanel).toHaveBeenCalledWith(NATIVE_MAIN_PANEL_ID)
+    expect(await first.props.openRelatedSession('session-other')).toBe('无法打开所属会话，请先从 DSH 会话列表选择')
+    expect(uiWorkspace.openSession).toHaveBeenCalledWith('session-other')
+    expect(sidebarRight.mounted.getSnapshot).not.toHaveBeenCalled()
+    expect(sidebarRight.openTab).not.toHaveBeenCalled()
   })
 })

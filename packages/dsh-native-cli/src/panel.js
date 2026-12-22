@@ -51,7 +51,7 @@ export function NativeCliDock({ sessionId, createNative, parentView, initialOpen
     void inventory.refresh()
   }, [open, inventory, sessionId, state?.phase])
   React.useEffect(() => {
-    if (!open || !inventory) return
+    if (!open || !inventory || typeof window === 'undefined' || typeof document === 'undefined') return
     // Other sessions can change while this panel is visible. Refresh when the
     // user returns to this window, not continuously or while it is hidden.
     const onFocus = () => {
@@ -289,9 +289,16 @@ function NativeInventory({ snapshot, sessionId, onRefresh, onOpenSession, observ
   const canObserve = typeof observeTerminal === 'function'
   const watching = watched && rows.find(row => row.terminalId === watched.terminalId) || null
   const openSession = row => {
+    setNavigationError('')
     try {
-      const error = onOpenSession(row.sessionId)
-      setNavigationError(typeof error === 'string' ? error : '')
+      const result = onOpenSession(row.sessionId)
+      if (result && typeof result.then === 'function') {
+        void Promise.resolve(result).then(message => {
+          setNavigationError(typeof message === 'string' ? message : '')
+        }, () => { setNavigationError('无法打开所属会话，请先从 DSH 会话列表选择') })
+        return
+      }
+      setNavigationError(typeof result === 'string' ? result : '')
     } catch {
       setNavigationError('无法打开所属会话，请先从 DSH 会话列表选择')
     }
@@ -368,7 +375,7 @@ function NativeObservedTerminal({ row, observeTerminal, controlTerminal }) {
     'aria-label': isControl ? `正在接管输入：${preset} · PID ${row.pid}` : `只读观察：${preset} · PID ${row.pid}`,
   },
   h('strong', null, `${isControl ? '正在接管输入' : '只读观察'} · ${preset} · PID ${row.pid}`),
-  isControl && h('button', { type: 'button', 'data-native-cli-control-exit': true,
+  controlRequested && h('button', { type: 'button', 'data-native-cli-control-exit': true,
     onClick: () => setControlRequested(false) }, '退出接管，返回只读观察'),
   leaseError ? h('p', { role: 'status' }, leaseError) : state
     ? h(React.Fragment, null,
@@ -392,15 +399,25 @@ function NativeRemoteInput({ view, state }) {
   const enabled = typeof view?.input === 'function' && state?.phase === 'running' && !state.inputPaused
   const send = text => {
     if (!enabled) return
-    setDraft('')
     // The controller reports rejected writes through inputPaused/inputError.
-    void Promise.resolve(view.input(text)).then(() => inputRef.current?.focus(), () => {})
+    // Keep the draft on either a rejected promise or a Host write failure so
+    // the user can retry after explicitly confirming the same terminal.
+    void (async () => {
+      try {
+        await view.input(text)
+        if (view.getSnapshot?.()?.inputPaused) return
+        setDraft('')
+        inputRef.current?.focus()
+      } catch {
+        // The retained snapshot renders the pause/error; never discard text.
+      }
+    })()
   }
   return h('div', { 'data-native-cli-control-input': true },
     h('small', { 'data-native-cli-control-warning': true, role: 'note' },
       '输入只发送到上方这个其他会话的原生终端，不在此启动、调整尺寸或关闭它。原会话仍保留自己的输入入口，请勿同时键入；退出接管只释放本视图，不关闭原终端。'),
     h('input', { ref: inputRef, 'aria-label': '发送到接管的其他原生 CLI',
-      placeholder: '输入文本；回车追加换行并发送', autoComplete: 'off', spellCheck: false,
+      placeholder: '输入文本；回车发送，Ctrl+Enter 换行', autoComplete: 'off', spellCheck: false,
       'data-native-cli-control-text': true, disabled: !enabled, value: draft,
       onChange: e => setDraft(e.target.value),
       onKeyDown: e => {
@@ -433,9 +450,10 @@ function NativeOutput({ state, outputRef, screenApiRef, view, identity }) {
   return h('div', { 'data-native-cli-surface': true, 'data-native-cli-phase': state.phase },
     h('p', { role: 'status' }, state.error ?? (state.phase === 'running' && state.inputPaused
       ? `输入已暂停：${state.inputError ?? '终端写入未确认'}` : phaseText)),
-    // The emulator keeps the Host's confirmed grid; do not cap or clip its
-    // height to a shorter box. Grow with every row and let the page scroll.
-    // Horizontal overflow remains scrollable for a terminal wider than its pane.
+    // The emulator keeps the Host's confirmed grid. The shared sidebar layout
+    // grows with every row and lets the page scroll. The main-canvas stylesheet
+    // overrides the 220px floor/overflow there so a short viewport scrolls
+    // inside this box instead of clipping rows. Both axes remain reachable.
     h('div', { ref: outputRef, 'data-native-cli-output': true, 'data-native-cli-render-epoch': state.renderEpoch,
       style: { background: '#15171c', padding: '6px', height: 'auto', minHeight: '220px',
         overflow: 'auto', boxSizing: 'content-box' } },

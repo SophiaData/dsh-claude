@@ -79,6 +79,9 @@ it('rejects non-inventory rows without dropping a previous snapshot and has no c
   const missing = nativeInventoryState({ list: vi.fn(async () => [{ ...row('terminal-a', 'session-a'), sessionId: undefined }]) })
   await expect(missing.refresh()).resolves.toBe(false)
   expect(missing.getSnapshot().error).toBe('终端清单响应无效')
+  const blankId = nativeInventoryState({ list: vi.fn(async () => [{ ...row('terminal-a', 'session-a'), id: '', terminalId: '' }]) })
+  await expect(blankId.refresh()).resolves.toBe(false)
+  expect(blankId.getSnapshot()).toMatchObject({ rows: [], error: '终端清单响应无效' })
 })
 
 it('ignores a late list result after disposal and revokes subscriptions', async () => {

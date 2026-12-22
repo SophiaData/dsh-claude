@@ -43,7 +43,7 @@ export function nativeInventoryState({ list }) {
           if (disposed || generation !== latest) return false
           if (!Array.isArray(rows) || rows.some(row => !row || typeof row !== 'object'
             || typeof row.sessionId !== 'string' || !row.sessionId
-            || typeof row.terminalId !== 'string' || row.terminalId !== row.id)) {
+            || typeof row.terminalId !== 'string' || !row.terminalId || row.terminalId !== row.id)) {
             throw new TypeError('终端清单响应无效')
           }
           const copy = rows.map(row => Object.freeze({ ...row }))
