@@ -1,31 +1,40 @@
+/* Generated from src/panel-mount.js by `pnpm run client:build`; do not edit by hand. */
 window.__ModuleLoader__.load({ id: "@sophiadata-ai/dsh-native-cli", factory: (require) => {
 var module = { exports: {} };
-(function(module, exports, require){
-Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
-//#region \0rolldown/runtime.js
+(function(module, exports, require) {
+Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
+// \0rolldown/runtime.js
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
 var __getProtoOf = Object.getPrototypeOf;
 var __hasOwnProp = Object.prototype.hasOwnProperty;
-var __commonJSMin = (cb, mod) => () => (mod || (cb((mod = { exports: {} }).exports, mod), cb = null), mod.exports);
+var __commonJSMin = (cb, mod) => () => (mod || (cb((mod = { exports: {} }).exports, mod, mod.exports), cb = null), mod.exports);
 var __exportAll = (all, no_symbols) => {
 	let target = {};
-	for (var name in all) __defProp(target, name, {
-		get: all[name],
-		enumerable: true
-	});
-	if (!no_symbols) __defProp(target, Symbol.toStringTag, { value: "Module" });
+	for (var name in all) {
+		__defProp(target, name, {
+			get: all[name],
+			enumerable: true
+		});
+	}
+	if (!no_symbols) {
+		__defProp(target, Symbol.toStringTag, { value: "Module" });
+	}
 	return target;
 };
 var __copyProps = (to, from, except, desc) => {
-	if (from && typeof from === "object" || typeof from === "function") for (var keys = __getOwnPropNames(from), i = 0, n = keys.length, key; i < n; i++) {
-		key = keys[i];
-		if (!__hasOwnProp.call(to, key) && key !== except) __defProp(to, key, {
-			get: ((k) => from[k]).bind(null, key),
-			enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable
-		});
+	if (from && typeof from === "object" || typeof from === "function") {
+		for (var keys = __getOwnPropNames(from), i = 0, n = keys.length, key; i < n; i++) {
+			key = keys[i];
+			if (!__hasOwnProp.call(to, key) && key !== except) {
+				__defProp(to, key, {
+					get: ((k) => from[k]).bind(null, key),
+					enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable
+				});
+			}
+		}
 	}
 	return to;
 };
@@ -33,10 +42,11 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
 	value: mod,
 	enumerable: true
 }) : target, mod));
-//#endregion
+
 let react = require("react");
 react = __toESM(react, 1);
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/src/panel-core.js
+
+// src/panel-core.js
 /** Client-side operation view. This module contains no process-spawning API. */
 const presets = Object.freeze([
 	{
@@ -741,8 +751,8 @@ function nativePanelState({ transport, sessionId }) {
 		}
 	};
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/@xterm+xterm@6.0.0/node_modules/@xterm/xterm/lib/xterm.js
+
+// node_modules/.pnpm/@xterm+xterm@6.0.0/node_modules/@xterm/xterm/lib/xterm.js
 var require_xterm = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	(function(e, t) {
 		if ("object" == typeof exports && "object" == typeof module) module.exports = t();
@@ -13369,8 +13379,8 @@ var require_xterm = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 					return !(t.length > e.length) && 0 === d(e, t, 0, i);
 				}, t.commonPrefixLength = function(e, t) {
 					const i = Math.min(e.length, t.length);
-					let s;
-					for (s = 0; s < i; s++) if (e.charCodeAt(s) !== t.charCodeAt(s)) return s;
+					let s = 0;
+					for (; s < i; s++) if (e.charCodeAt(s) !== t.charCodeAt(s)) return s;
 					return i;
 				}, t.commonSuffixLength = function(e, t) {
 					const i = Math.min(e.length, t.length);
@@ -13739,8 +13749,8 @@ var require_xterm = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 		})(), s;
 	})()));
 }));
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/@xterm+addon-fit@0.11.0/node_modules/@xterm/addon-fit/lib/addon-fit.js
+
+// node_modules/.pnpm/@xterm+addon-fit@0.11.0/node_modules/@xterm/addon-fit/lib/addon-fit.js
 var require_addon_fit = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	(function(e, t) {
 		"object" == typeof exports && "object" == typeof module ? module.exports = t() : "function" == typeof define && define.amd ? define([], t) : "object" == typeof exports ? exports.FitAddon = t() : e.FitAddon = t();
@@ -13775,13 +13785,13 @@ var require_addon_fit = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 		})(), e;
 	})()));
 }));
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/src/xterm-style.js
+
+// src/xterm-style.js
 var import_xterm = require_xterm();
 var import_addon_fit = require_addon_fit();
 const xtermCss = "/**\n * Copyright (c) 2014 The xterm.js authors. All rights reserved.\n * Copyright (c) 2012-2013, Christopher Jeffrey (MIT License)\n * https://github.com/chjj/term.js\n * @license MIT\n *\n * Permission is hereby granted, free of charge, to any person obtaining a copy\n * of this software and associated documentation files (the \"Software\"), to deal\n * in the Software without restriction, including without limitation the rights\n * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell\n * copies of the Software, and to permit persons to whom the Software is\n * furnished to do so, subject to the following conditions:\n *\n * The above copyright notice and this permission notice shall be included in\n * all copies or substantial portions of the Software.\n *\n * THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\n * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\n * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\n * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\n * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\n * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN\n * THE SOFTWARE.\n *\n * Originally forked from (with the author's permission):\n *   Fabrice Bellard's javascript vt100 for jslinux:\n *   http://bellard.org/jslinux/\n *   Copyright (c) 2011 Fabrice Bellard\n *   The original design remains. The terminal itself\n *   has been extended to include xterm CSI codes, among\n *   other features.\n */\n\n/**\n *  Default styles for xterm.js\n */\n\n.xterm {\n    cursor: text;\n    position: relative;\n    user-select: none;\n    -ms-user-select: none;\n    -webkit-user-select: none;\n}\n\n.xterm.focus,\n.xterm:focus {\n    outline: none;\n}\n\n.xterm .xterm-helpers {\n    position: absolute;\n    top: 0;\n    /**\n     * The z-index of the helpers must be higher than the canvases in order for\n     * IMEs to appear on top.\n     */\n    z-index: 5;\n}\n\n.xterm .xterm-helper-textarea {\n    padding: 0;\n    border: 0;\n    margin: 0;\n    /* Move textarea out of the screen to the far left, so that the cursor is not visible */\n    position: absolute;\n    opacity: 0;\n    left: -9999em;\n    top: 0;\n    width: 0;\n    height: 0;\n    z-index: -5;\n    /** Prevent wrapping so the IME appears against the textarea at the correct position */\n    white-space: nowrap;\n    overflow: hidden;\n    resize: none;\n}\n\n.xterm .composition-view {\n    /* TODO: Composition position got messed up somewhere */\n    background: #000;\n    color: #FFF;\n    display: none;\n    position: absolute;\n    white-space: nowrap;\n    z-index: 1;\n}\n\n.xterm .composition-view.active {\n    display: block;\n}\n\n.xterm .xterm-viewport {\n    /* On OS X this is required in order for the scroll bar to appear fully opaque */\n    background-color: #000;\n    overflow-y: scroll;\n    cursor: default;\n    position: absolute;\n    right: 0;\n    left: 0;\n    top: 0;\n    bottom: 0;\n}\n\n.xterm .xterm-screen {\n    position: relative;\n}\n\n.xterm .xterm-screen canvas {\n    position: absolute;\n    left: 0;\n    top: 0;\n}\n\n.xterm-char-measure-element {\n    display: inline-block;\n    visibility: hidden;\n    position: absolute;\n    top: 0;\n    left: -9999em;\n    line-height: normal;\n}\n\n.xterm.enable-mouse-events {\n    /* When mouse events are enabled (eg. tmux), revert to the standard pointer cursor */\n    cursor: default;\n}\n\n.xterm.xterm-cursor-pointer,\n.xterm .xterm-cursor-pointer {\n    cursor: pointer;\n}\n\n.xterm.column-select.focus {\n    /* Column selection mode */\n    cursor: crosshair;\n}\n\n.xterm .xterm-accessibility:not(.debug),\n.xterm .xterm-message {\n    position: absolute;\n    left: 0;\n    top: 0;\n    bottom: 0;\n    right: 0;\n    z-index: 10;\n    color: transparent;\n    pointer-events: none;\n}\n\n.xterm .xterm-accessibility-tree:not(.debug) *::selection {\n  color: transparent;\n}\n\n.xterm .xterm-accessibility-tree {\n  font-family: monospace;\n  user-select: text;\n  white-space: pre;\n}\n\n.xterm .xterm-accessibility-tree > div {\n  transform-origin: left;\n  width: fit-content;\n}\n\n.xterm .live-region {\n    position: absolute;\n    left: -9999px;\n    width: 1px;\n    height: 1px;\n    overflow: hidden;\n}\n\n.xterm-dim {\n    /* Dim should not apply to background, so the opacity of the foreground color is applied\n     * explicitly in the generated class and reset to 1 here */\n    opacity: 1 !important;\n}\n\n.xterm-underline-1 { text-decoration: underline; }\n.xterm-underline-2 { text-decoration: double underline; }\n.xterm-underline-3 { text-decoration: wavy underline; }\n.xterm-underline-4 { text-decoration: dotted underline; }\n.xterm-underline-5 { text-decoration: dashed underline; }\n\n.xterm-overline {\n    text-decoration: overline;\n}\n\n.xterm-overline.xterm-underline-1 { text-decoration: overline underline; }\n.xterm-overline.xterm-underline-2 { text-decoration: overline double underline; }\n.xterm-overline.xterm-underline-3 { text-decoration: overline wavy underline; }\n.xterm-overline.xterm-underline-4 { text-decoration: overline dotted underline; }\n.xterm-overline.xterm-underline-5 { text-decoration: overline dashed underline; }\n\n.xterm-strikethrough {\n    text-decoration: line-through;\n}\n\n.xterm-screen .xterm-decoration-container .xterm-decoration {\n	z-index: 6;\n	position: absolute;\n}\n\n.xterm-screen .xterm-decoration-container .xterm-decoration.xterm-decoration-top-layer {\n	z-index: 7;\n}\n\n.xterm-decoration-overview-ruler {\n    z-index: 8;\n    position: absolute;\n    top: 0;\n    right: 0;\n    pointer-events: none;\n}\n\n.xterm-decoration-top {\n    z-index: 2;\n    position: relative;\n}\n\n\n\n/* Derived from vs/base/browser/ui/scrollbar/media/scrollbar.css */\n\n/* xterm.js customization: Override xterm's cursor style */\n.xterm .xterm-scrollable-element > .scrollbar {\n    cursor: default;\n}\n\n/* Arrows */\n.xterm .xterm-scrollable-element > .scrollbar > .scra {\n	cursor: pointer;\n	font-size: 11px !important;\n}\n\n.xterm .xterm-scrollable-element > .visible {\n	opacity: 1;\n\n	/* Background rule added for IE9 - to allow clicks on dom node */\n	background:rgba(0,0,0,0);\n\n	transition: opacity 100ms linear;\n	/* In front of peek view */\n	z-index: 11;\n}\n.xterm .xterm-scrollable-element > .invisible {\n	opacity: 0;\n	pointer-events: none;\n}\n.xterm .xterm-scrollable-element > .invisible.fade {\n	transition: opacity 800ms linear;\n}\n\n/* Scrollable Content Inset Shadow */\n.xterm .xterm-scrollable-element > .shadow {\n	position: absolute;\n	display: none;\n}\n.xterm .xterm-scrollable-element > .shadow.top {\n	display: block;\n	top: 0;\n	left: 3px;\n	height: 3px;\n	width: 100%;\n	box-shadow: var(--vscode-scrollbar-shadow, #000) 0 6px 6px -6px inset;\n}\n.xterm .xterm-scrollable-element > .shadow.left {\n	display: block;\n	top: 3px;\n	left: 0;\n	height: 100%;\n	width: 3px;\n	box-shadow: var(--vscode-scrollbar-shadow, #000) 6px 0 6px -6px inset;\n}\n.xterm .xterm-scrollable-element > .shadow.top-left-corner {\n	display: block;\n	top: 0;\n	left: 0;\n	height: 3px;\n	width: 3px;\n}\n.xterm .xterm-scrollable-element > .shadow.top.left {\n	box-shadow: var(--vscode-scrollbar-shadow, #000) 6px 0 6px -6px inset;\n}\n";
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/src/panel.js
+
+// src/panel.js
 /** Native CLI dock. Plain React/createElement so it can be mounted by the existing Web runtime. */
 const h$2 = react.default.createElement;
 const noSubscribe = () => () => {};
@@ -14401,8 +14411,8 @@ function NativeOutput({ state, outputRef, screenApiRef, view, identity }) {
 		}
 	}, notice));
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/src/main-workspace-style.js
+
+// src/main-workspace-style.js
 /** Full-width main-canvas terminal. Colors inherit the host theme; xterm keeps its dark screen. */
 const mainWorkspaceCss = `
 .dsh-nm {
@@ -14703,8 +14713,8 @@ const mainWorkspaceCss = `
   .dsh-nm-foot { justify-content: flex-end; }
 }
 `;
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/src/main-workspace.js
+
+// src/main-workspace.js
 /** Main-canvas workspace: official global `main` panel, not the sidebar terminal mock. */
 const h$1 = react.default.createElement;
 const NATIVE_MAIN_PANEL_ID = "native-cli";
@@ -14793,8 +14803,8 @@ function NativeMainWorkspace({ useSessions, createNative }) {
 		role: "status"
 	}, h$1("strong", null, "先打开一个项目会话"), h$1("p", null, "原生终端需要关联到一个真实会话。请在左侧新建或打开会话，然后回到「原生 CLI」启动终端。"))), h$1("footer", { className: "dsh-nm-foot" }, h$1("span", { className: "nm-hints" }, h$1("kbd", null, "Enter"), " 发送 · ", h$1("kbd", null, "Ctrl+Shift+Backspace"), " 退出直传"), h$1("span", null, "输入仅发送到所选会话的原生终端 · 进程由宿主管理")));
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/src/new-session-cli.js
+
+// src/new-session-cli.js
 /** Optional native CLI creation on the official blank New Session surface. */
 const h = react.default.createElement;
 const NATIVE_SESSION_CLI_OPTION_ID = "native-cli-new-session";
@@ -15043,11 +15053,12 @@ function NativeSessionCliOption({ sessionId, useSessions, inventory, launchNativ
 		title: error
 	}, error));
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/core.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/core.js
 var _a$1;
 /** A special constant with type `never` */
 const NEVER = /*@__PURE__*/ Object.freeze({ status: "aborted" });
+/* @__NO_SIDE_EFFECTS__ */
 function $constructor(name, initializer, params) {
 	function init(inst, def) {
 		if (!inst._zod) Object.defineProperty(inst, "_zod", {
@@ -15105,8 +15116,8 @@ function config(newConfig) {
 	if (newConfig) Object.assign(globalConfig, newConfig);
 	return globalConfig;
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/util.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/util.js
 var util_exports = /* @__PURE__ */ __exportAll({
 	BIGINT_FORMAT_RANGES: () => BIGINT_FORMAT_RANGES,
 	Class: () => Class,
@@ -15655,8 +15666,8 @@ function uint8ArrayToHex(bytes) {
 var Class = class {
 	constructor(..._args) {}
 };
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/errors.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/errors.js
 const initializer$1 = (inst, def) => {
 	inst.name = "$ZodError";
 	Object.defineProperty(inst, "_zod", {
@@ -15673,8 +15684,8 @@ const initializer$1 = (inst, def) => {
 		enumerable: false
 	});
 };
-const $ZodError = $constructor("$ZodError", initializer$1);
-const $ZodRealError = $constructor("$ZodError", initializer$1, { Parent: Error });
+const $ZodError = /* @__PURE__ */ $constructor("$ZodError", initializer$1);
+const $ZodRealError = /* @__PURE__ */ $constructor("$ZodError", initializer$1, { Parent: Error });
 function flattenError(error, mapper = (issue) => issue.message) {
 	const fieldErrors = {};
 	const formErrors = [];
@@ -15803,8 +15814,8 @@ function prettifyError(error) {
 	}
 	return lines.join("\n");
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/parse.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/parse.js
 const _parse = (_Err) => (schema, value, _ctx, _params) => {
 	const ctx = _ctx ? {
 		..._ctx,
@@ -15927,8 +15938,8 @@ const _safeDecodeAsync = (_Err) => async (schema, value, _ctx) => {
 	return _safeParseAsync(_Err)(schema, value, _ctx);
 };
 const safeDecodeAsync$1 = /* @__PURE__*/ _safeDecodeAsync($ZodRealError);
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/regexes.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/regexes.js
 var regexes_exports = /* @__PURE__ */ __exportAll({
 	base64: () => base64$1,
 	base64url: () => base64url$1,
@@ -16096,8 +16107,8 @@ const sha384_base64url = /*@__PURE__*/ fixedBase64url(64);
 const sha512_hex = /^[0-9a-fA-F]{128}$/;
 const sha512_base64 = /*@__PURE__*/ fixedBase64(86, "==");
 const sha512_base64url = /*@__PURE__*/ fixedBase64url(86);
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/checks.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/checks.js
 const $ZodCheck = /*@__PURE__*/ $constructor("$ZodCheck", (inst, def) => {
 	var _a;
 	inst._zod ?? (inst._zod = {});
@@ -16605,8 +16616,8 @@ const $ZodCheckOverwrite = /*@__PURE__*/ $constructor("$ZodCheckOverwrite", (ins
 		payload.value = def.tx(payload.value);
 	};
 });
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/doc.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/doc.js
 var Doc = class {
 	constructor(args = []) {
 		this.content = [];
@@ -16636,15 +16647,15 @@ var Doc = class {
 		return new F(...args, lines.join("\n"));
 	}
 };
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/versions.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/versions.js
 const version = {
 	major: 4,
 	minor: 4,
 	patch: 3
 };
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/schemas.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/schemas.js
 const $ZodType = /*@__PURE__*/ $constructor("$ZodType", (inst, def) => {
 	var _a;
 	inst ?? (inst = {});
@@ -17444,7 +17455,8 @@ const $ZodObjectJIT = /*@__PURE__*/ $constructor("$ZodObjectJIT", (inst, def) =>
 	let fastpass;
 	const isObject$2 = isObject;
 	const jit = !globalConfig.jitless;
-	const fastEnabled = jit && allowsEval.value;
+	const allowsEval$1 = allowsEval;
+	const fastEnabled = jit && allowsEval$1.value;
 	const catchall = def.catchall;
 	let value;
 	inst._zod.parse = (payload, ctx) => {
@@ -18488,8 +18500,8 @@ function handleRefineResult(result, payload, input, inst) {
 		payload.issues.push(issue(_iss));
 	}
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ar.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ar.js
 const error$49 = () => {
 	const Sizable = {
 		string: {
@@ -18587,8 +18599,8 @@ const error$49 = () => {
 function ar_default() {
 	return { localeError: error$49() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/az.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/az.js
 const error$48 = () => {
 	const Sizable = {
 		string: {
@@ -18686,8 +18698,8 @@ const error$48 = () => {
 function az_default() {
 	return { localeError: error$48() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/be.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/be.js
 function getBelarusianPlural(count, one, few, many) {
 	const absCount = Math.abs(count);
 	const lastDigit = absCount % 10;
@@ -18820,8 +18832,8 @@ const error$47 = () => {
 function be_default() {
 	return { localeError: error$47() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/bg.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/bg.js
 const error$46 = () => {
 	const Sizable = {
 		string: {
@@ -18929,8 +18941,8 @@ const error$46 = () => {
 function bg_default() {
 	return { localeError: error$46() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ca.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ca.js
 const error$45 = () => {
 	const Sizable = {
 		string: {
@@ -19028,8 +19040,8 @@ const error$45 = () => {
 function ca_default() {
 	return { localeError: error$45() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/cs.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/cs.js
 const error$44 = () => {
 	const Sizable = {
 		string: {
@@ -19133,8 +19145,8 @@ const error$44 = () => {
 function cs_default() {
 	return { localeError: error$44() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/da.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/da.js
 const error$43 = () => {
 	const Sizable = {
 		string: {
@@ -19243,8 +19255,8 @@ const error$43 = () => {
 function da_default() {
 	return { localeError: error$43() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/de.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/de.js
 const error$42 = () => {
 	const Sizable = {
 		string: {
@@ -19346,8 +19358,8 @@ const error$42 = () => {
 function de_default() {
 	return { localeError: error$42() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/el.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/el.js
 const error$41 = () => {
 	const Sizable = {
 		string: {
@@ -19450,8 +19462,8 @@ const error$41 = () => {
 function el_default() {
 	return { localeError: error$41() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/en.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/en.js
 const error$40 = () => {
 	const Sizable = {
 		string: {
@@ -19554,8 +19566,8 @@ const error$40 = () => {
 function en_default() {
 	return { localeError: error$40() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/eo.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/eo.js
 const error$39 = () => {
 	const Sizable = {
 		string: {
@@ -19658,8 +19670,8 @@ const error$39 = () => {
 function eo_default() {
 	return { localeError: error$39() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/es.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/es.js
 const error$38 = () => {
 	const Sizable = {
 		string: {
@@ -19785,8 +19797,8 @@ const error$38 = () => {
 function es_default() {
 	return { localeError: error$38() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/fa.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/fa.js
 const error$37 = () => {
 	const Sizable = {
 		string: {
@@ -19888,8 +19900,8 @@ const error$37 = () => {
 function fa_default() {
 	return { localeError: error$37() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/fi.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/fi.js
 const error$36 = () => {
 	const Sizable = {
 		string: {
@@ -20003,8 +20015,8 @@ const error$36 = () => {
 function fi_default() {
 	return { localeError: error$36() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/fr.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/fr.js
 const error$35 = () => {
 	const Sizable = {
 		string: {
@@ -20124,8 +20136,8 @@ const error$35 = () => {
 function fr_default() {
 	return { localeError: error$35() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/fr-CA.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/fr-CA.js
 const error$34 = () => {
 	const Sizable = {
 		string: {
@@ -20223,8 +20235,8 @@ const error$34 = () => {
 function fr_CA_default() {
 	return { localeError: error$34() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/he.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/he.js
 const error$33 = () => {
 	const TypeNames = {
 		string: {
@@ -20528,8 +20540,8 @@ const error$33 = () => {
 function he_default() {
 	return { localeError: error$33() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/hr.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/hr.js
 const error$32 = () => {
 	const Sizable = {
 		string: {
@@ -20645,8 +20657,8 @@ const error$32 = () => {
 function hr_default() {
 	return { localeError: error$32() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/hu.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/hu.js
 const error$31 = () => {
 	const Sizable = {
 		string: {
@@ -20748,8 +20760,8 @@ const error$31 = () => {
 function hu_default() {
 	return { localeError: error$31() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/hy.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/hy.js
 function getArmenianPlural(count, one, many) {
 	return Math.abs(count) === 1 ? one : many;
 }
@@ -20886,8 +20898,8 @@ const error$30 = () => {
 function hy_default() {
 	return { localeError: error$30() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/id.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/id.js
 const error$29 = () => {
 	const Sizable = {
 		string: {
@@ -20985,8 +20997,8 @@ const error$29 = () => {
 function id_default() {
 	return { localeError: error$29() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/is.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/is.js
 const error$28 = () => {
 	const Sizable = {
 		string: {
@@ -21088,8 +21100,8 @@ const error$28 = () => {
 function is_default() {
 	return { localeError: error$28() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/it.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/it.js
 const error$27 = () => {
 	const Sizable = {
 		string: {
@@ -21191,8 +21203,8 @@ const error$27 = () => {
 function it_default() {
 	return { localeError: error$27() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ja.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ja.js
 const error$26 = () => {
 	const Sizable = {
 		string: {
@@ -21294,8 +21306,8 @@ const error$26 = () => {
 function ja_default() {
 	return { localeError: error$26() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ka.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ka.js
 const error$25 = () => {
 	const Sizable = {
 		string: {
@@ -21400,8 +21412,8 @@ const error$25 = () => {
 function ka_default() {
 	return { localeError: error$25() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/km.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/km.js
 const error$24 = () => {
 	const Sizable = {
 		string: {
@@ -21504,14 +21516,14 @@ const error$24 = () => {
 function km_default() {
 	return { localeError: error$24() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/kh.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/kh.js
 /** @deprecated Use `km` instead. */
 function kh_default() {
 	return km_default();
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ko.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ko.js
 const error$23 = () => {
 	const Sizable = {
 		string: {
@@ -21613,8 +21625,8 @@ const error$23 = () => {
 function ko_default() {
 	return { localeError: error$23() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/lt.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/lt.js
 const capitalizeFirstCharacter = (text) => {
 	return text.charAt(0).toUpperCase() + text.slice(1);
 };
@@ -21797,8 +21809,8 @@ const error$22 = () => {
 function lt_default() {
 	return { localeError: error$22() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/mk.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/mk.js
 const error$21 = () => {
 	const Sizable = {
 		string: {
@@ -21900,8 +21912,8 @@ const error$21 = () => {
 function mk_default() {
 	return { localeError: error$21() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ms.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ms.js
 const error$20 = () => {
 	const Sizable = {
 		string: {
@@ -22002,8 +22014,8 @@ const error$20 = () => {
 function ms_default() {
 	return { localeError: error$20() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/nl.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/nl.js
 const error$19 = () => {
 	const Sizable = {
 		string: {
@@ -22106,8 +22118,8 @@ const error$19 = () => {
 function nl_default() {
 	return { localeError: error$19() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/no.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/no.js
 const error$18 = () => {
 	const Sizable = {
 		string: {
@@ -22209,8 +22221,8 @@ const error$18 = () => {
 function no_default() {
 	return { localeError: error$18() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ota.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ota.js
 const error$17 = () => {
 	const Sizable = {
 		string: {
@@ -22313,8 +22325,8 @@ const error$17 = () => {
 function ota_default() {
 	return { localeError: error$17() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ps.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ps.js
 const error$16 = () => {
 	const Sizable = {
 		string: {
@@ -22416,8 +22428,8 @@ const error$16 = () => {
 function ps_default() {
 	return { localeError: error$16() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/pl.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/pl.js
 const error$15 = () => {
 	const Sizable = {
 		string: {
@@ -22519,8 +22531,8 @@ const error$15 = () => {
 function pl_default() {
 	return { localeError: error$15() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/pt.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/pt.js
 const error$14 = () => {
 	const Sizable = {
 		string: {
@@ -22622,8 +22634,8 @@ const error$14 = () => {
 function pt_default() {
 	return { localeError: error$14() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ro.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ro.js
 const error$13 = () => {
 	const Sizable = {
 		string: {
@@ -22739,8 +22751,8 @@ const error$13 = () => {
 function ro_default() {
 	return { localeError: error$13() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ru.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ru.js
 function getRussianPlural(count, one, few, many) {
 	const absCount = Math.abs(count);
 	const lastDigit = absCount % 10;
@@ -22873,8 +22885,8 @@ const error$12 = () => {
 function ru_default() {
 	return { localeError: error$12() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/sl.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/sl.js
 const error$11 = () => {
 	const Sizable = {
 		string: {
@@ -22976,8 +22988,8 @@ const error$11 = () => {
 function sl_default() {
 	return { localeError: error$11() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/sv.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/sv.js
 const error$10 = () => {
 	const Sizable = {
 		string: {
@@ -23079,8 +23091,8 @@ const error$10 = () => {
 function sv_default() {
 	return { localeError: error$10() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ta.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ta.js
 const error$9 = () => {
 	const Sizable = {
 		string: {
@@ -23183,8 +23195,8 @@ const error$9 = () => {
 function ta_default() {
 	return { localeError: error$9() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/th.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/th.js
 const error$8 = () => {
 	const Sizable = {
 		string: {
@@ -23287,8 +23299,8 @@ const error$8 = () => {
 function th_default() {
 	return { localeError: error$8() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/tr.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/tr.js
 const error$7 = () => {
 	const Sizable = {
 		string: {
@@ -23386,8 +23398,8 @@ const error$7 = () => {
 function tr_default() {
 	return { localeError: error$7() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/uk.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/uk.js
 const error$6 = () => {
 	const Sizable = {
 		string: {
@@ -23489,14 +23501,14 @@ const error$6 = () => {
 function uk_default() {
 	return { localeError: error$6() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ua.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ua.js
 /** @deprecated Use `uk` instead. */
 function ua_default() {
 	return uk_default();
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ur.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ur.js
 const error$5 = () => {
 	const Sizable = {
 		string: {
@@ -23599,8 +23611,8 @@ const error$5 = () => {
 function ur_default() {
 	return { localeError: error$5() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/uz.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/uz.js
 const error$4 = () => {
 	const Sizable = {
 		string: {
@@ -23707,8 +23719,8 @@ const error$4 = () => {
 function uz_default() {
 	return { localeError: error$4() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/vi.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/vi.js
 const error$3 = () => {
 	const Sizable = {
 		string: {
@@ -23810,8 +23822,8 @@ const error$3 = () => {
 function vi_default() {
 	return { localeError: error$3() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/zh-CN.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/zh-CN.js
 const error$2 = () => {
 	const Sizable = {
 		string: {
@@ -23914,8 +23926,8 @@ const error$2 = () => {
 function zh_CN_default() {
 	return { localeError: error$2() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/zh-TW.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/zh-TW.js
 const error$1 = () => {
 	const Sizable = {
 		string: {
@@ -24013,8 +24025,8 @@ const error$1 = () => {
 function zh_TW_default() {
 	return { localeError: error$1() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/yo.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/yo.js
 const error = () => {
 	const Sizable = {
 		string: {
@@ -24116,8 +24128,8 @@ const error = () => {
 function yo_default() {
 	return { localeError: error() };
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/index.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/index.js
 var locales_exports = /* @__PURE__ */ __exportAll({
 	ar: () => ar_default,
 	az: () => az_default,
@@ -24172,8 +24184,8 @@ var locales_exports = /* @__PURE__ */ __exportAll({
 	zhCN: () => zh_CN_default,
 	zhTW: () => zh_TW_default
 });
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/registries.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/registries.js
 var _a;
 const $output = Symbol("ZodOutput");
 const $input = Symbol("ZodInput");
@@ -24221,8 +24233,8 @@ function registry() {
 }
 (_a = globalThis).__zod_globalRegistry ?? (_a.__zod_globalRegistry = registry());
 const globalRegistry = globalThis.__zod_globalRegistry;
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/api.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/api.js
 // @__NO_SIDE_EFFECTS__
 function _string(Class, params) {
 	return new Class({
@@ -24953,11 +24965,12 @@ function _intersection(Class, left, right) {
 // @__NO_SIDE_EFFECTS__
 function _tuple(Class, items, _paramsOrRest, _params) {
 	const hasRest = _paramsOrRest instanceof $ZodType;
+	const params = hasRest ? _params : _paramsOrRest;
 	return new Class({
 		type: "tuple",
 		items,
 		rest: hasRest ? _paramsOrRest : null,
-		...normalizeParams(hasRest ? _params : _paramsOrRest)
+		...normalizeParams(params)
 	});
 }
 // @__NO_SIDE_EFFECTS__
@@ -25265,8 +25278,8 @@ function _stringFormat(Class, format, fnOrRegex, _params = {}) {
 	if (fnOrRegex instanceof RegExp) def.pattern = fnOrRegex;
 	return new Class(def);
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/to-json-schema.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/to-json-schema.js
 function initializeContext(params) {
 	let target = params?.target ?? "draft-2020-12";
 	if (target === "draft-4") target = "draft-04";
@@ -25560,8 +25573,8 @@ const createStandardJSONSchemaMethod = (schema, io, processors = {}) => (params)
 	extractDefs(ctx, schema);
 	return finalize(ctx, schema);
 };
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/json-schema-processors.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/json-schema-processors.js
 const formatMap = {
 	guid: "uuid",
 	url: "uri",
@@ -26016,8 +26029,8 @@ function toJSONSchema(input, params) {
 	extractDefs(ctx, input);
 	return finalize(ctx, input);
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/json-schema-generator.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/json-schema-generator.js
 /**
 * Legacy class-based interface for JSON Schema generation.
 * This class wraps the new functional implementation to provide backward compatibility.
@@ -26105,11 +26118,11 @@ var JSONSchemaGenerator = class {
 		return plainResult;
 	}
 };
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/json-schema.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/json-schema.js
 var json_schema_exports = /* @__PURE__ */ __exportAll({});
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/index.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/index.js
 var core_exports = /* @__PURE__ */ __exportAll({
 	$ZodAny: () => $ZodAny,
 	$ZodArray: () => $ZodArray,
@@ -26386,8 +26399,8 @@ var core_exports = /* @__PURE__ */ __exportAll({
 	util: () => util_exports,
 	version: () => version
 });
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/checks.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/checks.js
 var checks_exports = /* @__PURE__ */ __exportAll({
 	endsWith: () => _endsWith,
 	gt: () => _gt,
@@ -26419,8 +26432,8 @@ var checks_exports = /* @__PURE__ */ __exportAll({
 	trim: () => _trim,
 	uppercase: () => _uppercase
 });
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/iso.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/iso.js
 var iso_exports = /* @__PURE__ */ __exportAll({
 	ZodISODate: () => ZodISODate,
 	ZodISODateTime: () => ZodISODateTime,
@@ -26436,31 +26449,31 @@ const ZodISODateTime = /*@__PURE__*/ $constructor("ZodISODateTime", (inst, def) 
 	ZodStringFormat.init(inst, def);
 });
 function datetime(params) {
-	return /* @__PURE__ */ _isoDateTime(ZodISODateTime, params);
+	return _isoDateTime(ZodISODateTime, params);
 }
 const ZodISODate = /*@__PURE__*/ $constructor("ZodISODate", (inst, def) => {
 	$ZodISODate.init(inst, def);
 	ZodStringFormat.init(inst, def);
 });
 function date$2(params) {
-	return /* @__PURE__ */ _isoDate(ZodISODate, params);
+	return _isoDate(ZodISODate, params);
 }
 const ZodISOTime = /*@__PURE__*/ $constructor("ZodISOTime", (inst, def) => {
 	$ZodISOTime.init(inst, def);
 	ZodStringFormat.init(inst, def);
 });
 function time(params) {
-	return /* @__PURE__ */ _isoTime(ZodISOTime, params);
+	return _isoTime(ZodISOTime, params);
 }
 const ZodISODuration = /*@__PURE__*/ $constructor("ZodISODuration", (inst, def) => {
 	$ZodISODuration.init(inst, def);
 	ZodStringFormat.init(inst, def);
 });
 function duration(params) {
-	return /* @__PURE__ */ _isoDuration(ZodISODuration, params);
+	return _isoDuration(ZodISODuration, params);
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/errors.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/errors.js
 const initializer = (inst, issues) => {
 	$ZodError.init(inst, issues);
 	inst.name = "ZodError";
@@ -26482,8 +26495,8 @@ const initializer = (inst, issues) => {
 };
 const ZodError = /*@__PURE__*/ $constructor("ZodError", initializer);
 const ZodRealError = /*@__PURE__*/ $constructor("ZodError", initializer, { Parent: Error });
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/parse.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/parse.js
 const parse = /* @__PURE__ */ _parse(ZodRealError);
 const parseAsync = /* @__PURE__ */ _parseAsync(ZodRealError);
 const safeParse = /* @__PURE__ */ _safeParse(ZodRealError);
@@ -26496,8 +26509,8 @@ const safeEncode = /* @__PURE__ */ _safeEncode(ZodRealError);
 const safeDecode = /* @__PURE__ */ _safeDecode(ZodRealError);
 const safeEncodeAsync = /* @__PURE__ */ _safeEncodeAsync(ZodRealError);
 const safeDecodeAsync = /* @__PURE__ */ _safeDecodeAsync(ZodRealError);
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/schemas.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/schemas.js
 var schemas_exports = /* @__PURE__ */ __exportAll({
 	ZodAny: () => ZodAny,
 	ZodArray: () => ZodArray,
@@ -26754,7 +26767,7 @@ const ZodType = /*@__PURE__*/ $constructor("ZodType", (inst, def) => {
 			return this.check(superRefine(refinement, params));
 		},
 		overwrite(fn) {
-			return this.check(/* @__PURE__ */ _overwrite(fn));
+			return this.check(_overwrite(fn));
 		},
 		optional() {
 			return optional$1(this);
@@ -26838,85 +26851,85 @@ const _ZodString = /*@__PURE__*/ $constructor("_ZodString", (inst, def) => {
 	inst.maxLength = bag.maximum ?? null;
 	_installLazyMethods(inst, "_ZodString", {
 		regex(...args) {
-			return this.check(/* @__PURE__ */ _regex(...args));
+			return this.check(_regex(...args));
 		},
 		includes(...args) {
-			return this.check(/* @__PURE__ */ _includes(...args));
+			return this.check(_includes(...args));
 		},
 		startsWith(...args) {
-			return this.check(/* @__PURE__ */ _startsWith(...args));
+			return this.check(_startsWith(...args));
 		},
 		endsWith(...args) {
-			return this.check(/* @__PURE__ */ _endsWith(...args));
+			return this.check(_endsWith(...args));
 		},
 		min(...args) {
-			return this.check(/* @__PURE__ */ _minLength(...args));
+			return this.check(_minLength(...args));
 		},
 		max(...args) {
-			return this.check(/* @__PURE__ */ _maxLength(...args));
+			return this.check(_maxLength(...args));
 		},
 		length(...args) {
-			return this.check(/* @__PURE__ */ _length(...args));
+			return this.check(_length(...args));
 		},
 		nonempty(...args) {
-			return this.check(/* @__PURE__ */ _minLength(1, ...args));
+			return this.check(_minLength(1, ...args));
 		},
 		lowercase(params) {
-			return this.check(/* @__PURE__ */ _lowercase(params));
+			return this.check(_lowercase(params));
 		},
 		uppercase(params) {
-			return this.check(/* @__PURE__ */ _uppercase(params));
+			return this.check(_uppercase(params));
 		},
 		trim() {
-			return this.check(/* @__PURE__ */ _trim());
+			return this.check(_trim());
 		},
 		normalize(...args) {
-			return this.check(/* @__PURE__ */ _normalize(...args));
+			return this.check(_normalize(...args));
 		},
 		toLowerCase() {
-			return this.check(/* @__PURE__ */ _toLowerCase());
+			return this.check(_toLowerCase());
 		},
 		toUpperCase() {
-			return this.check(/* @__PURE__ */ _toUpperCase());
+			return this.check(_toUpperCase());
 		},
 		slugify() {
-			return this.check(/* @__PURE__ */ _slugify());
+			return this.check(_slugify());
 		}
 	});
 });
 const ZodString = /*@__PURE__*/ $constructor("ZodString", (inst, def) => {
 	$ZodString.init(inst, def);
 	_ZodString.init(inst, def);
-	inst.email = (params) => inst.check(/* @__PURE__ */ _email(ZodEmail, params));
-	inst.url = (params) => inst.check(/* @__PURE__ */ _url(ZodURL, params));
-	inst.jwt = (params) => inst.check(/* @__PURE__ */ _jwt(ZodJWT, params));
-	inst.emoji = (params) => inst.check(/* @__PURE__ */ _emoji(ZodEmoji, params));
-	inst.guid = (params) => inst.check(/* @__PURE__ */ _guid(ZodGUID, params));
-	inst.uuid = (params) => inst.check(/* @__PURE__ */ _uuid(ZodUUID, params));
-	inst.uuidv4 = (params) => inst.check(/* @__PURE__ */ _uuidv4(ZodUUID, params));
-	inst.uuidv6 = (params) => inst.check(/* @__PURE__ */ _uuidv6(ZodUUID, params));
-	inst.uuidv7 = (params) => inst.check(/* @__PURE__ */ _uuidv7(ZodUUID, params));
-	inst.nanoid = (params) => inst.check(/* @__PURE__ */ _nanoid(ZodNanoID, params));
-	inst.guid = (params) => inst.check(/* @__PURE__ */ _guid(ZodGUID, params));
-	inst.cuid = (params) => inst.check(/* @__PURE__ */ _cuid(ZodCUID, params));
-	inst.cuid2 = (params) => inst.check(/* @__PURE__ */ _cuid2(ZodCUID2, params));
-	inst.ulid = (params) => inst.check(/* @__PURE__ */ _ulid(ZodULID, params));
-	inst.base64 = (params) => inst.check(/* @__PURE__ */ _base64(ZodBase64, params));
-	inst.base64url = (params) => inst.check(/* @__PURE__ */ _base64url(ZodBase64URL, params));
-	inst.xid = (params) => inst.check(/* @__PURE__ */ _xid(ZodXID, params));
-	inst.ksuid = (params) => inst.check(/* @__PURE__ */ _ksuid(ZodKSUID, params));
-	inst.ipv4 = (params) => inst.check(/* @__PURE__ */ _ipv4(ZodIPv4, params));
-	inst.ipv6 = (params) => inst.check(/* @__PURE__ */ _ipv6(ZodIPv6, params));
-	inst.cidrv4 = (params) => inst.check(/* @__PURE__ */ _cidrv4(ZodCIDRv4, params));
-	inst.cidrv6 = (params) => inst.check(/* @__PURE__ */ _cidrv6(ZodCIDRv6, params));
-	inst.e164 = (params) => inst.check(/* @__PURE__ */ _e164(ZodE164, params));
+	inst.email = (params) => inst.check(_email(ZodEmail, params));
+	inst.url = (params) => inst.check(_url(ZodURL, params));
+	inst.jwt = (params) => inst.check(_jwt(ZodJWT, params));
+	inst.emoji = (params) => inst.check(_emoji(ZodEmoji, params));
+	inst.guid = (params) => inst.check(_guid(ZodGUID, params));
+	inst.uuid = (params) => inst.check(_uuid(ZodUUID, params));
+	inst.uuidv4 = (params) => inst.check(_uuidv4(ZodUUID, params));
+	inst.uuidv6 = (params) => inst.check(_uuidv6(ZodUUID, params));
+	inst.uuidv7 = (params) => inst.check(_uuidv7(ZodUUID, params));
+	inst.nanoid = (params) => inst.check(_nanoid(ZodNanoID, params));
+	inst.guid = (params) => inst.check(_guid(ZodGUID, params));
+	inst.cuid = (params) => inst.check(_cuid(ZodCUID, params));
+	inst.cuid2 = (params) => inst.check(_cuid2(ZodCUID2, params));
+	inst.ulid = (params) => inst.check(_ulid(ZodULID, params));
+	inst.base64 = (params) => inst.check(_base64(ZodBase64, params));
+	inst.base64url = (params) => inst.check(_base64url(ZodBase64URL, params));
+	inst.xid = (params) => inst.check(_xid(ZodXID, params));
+	inst.ksuid = (params) => inst.check(_ksuid(ZodKSUID, params));
+	inst.ipv4 = (params) => inst.check(_ipv4(ZodIPv4, params));
+	inst.ipv6 = (params) => inst.check(_ipv6(ZodIPv6, params));
+	inst.cidrv4 = (params) => inst.check(_cidrv4(ZodCIDRv4, params));
+	inst.cidrv6 = (params) => inst.check(_cidrv6(ZodCIDRv6, params));
+	inst.e164 = (params) => inst.check(_e164(ZodE164, params));
 	inst.datetime = (params) => inst.check(datetime(params));
 	inst.date = (params) => inst.check(date$2(params));
 	inst.time = (params) => inst.check(time(params));
 	inst.duration = (params) => inst.check(duration(params));
 });
 function string$1(params) {
-	return /* @__PURE__ */ _string(ZodString, params);
+	return _string(ZodString, params);
 }
 const ZodStringFormat = /*@__PURE__*/ $constructor("ZodStringFormat", (inst, def) => {
 	$ZodStringFormat.init(inst, def);
@@ -26927,40 +26940,40 @@ const ZodEmail = /*@__PURE__*/ $constructor("ZodEmail", (inst, def) => {
 	ZodStringFormat.init(inst, def);
 });
 function email(params) {
-	return /* @__PURE__ */ _email(ZodEmail, params);
+	return _email(ZodEmail, params);
 }
 const ZodGUID = /*@__PURE__*/ $constructor("ZodGUID", (inst, def) => {
 	$ZodGUID.init(inst, def);
 	ZodStringFormat.init(inst, def);
 });
 function guid(params) {
-	return /* @__PURE__ */ _guid(ZodGUID, params);
+	return _guid(ZodGUID, params);
 }
 const ZodUUID = /*@__PURE__*/ $constructor("ZodUUID", (inst, def) => {
 	$ZodUUID.init(inst, def);
 	ZodStringFormat.init(inst, def);
 });
 function uuid(params) {
-	return /* @__PURE__ */ _uuid(ZodUUID, params);
+	return _uuid(ZodUUID, params);
 }
 function uuidv4(params) {
-	return /* @__PURE__ */ _uuidv4(ZodUUID, params);
+	return _uuidv4(ZodUUID, params);
 }
 function uuidv6(params) {
-	return /* @__PURE__ */ _uuidv6(ZodUUID, params);
+	return _uuidv6(ZodUUID, params);
 }
 function uuidv7(params) {
-	return /* @__PURE__ */ _uuidv7(ZodUUID, params);
+	return _uuidv7(ZodUUID, params);
 }
 const ZodURL = /*@__PURE__*/ $constructor("ZodURL", (inst, def) => {
 	$ZodURL.init(inst, def);
 	ZodStringFormat.init(inst, def);
 });
 function url(params) {
-	return /* @__PURE__ */ _url(ZodURL, params);
+	return _url(ZodURL, params);
 }
 function httpUrl(params) {
-	return /* @__PURE__ */ _url(ZodURL, {
+	return _url(ZodURL, {
 		protocol: httpProtocol,
 		hostname: domain,
 		...normalizeParams(params)
@@ -26971,14 +26984,14 @@ const ZodEmoji = /*@__PURE__*/ $constructor("ZodEmoji", (inst, def) => {
 	ZodStringFormat.init(inst, def);
 });
 function emoji(params) {
-	return /* @__PURE__ */ _emoji(ZodEmoji, params);
+	return _emoji(ZodEmoji, params);
 }
 const ZodNanoID = /*@__PURE__*/ $constructor("ZodNanoID", (inst, def) => {
 	$ZodNanoID.init(inst, def);
 	ZodStringFormat.init(inst, def);
 });
 function nanoid(params) {
-	return /* @__PURE__ */ _nanoid(ZodNanoID, params);
+	return _nanoid(ZodNanoID, params);
 }
 /**
 * @deprecated CUID v1 is deprecated by its authors due to information leakage
@@ -26997,117 +27010,117 @@ const ZodCUID = /*@__PURE__*/ $constructor("ZodCUID", (inst, def) => {
 * See https://github.com/paralleldrive/cuid.
 */
 function cuid(params) {
-	return /* @__PURE__ */ _cuid(ZodCUID, params);
+	return _cuid(ZodCUID, params);
 }
 const ZodCUID2 = /*@__PURE__*/ $constructor("ZodCUID2", (inst, def) => {
 	$ZodCUID2.init(inst, def);
 	ZodStringFormat.init(inst, def);
 });
 function cuid2(params) {
-	return /* @__PURE__ */ _cuid2(ZodCUID2, params);
+	return _cuid2(ZodCUID2, params);
 }
 const ZodULID = /*@__PURE__*/ $constructor("ZodULID", (inst, def) => {
 	$ZodULID.init(inst, def);
 	ZodStringFormat.init(inst, def);
 });
 function ulid(params) {
-	return /* @__PURE__ */ _ulid(ZodULID, params);
+	return _ulid(ZodULID, params);
 }
 const ZodXID = /*@__PURE__*/ $constructor("ZodXID", (inst, def) => {
 	$ZodXID.init(inst, def);
 	ZodStringFormat.init(inst, def);
 });
 function xid(params) {
-	return /* @__PURE__ */ _xid(ZodXID, params);
+	return _xid(ZodXID, params);
 }
 const ZodKSUID = /*@__PURE__*/ $constructor("ZodKSUID", (inst, def) => {
 	$ZodKSUID.init(inst, def);
 	ZodStringFormat.init(inst, def);
 });
 function ksuid(params) {
-	return /* @__PURE__ */ _ksuid(ZodKSUID, params);
+	return _ksuid(ZodKSUID, params);
 }
 const ZodIPv4 = /*@__PURE__*/ $constructor("ZodIPv4", (inst, def) => {
 	$ZodIPv4.init(inst, def);
 	ZodStringFormat.init(inst, def);
 });
 function ipv4(params) {
-	return /* @__PURE__ */ _ipv4(ZodIPv4, params);
+	return _ipv4(ZodIPv4, params);
 }
 const ZodMAC = /*@__PURE__*/ $constructor("ZodMAC", (inst, def) => {
 	$ZodMAC.init(inst, def);
 	ZodStringFormat.init(inst, def);
 });
 function mac(params) {
-	return /* @__PURE__ */ _mac(ZodMAC, params);
+	return _mac(ZodMAC, params);
 }
 const ZodIPv6 = /*@__PURE__*/ $constructor("ZodIPv6", (inst, def) => {
 	$ZodIPv6.init(inst, def);
 	ZodStringFormat.init(inst, def);
 });
 function ipv6(params) {
-	return /* @__PURE__ */ _ipv6(ZodIPv6, params);
+	return _ipv6(ZodIPv6, params);
 }
 const ZodCIDRv4 = /*@__PURE__*/ $constructor("ZodCIDRv4", (inst, def) => {
 	$ZodCIDRv4.init(inst, def);
 	ZodStringFormat.init(inst, def);
 });
 function cidrv4(params) {
-	return /* @__PURE__ */ _cidrv4(ZodCIDRv4, params);
+	return _cidrv4(ZodCIDRv4, params);
 }
 const ZodCIDRv6 = /*@__PURE__*/ $constructor("ZodCIDRv6", (inst, def) => {
 	$ZodCIDRv6.init(inst, def);
 	ZodStringFormat.init(inst, def);
 });
 function cidrv6(params) {
-	return /* @__PURE__ */ _cidrv6(ZodCIDRv6, params);
+	return _cidrv6(ZodCIDRv6, params);
 }
 const ZodBase64 = /*@__PURE__*/ $constructor("ZodBase64", (inst, def) => {
 	$ZodBase64.init(inst, def);
 	ZodStringFormat.init(inst, def);
 });
 function base64(params) {
-	return /* @__PURE__ */ _base64(ZodBase64, params);
+	return _base64(ZodBase64, params);
 }
 const ZodBase64URL = /*@__PURE__*/ $constructor("ZodBase64URL", (inst, def) => {
 	$ZodBase64URL.init(inst, def);
 	ZodStringFormat.init(inst, def);
 });
 function base64url(params) {
-	return /* @__PURE__ */ _base64url(ZodBase64URL, params);
+	return _base64url(ZodBase64URL, params);
 }
 const ZodE164 = /*@__PURE__*/ $constructor("ZodE164", (inst, def) => {
 	$ZodE164.init(inst, def);
 	ZodStringFormat.init(inst, def);
 });
 function e164(params) {
-	return /* @__PURE__ */ _e164(ZodE164, params);
+	return _e164(ZodE164, params);
 }
 const ZodJWT = /*@__PURE__*/ $constructor("ZodJWT", (inst, def) => {
 	$ZodJWT.init(inst, def);
 	ZodStringFormat.init(inst, def);
 });
 function jwt(params) {
-	return /* @__PURE__ */ _jwt(ZodJWT, params);
+	return _jwt(ZodJWT, params);
 }
 const ZodCustomStringFormat = /*@__PURE__*/ $constructor("ZodCustomStringFormat", (inst, def) => {
 	$ZodCustomStringFormat.init(inst, def);
 	ZodStringFormat.init(inst, def);
 });
 function stringFormat(format, fnOrRegex, _params = {}) {
-	return /* @__PURE__ */ _stringFormat(ZodCustomStringFormat, format, fnOrRegex, _params);
+	return _stringFormat(ZodCustomStringFormat, format, fnOrRegex, _params);
 }
 function hostname(_params) {
-	return /* @__PURE__ */ _stringFormat(ZodCustomStringFormat, "hostname", hostname$1, _params);
+	return _stringFormat(ZodCustomStringFormat, "hostname", hostname$1, _params);
 }
 function hex(_params) {
-	return /* @__PURE__ */ _stringFormat(ZodCustomStringFormat, "hex", hex$1, _params);
+	return _stringFormat(ZodCustomStringFormat, "hex", hex$1, _params);
 }
 function hash(alg, params) {
 	const format = `${alg}_${params?.enc ?? "hex"}`;
 	const regex = regexes_exports[format];
 	if (!regex) throw new Error(`Unrecognized hash format: ${format}`);
-	return /* @__PURE__ */ _stringFormat(ZodCustomStringFormat, format, regex, params);
+	return _stringFormat(ZodCustomStringFormat, format, regex, params);
 }
 const ZodNumber = /*@__PURE__*/ $constructor("ZodNumber", (inst, def) => {
 	$ZodNumber.init(inst, def);
@@ -27115,22 +27128,22 @@ const ZodNumber = /*@__PURE__*/ $constructor("ZodNumber", (inst, def) => {
 	inst._zod.processJSONSchema = (ctx, json, params) => numberProcessor(inst, ctx, json, params);
 	_installLazyMethods(inst, "ZodNumber", {
 		gt(value, params) {
-			return this.check(/* @__PURE__ */ _gt(value, params));
+			return this.check(_gt(value, params));
 		},
 		gte(value, params) {
-			return this.check(/* @__PURE__ */ _gte(value, params));
+			return this.check(_gte(value, params));
 		},
 		min(value, params) {
-			return this.check(/* @__PURE__ */ _gte(value, params));
+			return this.check(_gte(value, params));
 		},
 		lt(value, params) {
-			return this.check(/* @__PURE__ */ _lt(value, params));
+			return this.check(_lt(value, params));
 		},
 		lte(value, params) {
-			return this.check(/* @__PURE__ */ _lte(value, params));
+			return this.check(_lte(value, params));
 		},
 		max(value, params) {
-			return this.check(/* @__PURE__ */ _lte(value, params));
+			return this.check(_lte(value, params));
 		},
 		int(params) {
 			return this.check(int(params));
@@ -27139,22 +27152,22 @@ const ZodNumber = /*@__PURE__*/ $constructor("ZodNumber", (inst, def) => {
 			return this.check(int(params));
 		},
 		positive(params) {
-			return this.check(/* @__PURE__ */ _gt(0, params));
+			return this.check(_gt(0, params));
 		},
 		nonnegative(params) {
-			return this.check(/* @__PURE__ */ _gte(0, params));
+			return this.check(_gte(0, params));
 		},
 		negative(params) {
-			return this.check(/* @__PURE__ */ _lt(0, params));
+			return this.check(_lt(0, params));
 		},
 		nonpositive(params) {
-			return this.check(/* @__PURE__ */ _lte(0, params));
+			return this.check(_lte(0, params));
 		},
 		multipleOf(value, params) {
-			return this.check(/* @__PURE__ */ _multipleOf(value, params));
+			return this.check(_multipleOf(value, params));
 		},
 		step(value, params) {
-			return this.check(/* @__PURE__ */ _multipleOf(value, params));
+			return this.check(_multipleOf(value, params));
 		},
 		finite() {
 			return this;
@@ -27168,26 +27181,26 @@ const ZodNumber = /*@__PURE__*/ $constructor("ZodNumber", (inst, def) => {
 	inst.format = bag.format ?? null;
 });
 function number$1(params) {
-	return /* @__PURE__ */ _number(ZodNumber, params);
+	return _number(ZodNumber, params);
 }
 const ZodNumberFormat = /*@__PURE__*/ $constructor("ZodNumberFormat", (inst, def) => {
 	$ZodNumberFormat.init(inst, def);
 	ZodNumber.init(inst, def);
 });
 function int(params) {
-	return /* @__PURE__ */ _int(ZodNumberFormat, params);
+	return _int(ZodNumberFormat, params);
 }
 function float32(params) {
-	return /* @__PURE__ */ _float32(ZodNumberFormat, params);
+	return _float32(ZodNumberFormat, params);
 }
 function float64(params) {
-	return /* @__PURE__ */ _float64(ZodNumberFormat, params);
+	return _float64(ZodNumberFormat, params);
 }
 function int32(params) {
-	return /* @__PURE__ */ _int32(ZodNumberFormat, params);
+	return _int32(ZodNumberFormat, params);
 }
 function uint32(params) {
-	return /* @__PURE__ */ _uint32(ZodNumberFormat, params);
+	return _uint32(ZodNumberFormat, params);
 }
 const ZodBoolean = /*@__PURE__*/ $constructor("ZodBoolean", (inst, def) => {
 	$ZodBoolean.init(inst, def);
@@ -27195,42 +27208,42 @@ const ZodBoolean = /*@__PURE__*/ $constructor("ZodBoolean", (inst, def) => {
 	inst._zod.processJSONSchema = (ctx, json, params) => booleanProcessor(inst, ctx, json, params);
 });
 function boolean$1(params) {
-	return /* @__PURE__ */ _boolean(ZodBoolean, params);
+	return _boolean(ZodBoolean, params);
 }
 const ZodBigInt = /*@__PURE__*/ $constructor("ZodBigInt", (inst, def) => {
 	$ZodBigInt.init(inst, def);
 	ZodType.init(inst, def);
 	inst._zod.processJSONSchema = (ctx, json, params) => bigintProcessor(inst, ctx, json, params);
-	inst.gte = (value, params) => inst.check(/* @__PURE__ */ _gte(value, params));
-	inst.min = (value, params) => inst.check(/* @__PURE__ */ _gte(value, params));
-	inst.gt = (value, params) => inst.check(/* @__PURE__ */ _gt(value, params));
-	inst.gte = (value, params) => inst.check(/* @__PURE__ */ _gte(value, params));
-	inst.min = (value, params) => inst.check(/* @__PURE__ */ _gte(value, params));
-	inst.lt = (value, params) => inst.check(/* @__PURE__ */ _lt(value, params));
-	inst.lte = (value, params) => inst.check(/* @__PURE__ */ _lte(value, params));
-	inst.max = (value, params) => inst.check(/* @__PURE__ */ _lte(value, params));
-	inst.positive = (params) => inst.check(/* @__PURE__ */ _gt(BigInt(0), params));
-	inst.negative = (params) => inst.check(/* @__PURE__ */ _lt(BigInt(0), params));
-	inst.nonpositive = (params) => inst.check(/* @__PURE__ */ _lte(BigInt(0), params));
-	inst.nonnegative = (params) => inst.check(/* @__PURE__ */ _gte(BigInt(0), params));
-	inst.multipleOf = (value, params) => inst.check(/* @__PURE__ */ _multipleOf(value, params));
+	inst.gte = (value, params) => inst.check(_gte(value, params));
+	inst.min = (value, params) => inst.check(_gte(value, params));
+	inst.gt = (value, params) => inst.check(_gt(value, params));
+	inst.gte = (value, params) => inst.check(_gte(value, params));
+	inst.min = (value, params) => inst.check(_gte(value, params));
+	inst.lt = (value, params) => inst.check(_lt(value, params));
+	inst.lte = (value, params) => inst.check(_lte(value, params));
+	inst.max = (value, params) => inst.check(_lte(value, params));
+	inst.positive = (params) => inst.check(_gt(BigInt(0), params));
+	inst.negative = (params) => inst.check(_lt(BigInt(0), params));
+	inst.nonpositive = (params) => inst.check(_lte(BigInt(0), params));
+	inst.nonnegative = (params) => inst.check(_gte(BigInt(0), params));
+	inst.multipleOf = (value, params) => inst.check(_multipleOf(value, params));
 	const bag = inst._zod.bag;
 	inst.minValue = bag.minimum ?? null;
 	inst.maxValue = bag.maximum ?? null;
 	inst.format = bag.format ?? null;
 });
 function bigint$1(params) {
-	return /* @__PURE__ */ _bigint(ZodBigInt, params);
+	return _bigint(ZodBigInt, params);
 }
 const ZodBigIntFormat = /*@__PURE__*/ $constructor("ZodBigIntFormat", (inst, def) => {
 	$ZodBigIntFormat.init(inst, def);
 	ZodBigInt.init(inst, def);
 });
 function int64(params) {
-	return /* @__PURE__ */ _int64(ZodBigIntFormat, params);
+	return _int64(ZodBigIntFormat, params);
 }
 function uint64(params) {
-	return /* @__PURE__ */ _uint64(ZodBigIntFormat, params);
+	return _uint64(ZodBigIntFormat, params);
 }
 const ZodSymbol = /*@__PURE__*/ $constructor("ZodSymbol", (inst, def) => {
 	$ZodSymbol.init(inst, def);
@@ -27238,7 +27251,7 @@ const ZodSymbol = /*@__PURE__*/ $constructor("ZodSymbol", (inst, def) => {
 	inst._zod.processJSONSchema = (ctx, json, params) => symbolProcessor(inst, ctx, json, params);
 });
 function symbol(params) {
-	return /* @__PURE__ */ _symbol(ZodSymbol, params);
+	return _symbol(ZodSymbol, params);
 }
 const ZodUndefined = /*@__PURE__*/ $constructor("ZodUndefined", (inst, def) => {
 	$ZodUndefined.init(inst, def);
@@ -27246,7 +27259,7 @@ const ZodUndefined = /*@__PURE__*/ $constructor("ZodUndefined", (inst, def) => {
 	inst._zod.processJSONSchema = (ctx, json, params) => undefinedProcessor(inst, ctx, json, params);
 });
 function _undefined(params) {
-	return /* @__PURE__ */ _undefined$1(ZodUndefined, params);
+	return _undefined$1(ZodUndefined, params);
 }
 const ZodNull = /*@__PURE__*/ $constructor("ZodNull", (inst, def) => {
 	$ZodNull.init(inst, def);
@@ -27254,23 +27267,23 @@ const ZodNull = /*@__PURE__*/ $constructor("ZodNull", (inst, def) => {
 	inst._zod.processJSONSchema = (ctx, json, params) => nullProcessor(inst, ctx, json, params);
 });
 function _null(params) {
-	return /* @__PURE__ */ _null$1(ZodNull, params);
+	return _null$1(ZodNull, params);
 }
 const ZodAny = /*@__PURE__*/ $constructor("ZodAny", (inst, def) => {
 	$ZodAny.init(inst, def);
 	ZodType.init(inst, def);
-	inst._zod.processJSONSchema = (ctx, json, params) => void 0;
+	inst._zod.processJSONSchema = (ctx, json, params) => anyProcessor(inst, ctx, json, params);
 });
 function any() {
-	return /* @__PURE__ */ _any(ZodAny);
+	return _any(ZodAny);
 }
 const ZodUnknown = /*@__PURE__*/ $constructor("ZodUnknown", (inst, def) => {
 	$ZodUnknown.init(inst, def);
 	ZodType.init(inst, def);
-	inst._zod.processJSONSchema = (ctx, json, params) => void 0;
+	inst._zod.processJSONSchema = (ctx, json, params) => unknownProcessor(inst, ctx, json, params);
 });
 function unknown() {
-	return /* @__PURE__ */ _unknown(ZodUnknown);
+	return _unknown(ZodUnknown);
 }
 const ZodNever = /*@__PURE__*/ $constructor("ZodNever", (inst, def) => {
 	$ZodNever.init(inst, def);
@@ -27278,7 +27291,7 @@ const ZodNever = /*@__PURE__*/ $constructor("ZodNever", (inst, def) => {
 	inst._zod.processJSONSchema = (ctx, json, params) => neverProcessor(inst, ctx, json, params);
 });
 function never(params) {
-	return /* @__PURE__ */ _never(ZodNever, params);
+	return _never(ZodNever, params);
 }
 const ZodVoid = /*@__PURE__*/ $constructor("ZodVoid", (inst, def) => {
 	$ZodVoid.init(inst, def);
@@ -27286,20 +27299,20 @@ const ZodVoid = /*@__PURE__*/ $constructor("ZodVoid", (inst, def) => {
 	inst._zod.processJSONSchema = (ctx, json, params) => voidProcessor(inst, ctx, json, params);
 });
 function _void(params) {
-	return /* @__PURE__ */ _void$1(ZodVoid, params);
+	return _void$1(ZodVoid, params);
 }
 const ZodDate = /*@__PURE__*/ $constructor("ZodDate", (inst, def) => {
 	$ZodDate.init(inst, def);
 	ZodType.init(inst, def);
 	inst._zod.processJSONSchema = (ctx, json, params) => dateProcessor(inst, ctx, json, params);
-	inst.min = (value, params) => inst.check(/* @__PURE__ */ _gte(value, params));
-	inst.max = (value, params) => inst.check(/* @__PURE__ */ _lte(value, params));
+	inst.min = (value, params) => inst.check(_gte(value, params));
+	inst.max = (value, params) => inst.check(_lte(value, params));
 	const c = inst._zod.bag;
 	inst.minDate = c.minimum ? new Date(c.minimum) : null;
 	inst.maxDate = c.maximum ? new Date(c.maximum) : null;
 });
 function date$1(params) {
-	return /* @__PURE__ */ _date(ZodDate, params);
+	return _date(ZodDate, params);
 }
 const ZodArray = /*@__PURE__*/ $constructor("ZodArray", (inst, def) => {
 	$ZodArray.init(inst, def);
@@ -27308,16 +27321,16 @@ const ZodArray = /*@__PURE__*/ $constructor("ZodArray", (inst, def) => {
 	inst.element = def.element;
 	_installLazyMethods(inst, "ZodArray", {
 		min(n, params) {
-			return this.check(/* @__PURE__ */ _minLength(n, params));
+			return this.check(_minLength(n, params));
 		},
 		nonempty(params) {
-			return this.check(/* @__PURE__ */ _minLength(1, params));
+			return this.check(_minLength(1, params));
 		},
 		max(n, params) {
-			return this.check(/* @__PURE__ */ _maxLength(n, params));
+			return this.check(_maxLength(n, params));
 		},
 		length(n, params) {
-			return this.check(/* @__PURE__ */ _length(n, params));
+			return this.check(_length(n, params));
 		},
 		unwrap() {
 			return this.element;
@@ -27325,7 +27338,7 @@ const ZodArray = /*@__PURE__*/ $constructor("ZodArray", (inst, def) => {
 	});
 });
 function array(element, params) {
-	return /* @__PURE__ */ _array(ZodArray, element, params);
+	return _array(ZodArray, element, params);
 }
 function keyof(schema) {
 	const shape = schema._zod.def.shape;
@@ -27484,11 +27497,12 @@ const ZodTuple = /*@__PURE__*/ $constructor("ZodTuple", (inst, def) => {
 });
 function tuple(items, _paramsOrRest, _params) {
 	const hasRest = _paramsOrRest instanceof $ZodType;
+	const params = hasRest ? _params : _paramsOrRest;
 	return new ZodTuple({
 		type: "tuple",
 		items,
 		rest: hasRest ? _paramsOrRest : null,
-		...normalizeParams(hasRest ? _params : _paramsOrRest)
+		...normalizeParams(params)
 	});
 }
 const ZodRecord = /*@__PURE__*/ $constructor("ZodRecord", (inst, def) => {
@@ -27537,10 +27551,10 @@ const ZodMap = /*@__PURE__*/ $constructor("ZodMap", (inst, def) => {
 	inst._zod.processJSONSchema = (ctx, json, params) => mapProcessor(inst, ctx, json, params);
 	inst.keyType = def.keyType;
 	inst.valueType = def.valueType;
-	inst.min = (...args) => inst.check(/* @__PURE__ */ _minSize(...args));
-	inst.nonempty = (params) => inst.check(/* @__PURE__ */ _minSize(1, params));
-	inst.max = (...args) => inst.check(/* @__PURE__ */ _maxSize(...args));
-	inst.size = (...args) => inst.check(/* @__PURE__ */ _size(...args));
+	inst.min = (...args) => inst.check(_minSize(...args));
+	inst.nonempty = (params) => inst.check(_minSize(1, params));
+	inst.max = (...args) => inst.check(_maxSize(...args));
+	inst.size = (...args) => inst.check(_size(...args));
 });
 function map(keyType, valueType, params) {
 	return new ZodMap({
@@ -27554,10 +27568,10 @@ const ZodSet = /*@__PURE__*/ $constructor("ZodSet", (inst, def) => {
 	$ZodSet.init(inst, def);
 	ZodType.init(inst, def);
 	inst._zod.processJSONSchema = (ctx, json, params) => setProcessor(inst, ctx, json, params);
-	inst.min = (...args) => inst.check(/* @__PURE__ */ _minSize(...args));
-	inst.nonempty = (params) => inst.check(/* @__PURE__ */ _minSize(1, params));
-	inst.max = (...args) => inst.check(/* @__PURE__ */ _maxSize(...args));
-	inst.size = (...args) => inst.check(/* @__PURE__ */ _size(...args));
+	inst.min = (...args) => inst.check(_minSize(...args));
+	inst.nonempty = (params) => inst.check(_minSize(1, params));
+	inst.max = (...args) => inst.check(_maxSize(...args));
+	inst.size = (...args) => inst.check(_size(...args));
 });
 function set(valueType, params) {
 	return new ZodSet({
@@ -27639,12 +27653,12 @@ const ZodFile = /*@__PURE__*/ $constructor("ZodFile", (inst, def) => {
 	$ZodFile.init(inst, def);
 	ZodType.init(inst, def);
 	inst._zod.processJSONSchema = (ctx, json, params) => fileProcessor(inst, ctx, json, params);
-	inst.min = (size, params) => inst.check(/* @__PURE__ */ _minSize(size, params));
-	inst.max = (size, params) => inst.check(/* @__PURE__ */ _maxSize(size, params));
-	inst.mime = (types, params) => inst.check(/* @__PURE__ */ _mime(Array.isArray(types) ? types : [types], params));
+	inst.min = (size, params) => inst.check(_minSize(size, params));
+	inst.max = (size, params) => inst.check(_maxSize(size, params));
+	inst.mime = (types, params) => inst.check(_mime(Array.isArray(types) ? types : [types], params));
 });
 function file(params) {
-	return /* @__PURE__ */ _file(ZodFile, params);
+	return _file(ZodFile, params);
 }
 const ZodTransform = /*@__PURE__*/ $constructor("ZodTransform", (inst, def) => {
 	$ZodTransform.init(inst, def);
@@ -27795,7 +27809,7 @@ const ZodNaN = /*@__PURE__*/ $constructor("ZodNaN", (inst, def) => {
 	inst._zod.processJSONSchema = (ctx, json, params) => nanProcessor(inst, ctx, json, params);
 });
 function nan(params) {
-	return /* @__PURE__ */ _nan(ZodNaN, params);
+	return _nan(ZodNaN, params);
 }
 const ZodPipe = /*@__PURE__*/ $constructor("ZodPipe", (inst, def) => {
 	$ZodPipe.init(inst, def);
@@ -27909,13 +27923,13 @@ function check(fn) {
 	return ch;
 }
 function custom(fn, _params) {
-	return /* @__PURE__ */ _custom(ZodCustom, fn ?? (() => true), _params);
+	return _custom(ZodCustom, fn ?? (() => true), _params);
 }
 function refine(fn, _params = {}) {
-	return /* @__PURE__ */ _refine(ZodCustom, fn, _params);
+	return _refine(ZodCustom, fn, _params);
 }
 function superRefine(fn, params) {
-	return /* @__PURE__ */ _superRefine(fn, params);
+	return _superRefine(fn, params);
 }
 const describe = describe$1;
 const meta = meta$1;
@@ -27939,7 +27953,7 @@ function _instanceof(cls, params = {}) {
 	};
 	return inst;
 }
-const stringbool = (...args) => /* @__PURE__ */ _stringbool({
+const stringbool = (...args) => _stringbool({
 	Codec: ZodCodec,
 	Boolean: ZodBoolean,
 	String: ZodString
@@ -27964,8 +27978,8 @@ function preprocess(fn, schema) {
 		out: schema
 	});
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/compat.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/compat.js
 /** @deprecated Use the raw string literal codes instead, e.g. "invalid_type". */
 const ZodIssueCode = {
 	invalid_type: "invalid_type",
@@ -27991,8 +28005,8 @@ function getErrorMap() {
 /** @deprecated Do not use. Stub definition, only included for zod-to-json-schema compatibility. */
 var ZodFirstPartyTypeKind;
 ZodFirstPartyTypeKind || (ZodFirstPartyTypeKind = {});
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/from-json-schema.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/from-json-schema.js
 const z = {
 	...schemas_exports,
 	...checks_exports,
@@ -28324,8 +28338,8 @@ function fromJSONSchema(schema, params) {
 	};
 	return convertSchema(normalized, ctx);
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/coerce.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/coerce.js
 var coerce_exports = /* @__PURE__ */ __exportAll({
 	bigint: () => bigint,
 	boolean: () => boolean,
@@ -28334,22 +28348,22 @@ var coerce_exports = /* @__PURE__ */ __exportAll({
 	string: () => string
 });
 function string(params) {
-	return /* @__PURE__ */ _coercedString(ZodString, params);
+	return _coercedString(ZodString, params);
 }
 function number(params) {
-	return /* @__PURE__ */ _coercedNumber(ZodNumber, params);
+	return _coercedNumber(ZodNumber, params);
 }
 function boolean(params) {
-	return /* @__PURE__ */ _coercedBoolean(ZodBoolean, params);
+	return _coercedBoolean(ZodBoolean, params);
 }
 function bigint(params) {
-	return /* @__PURE__ */ _coercedBigint(ZodBigInt, params);
+	return _coercedBigint(ZodBigInt, params);
 }
 function date(params) {
-	return /* @__PURE__ */ _coercedDate(ZodDate, params);
+	return _coercedDate(ZodDate, params);
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/external.js
+
+// node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/external.js
 var external_exports = /* @__PURE__ */ __exportAll({
 	$brand: () => $brand,
 	$input: () => $input,
@@ -28591,8 +28605,8 @@ var external_exports = /* @__PURE__ */ __exportAll({
 	xor: () => xor
 });
 config(en_default());
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/@deepseek-ai+dsh-typert-pro_753bc55e35846aeb95840a51ccc6d8e8/node_modules/@deepseek-ai/dsh-typert-protocol/lib/types/remote-info.js
+
+// node_modules/.pnpm/@deepseek-ai+dsh-typert-protocol@0.3.0-rc.4_@deepseek-ai+cordis@4.2.1_@deepseek-ai+dsh-_753bc55e35846aeb95840a51ccc6d8e8/node_modules/@deepseek-ai/dsh-typert-protocol/lib/types/remote-info.js
 /** Lazy assembly of generated Remote definitions using caller-supplied Zod; no runtime imports. */
 /**
 * Retain one generated definition per endpoint without constructing parsers or projections.
@@ -28747,8 +28761,8 @@ var ResultValue = class {
 		return this.projection.value;
 	}
 };
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/src/client-remote.js
+
+// src/client-remote.js
 /** Explicit wire manifest for NativeTerminalService. Not a compiler artifact;
 *  CI must typecheck both manifest and Host with the real Gateway/Cordis. */
 const id = string$1().min(1).max(128);
@@ -28877,7 +28891,7 @@ const methods = [
 *  service return boundary are re-read by the UI; an opaque failure is an
 *  error, not a pretend closed process. */
 function nativeClientContribution(create = external_exports) {
-	return createTypertRemoteInfo({
+	const spec = {
 		package: common.package,
 		methods: Object.fromEntries(methods.map(([method, shape]) => {
 			const request = params(shape);
@@ -28902,7 +28916,8 @@ function nativeClientContribution(create = external_exports) {
 				}
 			}];
 		}))
-	}, create);
+	};
+	return createTypertRemoteInfo(spec, create);
 }
 /** Must be composed with an authenticated Client Connection. */
 function nativeDesktopTransport(remote) {
@@ -29011,8 +29026,8 @@ function nativePanelTransport(remote) {
 		}
 	};
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/src/inventory-core.js
+
+// src/inventory-core.js
 /** Read-only, host-wide terminal inventory. It has no control methods. */
 function nativeInventoryState({ list }) {
 	if (typeof list !== "function") throw new TypeError("终端清单缺少读取函数");
@@ -29091,8 +29106,8 @@ function nativeInventoryState({ list }) {
 		}
 	};
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/src/observer-core.js
+
+// src/observer-core.js
 /** A read-only subscription to one already-owned native terminal.
 * The normal panel controller is reused only for list/stream parsing and
 * replay offsets. Its launch/input/resize/close operations are never exposed
@@ -29123,8 +29138,8 @@ function nativeObserverState({ transport, row }) {
 		}
 	});
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/src/input-control-core.js
+
+// src/input-control-core.js
 /** Explicit input control for one already-listed owner/session terminal.
 * Displays and writes through a private parser only via list/stream/input.
 * It never adopts a replacement terminal ID or exposes launch/resize/close. */
@@ -29161,8 +29176,8 @@ function nativeInputControlState({ transport, row }) {
 		}
 	});
 }
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/src/panel-mount.js
+
+// src/panel-mount.js
 /** Client UI assembly for the existing sidebar. No new shell or terminal API. */
 const inject = [
 	"slots",
@@ -29407,10 +29422,9 @@ async function apply(ctx) {
 		throw error;
 	}
 }
-//#endregion
+
 exports.apply = apply;
 exports.inject = inject;
-
 })(module, module.exports, require);
 return module.exports;
 }});
