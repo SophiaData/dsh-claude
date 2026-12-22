@@ -19,12 +19,12 @@
 - 真实 Cordis Service 探针覆盖双 Agent/终端映射、越界终端 ID 的写入拒绝、确认关闭后的逐条移除、未确认清理保留原归属。离线官方 Gateway/Client 探针用合成 Agent/PTY 验证两条非空归属行的严格解码、未授权 guest 被 Gateway 拒绝且错误不含终端 UUID、只有部署策略放行后才返回清单。真实 `Gateway.stream` 的场景中，测试策略按 action 裁决：只获 `nativeTerminals/list` 放行的 guest 已从清单拿到真实 terminalId，但请求 stream 仍收到 `remote-access/denied`，拒绝错误不含终端 UUID 或已写入的合成输出；部署策略明确再放行 `nativeTerminals/stream` 后，guest 才收到 `ready` 与该输出的真实回放字节。非 owner 能否观察由部署策略决定，服务 `liveOwner` 不按调用者身份做孤立隔离。这些是真实 Gateway/Client 的内存合成探针，不是认证 HTTP/Desktop 或真实浏览器非 owner 的实测。
 - 同一内存探针额外加载实际 `nativeInputControlState`：用真实 Client Remote 的 `list`/`input`、真实 `Gateway.stream` 给固定原行建立租约，确认门面无 launch/resize/close，真实 `input` 只将指定文本写入该合成 PTY 的记录数组一次；释放租约后该终端仍为 `running`。它验证控制核心到真实 Gateway/Client/Service 的接线与输入写入，不启动真实 CLI，也不替代浏览器 UI 验收。
 - 已有隔离 Windows DSH Web 验收真实启动 Claude、Codex、Agy、读取首屏、清单、只读观察和关闭回收；真实 Claude 运行中，B 的自有终端仍是当前会话不存在但可观察到 A 的实际 TUI，停止/重连不影响原 PID，也可回原会话并显示既有终端。观察区复用 xterm 的只读画面（`disableStdin`、不接 `onData`，隐藏辅助 textarea 不参与 Tab 顺序），观察状态不渲染终端输入控件。
-- **接管输入在本提交的真实浏览器结果未确认**：在隔离 Web 中真实点击启动 Claude 后，清单确实显示运行中的真实 PID，面板可进入“正在接管输入”且输入字段启用；但 EgoLite 的绘制/动画在原生面板内持续冻结，xterm 实际只渲染空白行（即使把被暂停的纯 CSS 过渡 `finish()` 到面板位于视口内），因此没有取得真实首屏、实际输入回声、退出后进程存活或真关闭的浏览器证据，也没有在该失败流程中发送输入。该项由上述本地核心/React 回归、真实 Gateway/Client/Service 内存集成探针与 CI 覆盖，仍不列为真实浏览器端到端通过。前期只读观察和真关闭验证不作为接管输入可用性的证明。该临时包从未安装到用户 Desktop。
+- **接管输入在本提交的真实浏览器端到端结果未确认**：隔离 Web 加载本提交正式包后，一次真实 Claude 启动（PID 47340）确曾渲染首屏 `Claude Code v2.1.351`，但切到另一会话时标签视口变为 0，流程在进入观察/接管前停止。后续全新 EgoLite 任务多次成功启动真实 Claude、清单显示运行 PID 并启用接管控件，面板经纯 CSS transitions `finish()` 后位于宽1379视口内；然而即使页面 visible/focus、等待21秒、xterm存在28行，行内容持续为空，无法确认首屏或实际文本回声。因而没有实际输入回声、接管中退出后同 PID 存活或该路径真关闭的浏览器证据；这些失败流程没有发送任何 CLI 输入。本项由上述本地核心/React回归、真实 Gateway/Client/Service 内存合成PTY探针与CI覆盖，仍不列为真实浏览器端到端通过；先前启动首屏/只读观察不作为接管输入可用性的证明。该临时包从未安装到用户Desktop。
 
 ## 不在当前交付
 
 - 清单可在用户显式接管后向其他归属运行中终端发送文本/回车；这不是独占控制，原会话仍可输入。未交付在清单内启动、调整尺寸或关闭其他会话终端、raw 按键直通、命令重放或批量启停；这些管理操作仍须回到原会话。没有独立窗口壳、安装器、发布或自动合并。
 - 真实网页未同时运行两个 live 终端验证当前与其他的两行同屏；未对 Mac/Linux 做真实 PTY 验证；未验证生产 Desktop 安装、真实浏览器中的非 owner 拒绝警示、登录/多轮模型任务、物理窗口切换动效或完整像素级视觉审阅。
-- 历史测试副作用披露保留：早先候选的一个 raw 输入回归曾因行残留误发按键并触发真实模型回复；当前接管输入真实验收在取得可确认画面之前停止，没有实际发送 CLI 文本/Enter 或模型消息；接管 UI 交互由模拟传输回归覆盖，输入控制核心另经真实 Gateway/Client 的内存合成 PTY 探针验证。
+- 历史测试副作用披露保留：早先候选的一个 raw 输入回归曾因行残留误发按键并触发真实模型回复；当前接管路径的真实验收在切到另一会话/取得可确认接管画面阶段停止，没有实际发送 CLI 文本/Enter 或模型消息；接管 UI 交互由模拟传输回归覆盖，输入控制核心另经真实 Gateway/Client 的内存合成 PTY 探针验证。
 
 [![](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)
