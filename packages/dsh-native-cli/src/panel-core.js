@@ -101,6 +101,7 @@ export function nativePanelState({ transport, sessionId }) {
   let operation = 0
   let inputQueue = Promise.resolve()
   let inputEpoch = 0
+  let inputPending = false
   let afterDispose
   let finishAfterDispose
   const snapshot = { phase: 'idle', text: '', exitCode: null, error: null, snapshotBytes: 0 }
@@ -286,6 +287,7 @@ export function nativePanelState({ transport, sessionId }) {
       const op = ++operation
       inputQueue = Promise.resolve()
       inputEpoch++
+      inputPending = false
       try {
         if (!presets.some(p => p.id === preset)) throw new Error('请选择 Claude / Codex / Agy')
         if (active) {
@@ -357,7 +359,7 @@ export function nativePanelState({ transport, sessionId }) {
       // Key events are separate RPCs. Keep them in browser order, while a new
       // operation starts a fresh queue so a stalled old write cannot block a
       // replacement terminal. Old queued writes become inert when they run.
-      const current = inputQueue.then(async () => {
+      const pump = async () => {
         if (disposed || epoch !== inputEpoch || op !== operation || active !== target || clearPending || snapshot.phase !== 'running') return
         try { await call('input', { id: target.id, text }) } catch (e) {
           // An old send must not paint an error over a closed, replaced, or
@@ -368,11 +370,17 @@ export function nativePanelState({ transport, sessionId }) {
             // owned; new operations already get a fresh queue/epoch.
             inputEpoch++
             inputQueue = Promise.resolve()
+            inputPending = false
             fail(e)
           }
         }
-      })
+      }
+      let current
+      if (inputPending) current = inputQueue.then(pump)
+      else { inputPending = true; current = pump() }
       inputQueue = current
+      const settled = () => { if (inputQueue === current) inputPending = false }
+      void current.then(settled, settled)
       return current
     },
     async close() {
@@ -383,6 +391,7 @@ export function nativePanelState({ transport, sessionId }) {
       const op = ++operation
       inputQueue = Promise.resolve()
       inputEpoch++
+      inputPending = false
       try {
         // Detach the old observation while the Host handles the request.
         // Its output is not evidence that a pending close was confirmed.

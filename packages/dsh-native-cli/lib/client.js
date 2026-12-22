@@ -190,6 +190,7 @@ function nativePanelState({ transport, sessionId }) {
 	let operation = 0;
 	let inputQueue = Promise.resolve();
 	let inputEpoch = 0;
+	let inputPending = false;
 	let afterDispose;
 	let finishAfterDispose;
 	const snapshot = {
@@ -404,6 +405,7 @@ function nativePanelState({ transport, sessionId }) {
 			const op = ++operation;
 			inputQueue = Promise.resolve();
 			inputEpoch++;
+			inputPending = false;
 			try {
 				if (!presets.some((p) => p.id === preset)) throw new Error("请选择 Claude / Codex / Agy");
 				if (active) {
@@ -464,7 +466,7 @@ function nativePanelState({ transport, sessionId }) {
 			const target = active;
 			const op = operation;
 			const epoch = inputEpoch;
-			const current = inputQueue.then(async () => {
+			const pump = async () => {
 				if (disposed || epoch !== inputEpoch || op !== operation || active !== target || clearPending || snapshot.phase !== "running") return;
 				try {
 					await call("input", {
@@ -475,11 +477,22 @@ function nativePanelState({ transport, sessionId }) {
 					if (!disposed && epoch === inputEpoch && op === operation && active === target && snapshot.phase === "running") {
 						inputEpoch++;
 						inputQueue = Promise.resolve();
+						inputPending = false;
 						fail(e);
 					}
 				}
-			});
+			};
+			let current;
+			if (inputPending) current = inputQueue.then(pump);
+			else {
+				inputPending = true;
+				current = pump();
+			}
 			inputQueue = current;
+			const settled = () => {
+				if (inputQueue === current) inputPending = false;
+			};
+			current.then(settled, settled);
 			return current;
 		},
 		async close() {
@@ -487,6 +500,7 @@ function nativePanelState({ transport, sessionId }) {
 			const op = ++operation;
 			inputQueue = Promise.resolve();
 			inputEpoch++;
+			inputPending = false;
 			try {
 				clearing = true;
 				clearPending = true;
