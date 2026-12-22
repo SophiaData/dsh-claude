@@ -41,6 +41,7 @@ export async function apply(ctx) {
       let released = false
       const lease = {
         getSnapshot: () => source.getSnapshot(),
+        readOutput: (epoch, offset) => source.readOutput(epoch, offset),
         subscribe: listener => {
           if (disposed || released || typeof listener !== 'function') return () => {}
           return source.subscribe(() => listener())

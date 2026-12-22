@@ -189,6 +189,20 @@ function nativePanelState({ transport, sessionId }) {
 	let stopOutput;
 	let disposed = false;
 	let decoder = new TextDecoder();
+	let renderReplay = "";
+	let renderBase = 0;
+	let renderEnd = 0;
+	const resetRenderReplay = () => {
+		renderReplay = "";
+		renderBase = 0;
+		renderEnd = 0;
+	};
+	const appendRenderReplay = (decoded) => {
+		if (!decoded) return;
+		renderEnd += decoded.length;
+		renderReplay = (renderReplay + decoded).slice(-1048576);
+		renderBase = renderEnd - renderReplay.length;
+	};
 	let clearing = false;
 	let clearPending = false;
 	let launchPending = false;
@@ -271,6 +285,7 @@ function nativePanelState({ transport, sessionId }) {
 			snapshot.snapshotBytes = 0;
 			decoder = new TextDecoder();
 			snapshot.renderEpoch++;
+			resetRenderReplay();
 			snapshot.outputRevision++;
 			resetInputQueue();
 			clearInputFailure();
@@ -326,6 +341,7 @@ function nativePanelState({ transport, sessionId }) {
 		if (!preserveError) snapshot.error = null;
 		snapshot.text = "";
 		snapshot.renderEpoch++;
+		resetRenderReplay();
 		snapshot.outputRevision++;
 		snapshot.exitCode = null;
 		snapshot.snapshotBytes = 0;
@@ -372,10 +388,14 @@ function nativePanelState({ transport, sessionId }) {
 					snapshot.phase = "running";
 				} else if (!opened) return invalidFrame(/* @__PURE__ */ new Error("终端流尚未就绪，不能接收数据或退出"));
 				else if (payload.type === "chunk") {
-					snapshot.text = (snapshot.text + decoder.decode(Uint8Array.from(atob(payload.b64), (c) => c.charCodeAt(0)), { stream: true })).slice(-262144);
+					const decoded = decoder.decode(Uint8Array.from(atob(payload.b64), (c) => c.charCodeAt(0)), { stream: true });
+					snapshot.text = (snapshot.text + decoded).slice(-262144);
+					appendRenderReplay(decoded);
 					snapshot.outputRevision++;
 				} else if (payload.type === "exit") {
-					snapshot.text += decoder.decode();
+					const decoded = decoder.decode();
+					snapshot.text += decoded;
+					appendRenderReplay(decoded);
 					snapshot.outputRevision++;
 					snapshot.phase = "exited";
 					snapshot.exitCode = payload.exitCode;
@@ -385,7 +405,9 @@ function nativePanelState({ transport, sessionId }) {
 					snapshot.resizeError = null;
 					terminal = true;
 				} else if (payload.type === "closed") {
-					snapshot.text += decoder.decode();
+					const decoded = decoder.decode();
+					snapshot.text += decoded;
+					appendRenderReplay(decoded);
 					snapshot.outputRevision++;
 					snapshot.phase = payload.exitCode === null ? "closed" : "exited";
 					snapshot.exitCode = payload.exitCode;
@@ -396,7 +418,9 @@ function nativePanelState({ transport, sessionId }) {
 					resetResizeQueue();
 					snapshot.resizeError = null;
 				} else if (payload.type === "unconfirmed") {
-					snapshot.text += decoder.decode();
+					const decoded = decoder.decode();
+					snapshot.text += decoded;
+					appendRenderReplay(decoded);
 					snapshot.outputRevision++;
 					snapshot.phase = "unknown";
 					snapshot.error = payload.message;
@@ -448,6 +472,30 @@ function nativePanelState({ transport, sessionId }) {
 			listeners.add(listener);
 			return () => {
 				listeners.delete(listener);
+			};
+		},
+		/** Pull renderer input from this attachment's replay window, not from
+		*  snapshot.text (which other consumers may still bound at 262144 chars).
+		*  A null offset starts a fresh emulator; an offset behind the retained
+		*  window is an explicit gap, never permission to splice a tail into it. */
+		readOutput(epoch, offset) {
+			if (!Number.isInteger(epoch) || epoch !== snapshot.renderEpoch) return {
+				epoch: snapshot.renderEpoch,
+				reset: true,
+				offset: renderBase,
+				end: renderEnd,
+				text: renderReplay,
+				truncated: renderBase > 0
+			};
+			const requested = offset === null || !Number.isInteger(offset) || offset < renderBase || offset > renderEnd ? renderBase : offset;
+			const gap = offset !== null && requested !== offset;
+			return {
+				epoch: snapshot.renderEpoch,
+				reset: offset === null || gap,
+				offset: requested,
+				end: renderEnd,
+				text: renderReplay.slice(requested - renderBase),
+				truncated: gap || offset === null && renderBase > 0
 			};
 		},
 		async refresh() {
@@ -512,6 +560,7 @@ function nativePanelState({ transport, sessionId }) {
 						snapshot.phase = closed.exitCode === null ? "closed" : closed.exitCode === 0 ? "idle" : "exited";
 						snapshot.text = "";
 						snapshot.renderEpoch++;
+						resetRenderReplay();
 						snapshot.outputRevision++;
 						publish();
 					} catch (error) {
@@ -659,6 +708,7 @@ function nativePanelState({ transport, sessionId }) {
 				snapshot.phase = result.exitCode === null ? "closed" : result.exitCode === 0 ? "idle" : "exited";
 				snapshot.text = "";
 				snapshot.renderEpoch++;
+				resetRenderReplay();
 				snapshot.outputRevision++;
 				decoder = new TextDecoder();
 				resetInputQueue();
@@ -692,7 +742,7 @@ function nativePanelState({ transport, sessionId }) {
 	};
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/@xterm+xterm@6.0.0/node_modules/@xterm/xterm/lib/xterm.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/@xterm+xterm@6.0.0/node_modules/@xterm/xterm/lib/xterm.js
 var require_xterm = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	(function(e, t) {
 		if ("object" == typeof exports && "object" == typeof module) module.exports = t();
@@ -13690,7 +13740,7 @@ var require_xterm = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	})()));
 }));
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/@xterm+addon-fit@0.11.0/node_modules/@xterm/addon-fit/lib/addon-fit.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/@xterm+addon-fit@0.11.0/node_modules/@xterm/addon-fit/lib/addon-fit.js
 var require_addon_fit = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	(function(e, t) {
 		"object" == typeof exports && "object" == typeof module ? module.exports = t() : "function" == typeof define && define.amd ? define([], t) : "object" == typeof exports ? exports.FitAddon = t() : e.FitAddon = t();
@@ -13726,27 +13776,9 @@ var require_addon_fit = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	})()));
 }));
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/src/terminal-render.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/src/xterm-style.js
 var import_xterm = require_xterm();
 var import_addon_fit = require_addon_fit();
-/** Compute the incremental write for a read-only xterm.js screen. Raw string
-*  slices are fed to the emulator, never evaluated or inserted as HTML. */
-function terminalOutputDelta(previous, next) {
-	if (typeof next !== "string" || next.length === 0) return {
-		reset: typeof previous === "string" && previous.length > 0,
-		write: ""
-	};
-	if (typeof previous === "string" && next.startsWith(previous)) return {
-		reset: false,
-		write: next.slice(previous.length)
-	};
-	return {
-		reset: typeof previous === "string" && previous.length > 0,
-		write: next
-	};
-}
-//#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/src/xterm-style.js
 const xtermCss = "/**\n * Copyright (c) 2014 The xterm.js authors. All rights reserved.\n * Copyright (c) 2012-2013, Christopher Jeffrey (MIT License)\n * https://github.com/chjj/term.js\n * @license MIT\n *\n * Permission is hereby granted, free of charge, to any person obtaining a copy\n * of this software and associated documentation files (the \"Software\"), to deal\n * in the Software without restriction, including without limitation the rights\n * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell\n * copies of the Software, and to permit persons to whom the Software is\n * furnished to do so, subject to the following conditions:\n *\n * The above copyright notice and this permission notice shall be included in\n * all copies or substantial portions of the Software.\n *\n * THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\n * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\n * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\n * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\n * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\n * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN\n * THE SOFTWARE.\n *\n * Originally forked from (with the author's permission):\n *   Fabrice Bellard's javascript vt100 for jslinux:\n *   http://bellard.org/jslinux/\n *   Copyright (c) 2011 Fabrice Bellard\n *   The original design remains. The terminal itself\n *   has been extended to include xterm CSI codes, among\n *   other features.\n */\n\n/**\n *  Default styles for xterm.js\n */\n\n.xterm {\n    cursor: text;\n    position: relative;\n    user-select: none;\n    -ms-user-select: none;\n    -webkit-user-select: none;\n}\n\n.xterm.focus,\n.xterm:focus {\n    outline: none;\n}\n\n.xterm .xterm-helpers {\n    position: absolute;\n    top: 0;\n    /**\n     * The z-index of the helpers must be higher than the canvases in order for\n     * IMEs to appear on top.\n     */\n    z-index: 5;\n}\n\n.xterm .xterm-helper-textarea {\n    padding: 0;\n    border: 0;\n    margin: 0;\n    /* Move textarea out of the screen to the far left, so that the cursor is not visible */\n    position: absolute;\n    opacity: 0;\n    left: -9999em;\n    top: 0;\n    width: 0;\n    height: 0;\n    z-index: -5;\n    /** Prevent wrapping so the IME appears against the textarea at the correct position */\n    white-space: nowrap;\n    overflow: hidden;\n    resize: none;\n}\n\n.xterm .composition-view {\n    /* TODO: Composition position got messed up somewhere */\n    background: #000;\n    color: #FFF;\n    display: none;\n    position: absolute;\n    white-space: nowrap;\n    z-index: 1;\n}\n\n.xterm .composition-view.active {\n    display: block;\n}\n\n.xterm .xterm-viewport {\n    /* On OS X this is required in order for the scroll bar to appear fully opaque */\n    background-color: #000;\n    overflow-y: scroll;\n    cursor: default;\n    position: absolute;\n    right: 0;\n    left: 0;\n    top: 0;\n    bottom: 0;\n}\n\n.xterm .xterm-screen {\n    position: relative;\n}\n\n.xterm .xterm-screen canvas {\n    position: absolute;\n    left: 0;\n    top: 0;\n}\n\n.xterm-char-measure-element {\n    display: inline-block;\n    visibility: hidden;\n    position: absolute;\n    top: 0;\n    left: -9999em;\n    line-height: normal;\n}\n\n.xterm.enable-mouse-events {\n    /* When mouse events are enabled (eg. tmux), revert to the standard pointer cursor */\n    cursor: default;\n}\n\n.xterm.xterm-cursor-pointer,\n.xterm .xterm-cursor-pointer {\n    cursor: pointer;\n}\n\n.xterm.column-select.focus {\n    /* Column selection mode */\n    cursor: crosshair;\n}\n\n.xterm .xterm-accessibility:not(.debug),\n.xterm .xterm-message {\n    position: absolute;\n    left: 0;\n    top: 0;\n    bottom: 0;\n    right: 0;\n    z-index: 10;\n    color: transparent;\n    pointer-events: none;\n}\n\n.xterm .xterm-accessibility-tree:not(.debug) *::selection {\n  color: transparent;\n}\n\n.xterm .xterm-accessibility-tree {\n  font-family: monospace;\n  user-select: text;\n  white-space: pre;\n}\n\n.xterm .xterm-accessibility-tree > div {\n  transform-origin: left;\n  width: fit-content;\n}\n\n.xterm .live-region {\n    position: absolute;\n    left: -9999px;\n    width: 1px;\n    height: 1px;\n    overflow: hidden;\n}\n\n.xterm-dim {\n    /* Dim should not apply to background, so the opacity of the foreground color is applied\n     * explicitly in the generated class and reset to 1 here */\n    opacity: 1 !important;\n}\n\n.xterm-underline-1 { text-decoration: underline; }\n.xterm-underline-2 { text-decoration: double underline; }\n.xterm-underline-3 { text-decoration: wavy underline; }\n.xterm-underline-4 { text-decoration: dotted underline; }\n.xterm-underline-5 { text-decoration: dashed underline; }\n\n.xterm-overline {\n    text-decoration: overline;\n}\n\n.xterm-overline.xterm-underline-1 { text-decoration: overline underline; }\n.xterm-overline.xterm-underline-2 { text-decoration: overline double underline; }\n.xterm-overline.xterm-underline-3 { text-decoration: overline wavy underline; }\n.xterm-overline.xterm-underline-4 { text-decoration: overline dotted underline; }\n.xterm-overline.xterm-underline-5 { text-decoration: overline dashed underline; }\n\n.xterm-strikethrough {\n    text-decoration: line-through;\n}\n\n.xterm-screen .xterm-decoration-container .xterm-decoration {\n	z-index: 6;\n	position: absolute;\n}\n\n.xterm-screen .xterm-decoration-container .xterm-decoration.xterm-decoration-top-layer {\n	z-index: 7;\n}\n\n.xterm-decoration-overview-ruler {\n    z-index: 8;\n    position: absolute;\n    top: 0;\n    right: 0;\n    pointer-events: none;\n}\n\n.xterm-decoration-top {\n    z-index: 2;\n    position: relative;\n}\n\n\n\n/* Derived from vs/base/browser/ui/scrollbar/media/scrollbar.css */\n\n/* xterm.js customization: Override xterm's cursor style */\n.xterm .xterm-scrollable-element > .scrollbar {\n    cursor: default;\n}\n\n/* Arrows */\n.xterm .xterm-scrollable-element > .scrollbar > .scra {\n	cursor: pointer;\n	font-size: 11px !important;\n}\n\n.xterm .xterm-scrollable-element > .visible {\n	opacity: 1;\n\n	/* Background rule added for IE9 - to allow clicks on dom node */\n	background:rgba(0,0,0,0);\n\n	transition: opacity 100ms linear;\n	/* In front of peek view */\n	z-index: 11;\n}\n.xterm .xterm-scrollable-element > .invisible {\n	opacity: 0;\n	pointer-events: none;\n}\n.xterm .xterm-scrollable-element > .invisible.fade {\n	transition: opacity 800ms linear;\n}\n\n/* Scrollable Content Inset Shadow */\n.xterm .xterm-scrollable-element > .shadow {\n	position: absolute;\n	display: none;\n}\n.xterm .xterm-scrollable-element > .shadow.top {\n	display: block;\n	top: 0;\n	left: 3px;\n	height: 3px;\n	width: 100%;\n	box-shadow: var(--vscode-scrollbar-shadow, #000) 0 6px 6px -6px inset;\n}\n.xterm .xterm-scrollable-element > .shadow.left {\n	display: block;\n	top: 3px;\n	left: 0;\n	height: 100%;\n	width: 3px;\n	box-shadow: var(--vscode-scrollbar-shadow, #000) 6px 0 6px -6px inset;\n}\n.xterm .xterm-scrollable-element > .shadow.top-left-corner {\n	display: block;\n	top: 0;\n	left: 0;\n	height: 3px;\n	width: 3px;\n}\n.xterm .xterm-scrollable-element > .shadow.top.left {\n	box-shadow: var(--vscode-scrollbar-shadow, #000) 6px 0 6px -6px inset;\n}\n";
 //#endregion
 //#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/src/panel.js
@@ -13896,7 +13928,9 @@ function NativeCliDock({ sessionId, createNative, parentView, initialOpen = fals
 	}, `终端尺寸调整未确认：${state.resizeError}`), h(NativeOutput, {
 		state,
 		outputRef,
-		screenApiRef
+		screenApiRef,
+		view,
+		identity: sessionId ?? ""
 	})));
 }
 /** An independent right-side tab, not the existing shell terminal or Chat. */
@@ -13931,61 +13965,110 @@ function installXtermStyle() {
 }
 /** Output is parsed by a read-only emulator. No onData subscription exists:
 *  mouse/TUI replies and terminal keystrokes never become Host writes. */
-function NativeScreen({ text, revision, cols, rows, screenApiRef }) {
+function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef }) {
 	const hostRef = react.default.useRef(null);
+	const dimsRef = react.default.useRef({
+		cols,
+		rows
+	});
+	dimsRef.current = {
+		cols,
+		rows
+	};
+	const [notice, setNotice] = react.default.useState("");
 	react.default.useEffect(() => {
 		const host = hostRef.current;
-		if (!host) return;
+		if (!host || !view || typeof view.readOutput !== "function") return;
 		installXtermStyle();
-		const terminal = new import_xterm.Terminal({
-			cols: Number.isInteger(cols) ? cols : 80,
-			rows: Number.isInteger(rows) ? rows : 24,
-			disableStdin: true,
-			convertEol: false,
-			cursorBlink: false,
-			allowProposedApi: false,
-			fontFamily: "Consolas, \"Cascadia Mono\", monospace",
-			fontSize: 13,
-			lineHeight: 1.15,
-			scrollback: 5e3,
-			scrollOnUserInput: false,
-			theme: {
-				background: "#15171c",
-				foreground: "#e6e6e6",
-				cursor: "#e6e6e6",
-				selectionBackground: "#44536b"
+		let current;
+		const disposeApi = (old) => {
+			if (!old || old.disposed) return;
+			old.disposed = true;
+			if (screenApiRef.current === old) screenApiRef.current = null;
+			old.terminal.dispose();
+		};
+		const create = () => {
+			const { cols: initialCols, rows: initialRows } = dimsRef.current;
+			const terminal = new import_xterm.Terminal({
+				cols: Number.isInteger(initialCols) ? initialCols : 80,
+				rows: Number.isInteger(initialRows) ? initialRows : 24,
+				disableStdin: true,
+				convertEol: false,
+				cursorBlink: false,
+				allowProposedApi: false,
+				fontFamily: "Consolas, \"Cascadia Mono\", monospace",
+				fontSize: 13,
+				lineHeight: 1.15,
+				scrollback: 5e3,
+				scrollOnUserInput: false,
+				theme: {
+					background: "#15171c",
+					foreground: "#e6e6e6",
+					cursor: "#e6e6e6",
+					selectionBackground: "#44536b"
+				}
+			});
+			const fit = new import_addon_fit.FitAddon();
+			terminal.loadAddon(fit);
+			terminal.attachCustomKeyEventHandler(() => false);
+			terminal.open(host);
+			if (terminal.textarea) terminal.textarea.tabIndex = -1;
+			const target = {
+				terminal,
+				fit,
+				offset: 0,
+				writing: false,
+				disposed: false,
+				source: view,
+				epoch,
+				sync: void 0
+			};
+			target.sync = () => pump(target, false);
+			current = target;
+			screenApiRef.current = target;
+			pump(target, true);
+		};
+		const pump = (target, initial) => {
+			if (target.disposed || target.writing || screenApiRef.current !== target) return;
+			const reply = view.readOutput(epoch, initial ? null : target.offset);
+			if (!reply || reply.epoch !== epoch) return;
+			if (reply.reset && !initial) {
+				disposeApi(target);
+				setNotice("较早的只读屏幕回放缺失，已重建画面，显示可能不完整；原生终端进程仍由宿主持有。");
+				create();
+				return;
 			}
-		});
-		const fit = new import_addon_fit.FitAddon();
-		terminal.loadAddon(fit);
-		terminal.open(host);
-		const api = {
-			terminal,
-			fit,
-			text: "",
-			revision: -1
+			target.offset = reply.offset;
+			if (reply.truncated) setNotice("终端输出超过只读回放缓冲；较早画面可能不完整，原生终端进程仍由宿主持有。");
+			if (!reply.text) {
+				target.offset = reply.end;
+				return;
+			}
+			target.offset = reply.end;
+			target.writing = true;
+			target.terminal.write(reply.text, () => {
+				target.writing = false;
+				if (target.disposed || screenApiRef.current !== target) return;
+				pump(target, false);
+			});
 		};
-		screenApiRef.current = api;
-		if (text) terminal.write(text);
-		api.text = text;
-		api.revision = revision;
+		create();
 		return () => {
-			if (screenApiRef.current?.terminal === terminal) screenApiRef.current = null;
-			terminal.dispose();
+			disposeApi(current);
 		};
-	}, [screenApiRef]);
+	}, [
+		view,
+		epoch,
+		screenApiRef
+	]);
 	react.default.useEffect(() => {
 		const api = screenApiRef.current;
-		if (!api?.terminal || revision <= api.revision) return;
-		const delta = terminalOutputDelta(api.text, text);
-		const terminal = api.terminal;
-		if (delta.reset) terminal.reset();
-		if (delta.write) terminal.write(delta.write);
-		api.text = text;
-		api.revision = revision;
+		if (!api?.sync || api.disposed || api.source !== view || api.epoch !== epoch) return;
+		api.sync();
 	}, [
-		text,
 		revision,
+		view,
+		epoch,
 		screenApiRef
 	]);
 	react.default.useEffect(() => {
@@ -13997,7 +14080,10 @@ function NativeScreen({ text, revision, cols, rows, screenApiRef }) {
 		rows,
 		screenApiRef
 	]);
-	return h("div", {
+	return h("div", { style: {
+		height: "100%",
+		width: "100%"
+	} }, h("div", {
 		ref: hostRef,
 		"aria-label": "只读终端画面",
 		role: "group",
@@ -14005,9 +14091,16 @@ function NativeScreen({ text, revision, cols, rows, screenApiRef }) {
 			height: "100%",
 			width: "100%"
 		}
-	});
+	}), notice && h("p", {
+		"data-native-cli-render-notice": true,
+		role: "note",
+		style: {
+			color: "#ffd48a",
+			margin: "4px 0 0"
+		}
+	}, notice));
 }
-function NativeOutput({ state, outputRef, screenApiRef }) {
+function NativeOutput({ state, outputRef, screenApiRef, view, identity }) {
 	if (!state) return null;
 	const phaseText = {
 		idle: "未启动",
@@ -14031,8 +14124,9 @@ function NativeOutput({ state, outputRef, screenApiRef }) {
 			boxSizing: "content-box"
 		}
 	}, !state.text && ["idle", "starting"].includes(state.phase) ? h("span", { style: { color: "#a9b1bf" } }, "尚无终端输出") : h(NativeScreen, {
-		key: state.renderEpoch,
-		text: state.text,
+		key: `${identity}:${state.renderEpoch}`,
+		view,
+		epoch: state.renderEpoch,
 		revision: state.outputRevision,
 		cols: state.cols,
 		rows: state.rows,
@@ -14040,7 +14134,7 @@ function NativeOutput({ state, outputRef, screenApiRef }) {
 	})));
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/core.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/core.js
 var _a$1;
 /** A special constant with type `never` */
 const NEVER = /*@__PURE__*/ Object.freeze({ status: "aborted" });
@@ -14102,7 +14196,7 @@ function config(newConfig) {
 	return globalConfig;
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/util.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/util.js
 var util_exports = /* @__PURE__ */ __exportAll({
 	BIGINT_FORMAT_RANGES: () => BIGINT_FORMAT_RANGES,
 	Class: () => Class,
@@ -14652,7 +14746,7 @@ var Class = class {
 	constructor(..._args) {}
 };
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/errors.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/errors.js
 const initializer$1 = (inst, def) => {
 	inst.name = "$ZodError";
 	Object.defineProperty(inst, "_zod", {
@@ -14800,7 +14894,7 @@ function prettifyError(error) {
 	return lines.join("\n");
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/parse.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/parse.js
 const _parse = (_Err) => (schema, value, _ctx, _params) => {
 	const ctx = _ctx ? {
 		..._ctx,
@@ -14924,7 +15018,7 @@ const _safeDecodeAsync = (_Err) => async (schema, value, _ctx) => {
 };
 const safeDecodeAsync$1 = /* @__PURE__*/ _safeDecodeAsync($ZodRealError);
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/regexes.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/regexes.js
 var regexes_exports = /* @__PURE__ */ __exportAll({
 	base64: () => base64$1,
 	base64url: () => base64url$1,
@@ -15093,7 +15187,7 @@ const sha512_hex = /^[0-9a-fA-F]{128}$/;
 const sha512_base64 = /*@__PURE__*/ fixedBase64(86, "==");
 const sha512_base64url = /*@__PURE__*/ fixedBase64url(86);
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/checks.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/checks.js
 const $ZodCheck = /*@__PURE__*/ $constructor("$ZodCheck", (inst, def) => {
 	var _a;
 	inst._zod ?? (inst._zod = {});
@@ -15602,7 +15696,7 @@ const $ZodCheckOverwrite = /*@__PURE__*/ $constructor("$ZodCheckOverwrite", (ins
 	};
 });
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/doc.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/doc.js
 var Doc = class {
 	constructor(args = []) {
 		this.content = [];
@@ -15633,14 +15727,14 @@ var Doc = class {
 	}
 };
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/versions.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/versions.js
 const version = {
 	major: 4,
 	minor: 4,
 	patch: 3
 };
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/schemas.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/schemas.js
 const $ZodType = /*@__PURE__*/ $constructor("$ZodType", (inst, def) => {
 	var _a;
 	inst ?? (inst = {});
@@ -17485,7 +17579,7 @@ function handleRefineResult(result, payload, input, inst) {
 	}
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ar.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ar.js
 const error$49 = () => {
 	const Sizable = {
 		string: {
@@ -17584,7 +17678,7 @@ function ar_default() {
 	return { localeError: error$49() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/az.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/az.js
 const error$48 = () => {
 	const Sizable = {
 		string: {
@@ -17683,7 +17777,7 @@ function az_default() {
 	return { localeError: error$48() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/be.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/be.js
 function getBelarusianPlural(count, one, few, many) {
 	const absCount = Math.abs(count);
 	const lastDigit = absCount % 10;
@@ -17817,7 +17911,7 @@ function be_default() {
 	return { localeError: error$47() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/bg.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/bg.js
 const error$46 = () => {
 	const Sizable = {
 		string: {
@@ -17926,7 +18020,7 @@ function bg_default() {
 	return { localeError: error$46() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ca.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ca.js
 const error$45 = () => {
 	const Sizable = {
 		string: {
@@ -18025,7 +18119,7 @@ function ca_default() {
 	return { localeError: error$45() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/cs.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/cs.js
 const error$44 = () => {
 	const Sizable = {
 		string: {
@@ -18130,7 +18224,7 @@ function cs_default() {
 	return { localeError: error$44() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/da.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/da.js
 const error$43 = () => {
 	const Sizable = {
 		string: {
@@ -18240,7 +18334,7 @@ function da_default() {
 	return { localeError: error$43() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/de.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/de.js
 const error$42 = () => {
 	const Sizable = {
 		string: {
@@ -18343,7 +18437,7 @@ function de_default() {
 	return { localeError: error$42() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/el.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/el.js
 const error$41 = () => {
 	const Sizable = {
 		string: {
@@ -18447,7 +18541,7 @@ function el_default() {
 	return { localeError: error$41() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/en.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/en.js
 const error$40 = () => {
 	const Sizable = {
 		string: {
@@ -18551,7 +18645,7 @@ function en_default() {
 	return { localeError: error$40() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/eo.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/eo.js
 const error$39 = () => {
 	const Sizable = {
 		string: {
@@ -18655,7 +18749,7 @@ function eo_default() {
 	return { localeError: error$39() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/es.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/es.js
 const error$38 = () => {
 	const Sizable = {
 		string: {
@@ -18782,7 +18876,7 @@ function es_default() {
 	return { localeError: error$38() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/fa.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/fa.js
 const error$37 = () => {
 	const Sizable = {
 		string: {
@@ -18885,7 +18979,7 @@ function fa_default() {
 	return { localeError: error$37() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/fi.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/fi.js
 const error$36 = () => {
 	const Sizable = {
 		string: {
@@ -19000,7 +19094,7 @@ function fi_default() {
 	return { localeError: error$36() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/fr.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/fr.js
 const error$35 = () => {
 	const Sizable = {
 		string: {
@@ -19121,7 +19215,7 @@ function fr_default() {
 	return { localeError: error$35() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/fr-CA.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/fr-CA.js
 const error$34 = () => {
 	const Sizable = {
 		string: {
@@ -19220,7 +19314,7 @@ function fr_CA_default() {
 	return { localeError: error$34() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/he.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/he.js
 const error$33 = () => {
 	const TypeNames = {
 		string: {
@@ -19525,7 +19619,7 @@ function he_default() {
 	return { localeError: error$33() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/hr.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/hr.js
 const error$32 = () => {
 	const Sizable = {
 		string: {
@@ -19642,7 +19736,7 @@ function hr_default() {
 	return { localeError: error$32() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/hu.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/hu.js
 const error$31 = () => {
 	const Sizable = {
 		string: {
@@ -19745,7 +19839,7 @@ function hu_default() {
 	return { localeError: error$31() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/hy.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/hy.js
 function getArmenianPlural(count, one, many) {
 	return Math.abs(count) === 1 ? one : many;
 }
@@ -19883,7 +19977,7 @@ function hy_default() {
 	return { localeError: error$30() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/id.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/id.js
 const error$29 = () => {
 	const Sizable = {
 		string: {
@@ -19982,7 +20076,7 @@ function id_default() {
 	return { localeError: error$29() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/is.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/is.js
 const error$28 = () => {
 	const Sizable = {
 		string: {
@@ -20085,7 +20179,7 @@ function is_default() {
 	return { localeError: error$28() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/it.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/it.js
 const error$27 = () => {
 	const Sizable = {
 		string: {
@@ -20188,7 +20282,7 @@ function it_default() {
 	return { localeError: error$27() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ja.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ja.js
 const error$26 = () => {
 	const Sizable = {
 		string: {
@@ -20291,7 +20385,7 @@ function ja_default() {
 	return { localeError: error$26() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ka.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ka.js
 const error$25 = () => {
 	const Sizable = {
 		string: {
@@ -20397,7 +20491,7 @@ function ka_default() {
 	return { localeError: error$25() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/km.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/km.js
 const error$24 = () => {
 	const Sizable = {
 		string: {
@@ -20501,13 +20595,13 @@ function km_default() {
 	return { localeError: error$24() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/kh.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/kh.js
 /** @deprecated Use `km` instead. */
 function kh_default() {
 	return km_default();
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ko.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ko.js
 const error$23 = () => {
 	const Sizable = {
 		string: {
@@ -20610,7 +20704,7 @@ function ko_default() {
 	return { localeError: error$23() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/lt.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/lt.js
 const capitalizeFirstCharacter = (text) => {
 	return text.charAt(0).toUpperCase() + text.slice(1);
 };
@@ -20794,7 +20888,7 @@ function lt_default() {
 	return { localeError: error$22() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/mk.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/mk.js
 const error$21 = () => {
 	const Sizable = {
 		string: {
@@ -20897,7 +20991,7 @@ function mk_default() {
 	return { localeError: error$21() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ms.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ms.js
 const error$20 = () => {
 	const Sizable = {
 		string: {
@@ -20999,7 +21093,7 @@ function ms_default() {
 	return { localeError: error$20() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/nl.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/nl.js
 const error$19 = () => {
 	const Sizable = {
 		string: {
@@ -21103,7 +21197,7 @@ function nl_default() {
 	return { localeError: error$19() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/no.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/no.js
 const error$18 = () => {
 	const Sizable = {
 		string: {
@@ -21206,7 +21300,7 @@ function no_default() {
 	return { localeError: error$18() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ota.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ota.js
 const error$17 = () => {
 	const Sizable = {
 		string: {
@@ -21310,7 +21404,7 @@ function ota_default() {
 	return { localeError: error$17() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ps.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ps.js
 const error$16 = () => {
 	const Sizable = {
 		string: {
@@ -21413,7 +21507,7 @@ function ps_default() {
 	return { localeError: error$16() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/pl.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/pl.js
 const error$15 = () => {
 	const Sizable = {
 		string: {
@@ -21516,7 +21610,7 @@ function pl_default() {
 	return { localeError: error$15() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/pt.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/pt.js
 const error$14 = () => {
 	const Sizable = {
 		string: {
@@ -21619,7 +21713,7 @@ function pt_default() {
 	return { localeError: error$14() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ro.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ro.js
 const error$13 = () => {
 	const Sizable = {
 		string: {
@@ -21736,7 +21830,7 @@ function ro_default() {
 	return { localeError: error$13() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ru.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ru.js
 function getRussianPlural(count, one, few, many) {
 	const absCount = Math.abs(count);
 	const lastDigit = absCount % 10;
@@ -21870,7 +21964,7 @@ function ru_default() {
 	return { localeError: error$12() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/sl.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/sl.js
 const error$11 = () => {
 	const Sizable = {
 		string: {
@@ -21973,7 +22067,7 @@ function sl_default() {
 	return { localeError: error$11() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/sv.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/sv.js
 const error$10 = () => {
 	const Sizable = {
 		string: {
@@ -22076,7 +22170,7 @@ function sv_default() {
 	return { localeError: error$10() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ta.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ta.js
 const error$9 = () => {
 	const Sizable = {
 		string: {
@@ -22180,7 +22274,7 @@ function ta_default() {
 	return { localeError: error$9() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/th.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/th.js
 const error$8 = () => {
 	const Sizable = {
 		string: {
@@ -22284,7 +22378,7 @@ function th_default() {
 	return { localeError: error$8() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/tr.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/tr.js
 const error$7 = () => {
 	const Sizable = {
 		string: {
@@ -22383,7 +22477,7 @@ function tr_default() {
 	return { localeError: error$7() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/uk.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/uk.js
 const error$6 = () => {
 	const Sizable = {
 		string: {
@@ -22486,13 +22580,13 @@ function uk_default() {
 	return { localeError: error$6() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ua.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ua.js
 /** @deprecated Use `uk` instead. */
 function ua_default() {
 	return uk_default();
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ur.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/ur.js
 const error$5 = () => {
 	const Sizable = {
 		string: {
@@ -22596,7 +22690,7 @@ function ur_default() {
 	return { localeError: error$5() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/uz.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/uz.js
 const error$4 = () => {
 	const Sizable = {
 		string: {
@@ -22704,7 +22798,7 @@ function uz_default() {
 	return { localeError: error$4() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/vi.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/vi.js
 const error$3 = () => {
 	const Sizable = {
 		string: {
@@ -22807,7 +22901,7 @@ function vi_default() {
 	return { localeError: error$3() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/zh-CN.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/zh-CN.js
 const error$2 = () => {
 	const Sizable = {
 		string: {
@@ -22911,7 +23005,7 @@ function zh_CN_default() {
 	return { localeError: error$2() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/zh-TW.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/zh-TW.js
 const error$1 = () => {
 	const Sizable = {
 		string: {
@@ -23010,7 +23104,7 @@ function zh_TW_default() {
 	return { localeError: error$1() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/yo.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/yo.js
 const error = () => {
 	const Sizable = {
 		string: {
@@ -23113,7 +23207,7 @@ function yo_default() {
 	return { localeError: error() };
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/index.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/locales/index.js
 var locales_exports = /* @__PURE__ */ __exportAll({
 	ar: () => ar_default,
 	az: () => az_default,
@@ -23169,7 +23263,7 @@ var locales_exports = /* @__PURE__ */ __exportAll({
 	zhTW: () => zh_TW_default
 });
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/registries.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/registries.js
 var _a;
 const $output = Symbol("ZodOutput");
 const $input = Symbol("ZodInput");
@@ -23218,7 +23312,7 @@ function registry() {
 (_a = globalThis).__zod_globalRegistry ?? (_a.__zod_globalRegistry = registry());
 const globalRegistry = globalThis.__zod_globalRegistry;
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/api.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/api.js
 // @__NO_SIDE_EFFECTS__
 function _string(Class, params) {
 	return new Class({
@@ -24262,7 +24356,7 @@ function _stringFormat(Class, format, fnOrRegex, _params = {}) {
 	return new Class(def);
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/to-json-schema.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/to-json-schema.js
 function initializeContext(params) {
 	let target = params?.target ?? "draft-2020-12";
 	if (target === "draft-4") target = "draft-04";
@@ -24557,7 +24651,7 @@ const createStandardJSONSchemaMethod = (schema, io, processors = {}) => (params)
 	return finalize(ctx, schema);
 };
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/json-schema-processors.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/json-schema-processors.js
 const formatMap = {
 	guid: "uuid",
 	url: "uri",
@@ -25013,7 +25107,7 @@ function toJSONSchema(input, params) {
 	return finalize(ctx, input);
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/json-schema-generator.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/json-schema-generator.js
 /**
 * Legacy class-based interface for JSON Schema generation.
 * This class wraps the new functional implementation to provide backward compatibility.
@@ -25102,10 +25196,10 @@ var JSONSchemaGenerator = class {
 	}
 };
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/json-schema.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/json-schema.js
 var json_schema_exports = /* @__PURE__ */ __exportAll({});
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/index.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/index.js
 var core_exports = /* @__PURE__ */ __exportAll({
 	$ZodAny: () => $ZodAny,
 	$ZodArray: () => $ZodArray,
@@ -25383,7 +25477,7 @@ var core_exports = /* @__PURE__ */ __exportAll({
 	version: () => version
 });
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/checks.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/checks.js
 var checks_exports = /* @__PURE__ */ __exportAll({
 	endsWith: () => _endsWith,
 	gt: () => _gt,
@@ -25416,7 +25510,7 @@ var checks_exports = /* @__PURE__ */ __exportAll({
 	uppercase: () => _uppercase
 });
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/iso.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/iso.js
 var iso_exports = /* @__PURE__ */ __exportAll({
 	ZodISODate: () => ZodISODate,
 	ZodISODateTime: () => ZodISODateTime,
@@ -25456,7 +25550,7 @@ function duration(params) {
 	return /* @__PURE__ */ _isoDuration(ZodISODuration, params);
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/errors.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/errors.js
 const initializer = (inst, issues) => {
 	$ZodError.init(inst, issues);
 	inst.name = "ZodError";
@@ -25479,7 +25573,7 @@ const initializer = (inst, issues) => {
 const ZodError = /*@__PURE__*/ $constructor("ZodError", initializer);
 const ZodRealError = /*@__PURE__*/ $constructor("ZodError", initializer, { Parent: Error });
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/parse.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/parse.js
 const parse = /* @__PURE__ */ _parse(ZodRealError);
 const parseAsync = /* @__PURE__ */ _parseAsync(ZodRealError);
 const safeParse = /* @__PURE__ */ _safeParse(ZodRealError);
@@ -25493,7 +25587,7 @@ const safeDecode = /* @__PURE__ */ _safeDecode(ZodRealError);
 const safeEncodeAsync = /* @__PURE__ */ _safeEncodeAsync(ZodRealError);
 const safeDecodeAsync = /* @__PURE__ */ _safeDecodeAsync(ZodRealError);
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/schemas.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/schemas.js
 var schemas_exports = /* @__PURE__ */ __exportAll({
 	ZodAny: () => ZodAny,
 	ZodArray: () => ZodArray,
@@ -26961,7 +27055,7 @@ function preprocess(fn, schema) {
 	});
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/compat.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/compat.js
 /** @deprecated Use the raw string literal codes instead, e.g. "invalid_type". */
 const ZodIssueCode = {
 	invalid_type: "invalid_type",
@@ -26988,7 +27082,7 @@ function getErrorMap() {
 var ZodFirstPartyTypeKind;
 ZodFirstPartyTypeKind || (ZodFirstPartyTypeKind = {});
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/from-json-schema.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/from-json-schema.js
 const z = {
 	...schemas_exports,
 	...checks_exports,
@@ -27321,7 +27415,7 @@ function fromJSONSchema(schema, params) {
 	return convertSchema(normalized, ctx);
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/coerce.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/coerce.js
 var coerce_exports = /* @__PURE__ */ __exportAll({
 	bigint: () => bigint,
 	boolean: () => boolean,
@@ -27345,7 +27439,7 @@ function date(params) {
 	return /* @__PURE__ */ _coercedDate(ZodDate, params);
 }
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/external.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/classic/external.js
 var external_exports = /* @__PURE__ */ __exportAll({
 	$brand: () => $brand,
 	$input: () => $input,
@@ -27588,7 +27682,7 @@ var external_exports = /* @__PURE__ */ __exportAll({
 });
 config(en_default());
 //#endregion
-//#region ../../dsh-claude-fork/native-cli-ci-probe/node_modules/.pnpm/@deepseek-ai+dsh-typert-pro_753bc55e35846aeb95840a51ccc6d8e8/node_modules/@deepseek-ai/dsh-typert-protocol/lib/types/remote-info.js
+//#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/@deepseek-ai+dsh-typert-pro_753bc55e35846aeb95840a51ccc6d8e8/node_modules/@deepseek-ai/dsh-typert-protocol/lib/types/remote-info.js
 /** Lazy assembly of generated Remote definitions using caller-supplied Zod; no runtime imports. */
 /**
 * Retain one generated definition per endpoint without constructing parsers or projections.
@@ -28050,6 +28144,7 @@ async function apply(ctx) {
 			let released = false;
 			const lease = {
 				getSnapshot: () => source.getSnapshot(),
+				readOutput: (epoch, offset) => source.readOutput(epoch, offset),
 				subscribe: (listener) => {
 					if (disposed || released || typeof listener !== "function") return () => {};
 					return source.subscribe(() => listener());

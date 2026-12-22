@@ -3,7 +3,6 @@ import React from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { isRawModeExitShortcut, presets, terminalKeyData } from './panel-core.js'
-import { terminalOutputDelta } from './terminal-render.js'
 import { xtermCss } from './xterm-style.js'
 
 const h = React.createElement
@@ -124,7 +123,7 @@ export function NativeCliDock({ sessionId, createNative, parentView, initialOpen
           && h('small', { 'data-native-cli-size': true }, `终端尺寸：${state.cols} × ${state.rows}`),
         h('button', { type: 'button', 'data-native-cli-fit': true, onClick: fitTerminal }, '适配终端尺寸')),
       state?.resizeError && h('small', { 'data-native-cli-resize-error': true, role: 'alert' }, `终端尺寸调整未确认：${state.resizeError}`),
-      h(NativeOutput, { state, outputRef, screenApiRef }),
+      h(NativeOutput, { state, outputRef, screenApiRef, view, identity: sessionId ?? '' }),
     ),
   )
 }
@@ -154,54 +153,92 @@ function installXtermStyle() {
 
 /** Output is parsed by a read-only emulator. No onData subscription exists:
  *  mouse/TUI replies and terminal keystrokes never become Host writes. */
-function NativeScreen({ text, revision, cols, rows, screenApiRef }) {
+function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef }) {
   const hostRef = React.useRef(null)
+  const dimsRef = React.useRef({ cols, rows })
+  dimsRef.current = { cols, rows }
+  const [notice, setNotice] = React.useState('')
   React.useEffect(() => {
     const host = hostRef.current
-    if (!host) return
+    if (!host || !view || typeof view.readOutput !== 'function') return
     installXtermStyle()
-    const terminal = new Terminal({
-      cols: Number.isInteger(cols) ? cols : 80, rows: Number.isInteger(rows) ? rows : 24,
-      disableStdin: true, convertEol: false, cursorBlink: false, allowProposedApi: false,
-      fontFamily: 'Consolas, "Cascadia Mono", monospace', fontSize: 13, lineHeight: 1.15,
-      scrollback: 5000, scrollOnUserInput: false,
-      theme: { background: '#15171c', foreground: '#e6e6e6', cursor: '#e6e6e6', selectionBackground: '#44536b' },
-    })
-    const fit = new FitAddon()
-    terminal.loadAddon(fit)
-    terminal.open(host)
-    const api = { terminal, fit, text: '', revision: -1 }
-    screenApiRef.current = api
-    // React StrictMode runs setup -> cleanup -> setup again. A replacement
-    // emulator starts with its own cursor. An effect belonging to an older
-    // revision can then be ignored instead of moving the shared cursor back.
-    if (text) terminal.write(text)
-    api.text = text
-    api.revision = revision
-    return () => {
-      if (screenApiRef.current?.terminal === terminal) screenApiRef.current = null
-      terminal.dispose()
+    let current
+    const disposeApi = (old) => {
+      if (!old || old.disposed) return
+      old.disposed = true
+      if (screenApiRef.current === old) screenApiRef.current = null
+      old.terminal.dispose()
     }
-  }, [screenApiRef])
+    const create = () => {
+      const { cols: initialCols, rows: initialRows } = dimsRef.current
+      const terminal = new Terminal({
+        cols: Number.isInteger(initialCols) ? initialCols : 80, rows: Number.isInteger(initialRows) ? initialRows : 24,
+        disableStdin: true, convertEol: false, cursorBlink: false, allowProposedApi: false,
+        fontFamily: 'Consolas, "Cascadia Mono", monospace', fontSize: 13, lineHeight: 1.15,
+        scrollback: 5000, scrollOnUserInput: false,
+        theme: { background: '#15171c', foreground: '#e6e6e6', cursor: '#e6e6e6', selectionBackground: '#44536b' },
+      })
+      const fit = new FitAddon()
+      terminal.loadAddon(fit)
+      // xterm normally handles Tab/Shift+Tab itself even with disableStdin.
+      // This screen is read-only and must not trap keyboard navigation: let
+      // the browser move focus, and keep its hidden helper out of tab order.
+      terminal.attachCustomKeyEventHandler(() => false)
+      terminal.open(host)
+      if (terminal.textarea) terminal.textarea.tabIndex = -1
+      const target = { terminal, fit, offset: 0, writing: false, disposed: false, source: view, epoch, sync: undefined }
+      target.sync = () => pump(target, false)
+      current = target
+      screenApiRef.current = target
+      pump(target, true)
+    }
+    const pump = (target, initial) => {
+      if (target.disposed || target.writing || screenApiRef.current !== target) return
+      const reply = view.readOutput(epoch, initial ? null : target.offset)
+      if (!reply || reply.epoch !== epoch) return
+      if (reply.reset && !initial) {
+        // The reader is behind the retained window. Never splice a tail into
+        // the existing parser: replace the emulator so its async write queue
+        // and partial escaping state cannot leak into the new screen.
+        disposeApi(target)
+        setNotice('较早的只读屏幕回放缺失，已重建画面，显示可能不完整；原生终端进程仍由宿主持有。')
+        create()
+        return
+      }
+      target.offset = reply.offset
+      if (reply.truncated) setNotice('终端输出超过只读回放缓冲；较早画面可能不完整，原生终端进程仍由宿主持有。')
+      if (!reply.text) { target.offset = reply.end; return }
+      target.offset = reply.end
+      target.writing = true
+      target.terminal.write(reply.text, () => {
+        target.writing = false
+        if (target.disposed || screenApiRef.current !== target) return
+        // Pull whatever arrived while xterm parsed. React may have skipped
+        // intermediate revisions; the cumulative offset never skips data.
+        pump(target, false)
+      })
+    }
+    create()
+    return () => {
+      disposeApi(current)
+    }
+  }, [view, epoch, screenApiRef])
   React.useEffect(() => {
     const api = screenApiRef.current
-    if (!api?.terminal || revision <= api.revision) return
-    const delta = terminalOutputDelta(api.text, text)
-    const terminal = api.terminal
-    if (delta.reset) terminal.reset()
-    if (delta.write) terminal.write(delta.write)
-    api.text = text
-    api.revision = revision
-  }, [text, revision, screenApiRef])
+    if (!api?.sync || api.disposed || api.source !== view || api.epoch !== epoch) return
+    api.sync()
+  }, [revision, view, epoch, screenApiRef])
   React.useEffect(() => {
     const terminal = screenApiRef.current?.terminal
     if (!terminal || !Number.isInteger(cols) || !Number.isInteger(rows) || cols < 2 || rows < 1) return
     if (terminal.cols !== cols || terminal.rows !== rows) terminal.resize(cols, rows)
   }, [cols, rows, screenApiRef])
-  return h('div', { ref: hostRef, 'aria-label': '只读终端画面', role: 'group', style: { height: '100%', width: '100%' } })
+  return h('div', { style: { height: '100%', width: '100%' } },
+    h('div', { ref: hostRef, 'aria-label': '只读终端画面', role: 'group', style: { height: '100%', width: '100%' } }),
+    notice && h('p', { 'data-native-cli-render-notice': true, role: 'note', style: { color: '#ffd48a', margin: '4px 0 0' } }, notice))
 }
 
-function NativeOutput({ state, outputRef, screenApiRef }) {
+function NativeOutput({ state, outputRef, screenApiRef, view, identity }) {
   if (!state) return null
   const phaseText = { idle: '未启动', starting: '正在启动', clearing: '正在等待宿主确认进程回收', running: '原生终端运行中', exited: `CLI 已退出：${state.exitCode ?? '未知'}`, closed: '终端已关闭（退出码未确认）', failed: '操作未完成或失败，确认后方可重新操作' }[state.phase] ?? state.phase
   return h('div', null,
@@ -211,6 +248,7 @@ function NativeOutput({ state, outputRef, screenApiRef }) {
       style: { background: '#15171c', padding: '6px', height: '40vh', minHeight: '220px', overflow: 'hidden', boxSizing: 'content-box' } },
       !state.text && ['idle', 'starting'].includes(state.phase)
         ? h('span', { style: { color: '#a9b1bf' } }, '尚无终端输出')
-        : h(NativeScreen, { key: state.renderEpoch, text: state.text, revision: state.outputRevision, cols: state.cols, rows: state.rows, screenApiRef })),
+        : h(NativeScreen, { key: `${identity}:${state.renderEpoch}`, view, epoch: state.renderEpoch,
+          revision: state.outputRevision, cols: state.cols, rows: state.rows, screenApiRef })),
   )
 }

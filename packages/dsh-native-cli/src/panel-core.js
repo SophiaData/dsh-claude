@@ -102,6 +102,20 @@ export function nativePanelState({ transport, sessionId }) {
   let stopOutput
   let disposed = false
   let decoder = new TextDecoder()
+  // The readable snapshot stays bounded for old consumers. The renderer has
+  // its own replay window and cumulative UTF-16 offsets, so reaching the
+  // snapshot bound does not turn each new character into a full replay.
+  const renderReplayLimit = 1048576
+  let renderReplay = ''
+  let renderBase = 0
+  let renderEnd = 0
+  const resetRenderReplay = () => { renderReplay = ''; renderBase = 0; renderEnd = 0 }
+  const appendRenderReplay = (decoded) => {
+    if (!decoded) return
+    renderEnd += decoded.length
+    renderReplay = (renderReplay + decoded).slice(-renderReplayLimit)
+    renderBase = renderEnd - renderReplay.length
+  }
   let clearing = false
   let clearPending = false
   let launchPending = false
@@ -168,6 +182,7 @@ export function nativePanelState({ transport, sessionId }) {
       snapshot.phase = 'idle'; snapshot.exitCode = null; snapshot.error = null
       snapshot.text = ''; snapshot.snapshotBytes = 0; decoder = new TextDecoder()
       snapshot.renderEpoch++
+      resetRenderReplay()
       snapshot.outputRevision++
       resetInputQueue()
       clearInputFailure()
@@ -209,6 +224,7 @@ export function nativePanelState({ transport, sessionId }) {
     if (!preserveError) snapshot.error = null
     snapshot.text = ''
     snapshot.renderEpoch++
+    resetRenderReplay()
     snapshot.outputRevision++
     snapshot.exitCode = null
     snapshot.snapshotBytes = 0
@@ -258,10 +274,14 @@ export function nativePanelState({ transport, sessionId }) {
         } else if (!opened) {
           return invalidFrame(new Error('终端流尚未就绪，不能接收数据或退出'))
         } else if (payload.type === 'chunk') {
-          snapshot.text = (snapshot.text + decoder.decode(Uint8Array.from(atob(payload.b64), c => c.charCodeAt(0)), { stream: true })).slice(-262144)
+          const decoded = decoder.decode(Uint8Array.from(atob(payload.b64), c => c.charCodeAt(0)), { stream: true })
+          snapshot.text = (snapshot.text + decoded).slice(-262144)
+          appendRenderReplay(decoded)
           snapshot.outputRevision++
         } else if (payload.type === 'exit') {
-          snapshot.text += decoder.decode()
+          const decoded = decoder.decode()
+          snapshot.text += decoded
+          appendRenderReplay(decoded)
           snapshot.outputRevision++
           snapshot.phase = 'exited'
           snapshot.exitCode = payload.exitCode
@@ -271,7 +291,9 @@ export function nativePanelState({ transport, sessionId }) {
           snapshot.resizeError = null
           terminal = true
         } else if (payload.type === 'closed') {
-          snapshot.text += decoder.decode()
+          const decoded = decoder.decode()
+          snapshot.text += decoded
+          appendRenderReplay(decoded)
           snapshot.outputRevision++
           snapshot.phase = payload.exitCode === null ? 'closed' : 'exited'
           snapshot.exitCode = payload.exitCode
@@ -282,7 +304,9 @@ export function nativePanelState({ transport, sessionId }) {
           resetResizeQueue()
           snapshot.resizeError = null
         } else if (payload.type === 'unconfirmed') {
-          snapshot.text += decoder.decode()
+          const decoded = decoder.decode()
+          snapshot.text += decoded
+          appendRenderReplay(decoded)
           snapshot.outputRevision++
           snapshot.phase = 'unknown'
           snapshot.error = payload.message
@@ -328,6 +352,21 @@ export function nativePanelState({ transport, sessionId }) {
     subscribe(listener) {
       listeners.add(listener)
       return () => { listeners.delete(listener) }
+    },
+    /** Pull renderer input from this attachment's replay window, not from
+     *  snapshot.text (which other consumers may still bound at 262144 chars).
+     *  A null offset starts a fresh emulator; an offset behind the retained
+     *  window is an explicit gap, never permission to splice a tail into it. */
+    readOutput(epoch, offset) {
+      if (!Number.isInteger(epoch) || epoch !== snapshot.renderEpoch) {
+        return { epoch: snapshot.renderEpoch, reset: true, offset: renderBase, end: renderEnd, text: renderReplay, truncated: renderBase > 0 }
+      }
+      const requested = offset === null || !Number.isInteger(offset) || offset < renderBase || offset > renderEnd ? renderBase : offset
+      const gap = offset !== null && requested !== offset
+      return {
+        epoch: snapshot.renderEpoch, reset: offset === null || gap, offset: requested, end: renderEnd,
+        text: renderReplay.slice(requested - renderBase), truncated: gap || (offset === null && renderBase > 0),
+      }
     },
     async refresh() {
       const op = operation
@@ -382,6 +421,7 @@ export function nativePanelState({ transport, sessionId }) {
             snapshot.phase = closed.exitCode === null ? 'closed' : closed.exitCode === 0 ? 'idle' : 'exited'
             snapshot.text = ''
             snapshot.renderEpoch++
+            resetRenderReplay()
             snapshot.outputRevision++
             publish()
           } catch (error) {
@@ -539,6 +579,7 @@ export function nativePanelState({ transport, sessionId }) {
         snapshot.phase = result.exitCode === null ? 'closed' : result.exitCode === 0 ? 'idle' : 'exited'
         snapshot.text = ''
         snapshot.renderEpoch++
+        resetRenderReplay()
         snapshot.outputRevision++
         decoder = new TextDecoder()
         resetInputQueue()
