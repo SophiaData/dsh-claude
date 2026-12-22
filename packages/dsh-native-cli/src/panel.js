@@ -50,6 +50,21 @@ export function NativeCliDock({ sessionId, createNative, parentView, initialOpen
     // Output revisions do not: this query is never driven by terminal bytes.
     void inventory.refresh()
   }, [open, inventory, sessionId, state?.phase])
+  React.useEffect(() => {
+    if (!open || !inventory) return
+    // Other sessions can change while this panel is visible. Refresh when the
+    // user returns to this window, not continuously or while it is hidden.
+    const onFocus = () => {
+      if (typeof document === 'undefined' || document.visibilityState !== 'hidden') void inventory.refresh()
+    }
+    const onVisibility = () => { if (document.visibilityState !== 'hidden') void inventory.refresh() }
+    window.addEventListener('focus', onFocus)
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      window.removeEventListener('focus', onFocus)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [open, inventory])
   const fitTerminal = () => {
     // Resolve the live screen and view at click time. Folding the panel can
     // dispose an xterm instance while the Host process remains running.

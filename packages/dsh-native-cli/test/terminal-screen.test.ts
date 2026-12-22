@@ -346,6 +346,29 @@ it('shows a read-only shared inventory with denied and successful refresh isolat
   expect(host.querySelectorAll('[data-native-cli-inventory-row]')).toHaveLength(2)
   expect(host.querySelector('[data-native-cli-inventory-empty]')).toBeNull()
   expect(host.querySelector('[data-native-cli-inventory]')?.querySelectorAll('button')).toHaveLength(1)
+  // Returning to the window can reveal changes made by other sessions. A
+  // hidden document must not start background list polling.
+  list.mockResolvedValueOnce([other])
+  await act(async () => { window.dispatchEvent(new Event('focus')); await tick(30) })
+  await vi.waitFor(() => expect(host!.querySelectorAll('[data-native-cli-inventory-row]')).toHaveLength(1), { timeout: 2500 })
+  expect(host.querySelector('[data-native-cli-inventory-current="false"]')?.textContent).toContain('Codex · PID 4200')
+  expect(host.querySelector('[data-native-cli-inventory-error]')).toBeNull()
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
+  const hiddenCalls = list.mock.calls.length
+  try {
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); await tick(30) })
+    expect(list).toHaveBeenCalledTimes(hiddenCalls)
+  } finally { Reflect.deleteProperty(document, 'visibilityState') }
+  list.mockResolvedValueOnce([own])
+  await act(async () => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' })
+    document.dispatchEvent(new Event('visibilitychange'))
+    await tick(30)
+    Reflect.deleteProperty(document, 'visibilityState')
+  })
+  await vi.waitFor(() => expect(host!.querySelector('[data-native-cli-inventory-current="true"]')?.textContent)
+    .toContain('Claude · PID 4100'), { timeout: 2500 })
+  expect(host.querySelectorAll('[data-native-cli-inventory-row]')).toHaveLength(1)
   expect(list.mock.calls.every(call => JSON.stringify(call) === '[{}]')).toBe(true)
   for (const action of [view.launch, view.input, view.resize, view.close, view.dispose]) expect(action).not.toHaveBeenCalled()
   await act(async () => root.unmount())

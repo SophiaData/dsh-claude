@@ -13828,6 +13828,21 @@ function NativeCliDock({ sessionId, createNative, parentView, initialOpen = fals
 		sessionId,
 		state?.phase
 	]);
+	react.default.useEffect(() => {
+		if (!open || !inventory) return;
+		const onFocus = () => {
+			if (typeof document === "undefined" || document.visibilityState !== "hidden") inventory.refresh();
+		};
+		const onVisibility = () => {
+			if (document.visibilityState !== "hidden") inventory.refresh();
+		};
+		window.addEventListener("focus", onFocus);
+		document.addEventListener("visibilitychange", onVisibility);
+		return () => {
+			window.removeEventListener("focus", onFocus);
+			document.removeEventListener("visibilitychange", onVisibility);
+		};
+	}, [open, inventory]);
 	const fitTerminal = () => {
 		const node = outputRef.current;
 		const api = screenApiRef.current;
