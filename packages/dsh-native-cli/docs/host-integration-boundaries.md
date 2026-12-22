@@ -6,13 +6,14 @@
 
 | 宿主公开面 | 实际契约 | 本包如何使用 |
 | --- | --- | --- |
+| `slots.register` 的 root-scoped `main` keyed slot、`sidebar.panellist` 与 `ctx.layout.selectPanel` | `dsh-client-ui-layout` 文档与运行时 Slots 明确：所有全局面板占 `main`；`conversation` 保留给内置会话；同一字符串 id 配置 `sidebar.panellist` 图标与标签后，左侧栏按钮会选中对应 `main` 面板。 | 注册 `native-cli` 全局工作区与同名侧栏入口“原生 CLI”；不替换 `conversation`、不遮蔽任何已有面板，也不编辑侧栏 DOM。终端现在可直接占满中央主画布。全局面板是 root-scoped，没有 sessionId owner prop；主组件用公开 `useSessions` 列表显式选择关联会话。选择未存活的持久会话时 Host 会拒绝，界面原样报错，不暗中改用其他会话。 |
 | `slots.register` 的 `sidebar.right.pane.tab` | 右侧栏每个标签的 session-scoped 内容，携带 `nativeSessionId`；tab 标题在 `.title` 槽注册。 | 注册实验性的原生 CLI 标签，按传入的真实会话创建控制器；租约属于标签，不属于单次折叠。 |
 | `sidebarRightTabs.register` / `sidebarRight.openTab` | 标签类型注册表；已注册 kind 可被右侧栏指南打开，页面显示由右侧栏控制器负责。 | 用 `sidebarRightTabs.register` 以 `native-cli-terminal` 注册页面，提供 Claude、Codex、Agy 的本会话入口；不替换内置 Chat 或其他终端。跳回原会话后由 `sidebarRight.openTab` 显示它。 |
 | `uiWorkspace.openSession(target)` | 选择一个已知 Session 并显示其 Conversation；当前实现同步返回 `void`。 | 只读清单的“转到所属会话”将原始 `row.sessionId` 交给它，不直接写会话选择状态。 |
 | `sidebarRight.mounted.getSnapshot()` | 当前屏幕上的 Session 的可观察快照；全局面板替代会话时可为空。 | 仅在值等于目标 Session 时再调用页面打开；捕获同步异常并有限重试，用户切走后不抢导航。 |
 | `sidebarRight.openTab(kind, options?)` | 官方右侧栏页面打开、揭示/聚焦或展开；命令作用于当前屏幕 Session 的 adopted store，不存在/未就绪时抛错。 | 在目标 Session 就绪后显示 `native-cli-terminal`，不写私有布局存储，不调用终端控制。该服务按可选能力取得，缺失时保留导航但不调度。 |
 
-右侧栏布局仍由官方插件拥有，按 Session 分开持久化；原生 CLI 页面不是全局常驻窗口。折叠内容、切换会话与标签/租约释放以实际挂载、宿主进程和生命周期回归为准，不自行假设一个桌面窗口模型。
+右侧栏布局仍由官方插件拥有，按 Session 分开持久化；原有右栏标签保留作兼容入口，但中央 `main` 工作区是当前主界面。它仍复用官方按钮、主题 token、会话列表与 Slot；没有独立 BrowserWindow、自建会话选择存储或另一套授权。折叠内容、切换关联会话与标签/租约释放以实际挂载、宿主进程和生命周期回归为准。
 
 ## Host 公开面与本包关系
 
@@ -26,7 +27,7 @@
 
 ## 对“共享桌面管理壳”的约束
 
-- 当前交付是 **DSH Web 右侧栏中的实验性终端 + 宿主全局只读归属清单 + 其他归属终端的只读观察/显式接管输入 + 回原会话的原生终端显示**。它利用真实宿主公开面，但没有独立多窗口壳、安装器或发布渠道。
+- 当前交付是 **DSH Web 主内容区中的原生 CLI 工作区 + 宿主全局只读归属清单 + 其他归属终端的只读观察/显式接管输入 + 回原会话的原生终端显示**。主工作区通过官方 `main` 与 `sidebar.panellist` 注册；旧右栏标签仍保留，不是主界面。它利用真实宿主公开面，但没有独立多窗口壳、安装器或发布渠道。
 - “只读观察”把原始 sessionId/terminalId 交给现有 `nativeTerminals/stream`，在当前清单内以独立只读 xterm 展示回放/增量。它只暴露 `list/stream/readOutput/refresh/dispose`，不给予 launch/input/resize/close；停止或卸载释放自己的订阅，不关闭原会话终端。
 - “接管输入”是用户显式选择的独立租约 `nativeInputControlState`，冻结接口仅含显示、`input`、`resumeInput`、刷新/释放；内部传输只有 `list/stream/input`，且列表固定到原 sessionId+terminalId。它不会调用 launch、resize 或 close，也不在清单更新到新 terminalId 后跟随。退出接管只释放本视图，终端继续运行；原会话仍有输入入口，界面提示不能保证独占控制。真实 Gateway/Client 的内存合成探针验证了实际 `input` Remote 写入合成 PTY；隔离真实 DSH Web 的 owner 环境也实测显式接管后只发送纯文本、真实 Claude TUI 回显、退出仍同 PID、导航回原会话并由拥有者关闭。输出框随 xterm 完整网格增高，实测底部回声行直接位于可视边界内；更宽终端的横向滚动体验与完整响应式视觉验收仍未覆盖。该功能测试不等同于完整桌面管理工作台，非 owner 输入放行/拒绝的真实浏览器证据仍缺，详见 `verification.md`。
 - “转到所属会话”只是官方会话导航与原生终端标签显示；它不向其他会话发送 launch/input/resize/close。获得全局 `list` 权限不等于获得 stream 或终端写权限，Gateway 按实际动作裁决；`liveOwner` 校验对象归属和实时性，不区分 owner/guest。若要求即使部署允许非 owner stream 或写也必须拒绝，需要另行加入按调用者身份的授权，不能把当前部署策略边界当成产品级 owner-only 保证。

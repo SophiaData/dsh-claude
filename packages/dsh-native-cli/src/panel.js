@@ -87,7 +87,7 @@ export function NativeCliDock({ sessionId, createNative, parentView, initialOpen
     open && h('div', null,
       !sessionId && h('p', null, '打开一个项目会话后可使用终端。'),
       presets.map(p => h('button', {
-        key: p.id, type: 'button', disabled: !view || !sessionId,
+        key: p.id, type: 'button', 'data-native-cli-preset': p.id, disabled: !view || !sessionId,
         onClick: () => { void Promise.resolve(view?.launch(p.id)).then(() => inventory?.refresh(), () => inventory?.refresh()) },
       }, p.name)),
       h('button', {
@@ -132,7 +132,7 @@ export function NativeCliDock({ sessionId, createNative, parentView, initialOpen
           }
         },
       }),
-      h('button', { type: 'button', disabled: !view, onClick: () => { void Promise.resolve(view?.close()).then(() => inventory?.refresh(), () => inventory?.refresh()) } }, '关闭终端进程'),
+      h('button', { type: 'button', 'data-native-cli-close': true, disabled: !view, onClick: () => { void Promise.resolve(view?.close()).then(() => inventory?.refresh(), () => inventory?.refresh()) } }, '关闭终端进程'),
       state?.phase === 'running' && state.inputPaused && h('div', { 'data-native-cli-input-paused': true, role: 'alert' },
         h('span', null, '终端仍在运行，输入已暂停；先确认它仍可接收按键。'),
         h('button', {
@@ -430,7 +430,7 @@ function NativeOutput({ state, outputRef, screenApiRef, view, identity }) {
   if (!state) return null
   const phaseText = { idle: '未启动', starting: '正在启动', clearing: '正在等待宿主确认进程回收', running: '原生终端运行中', exited: `CLI 已退出：${state.exitCode ?? '未知'}`, closed: '终端已关闭（退出码未确认）', failed: '操作未完成或失败，确认后方可重新操作' }[state.phase] ?? state.phase
   const showsScreen = !(!state.text && ['idle', 'starting'].includes(state.phase))
-  return h('div', null,
+  return h('div', { 'data-native-cli-surface': true, 'data-native-cli-phase': state.phase },
     h('p', { role: 'status' }, state.error ?? (state.phase === 'running' && state.inputPaused
       ? `输入已暂停：${state.inputError ?? '终端写入未确认'}` : phaseText)),
     // The emulator keeps the Host's confirmed grid; do not cap or clip its

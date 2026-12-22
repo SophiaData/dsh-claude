@@ -2,6 +2,7 @@
 import React from 'react'
 import { presets, nativePanelState } from './panel-core.js'
 import { NATIVE_PAGE_ID, NativeCliDock, NativeTerminalTab } from './panel.js'
+import { NATIVE_MAIN_PANEL_ID, NativeMainWorkspace, NativeMainWorkspaceIcon } from './main-workspace.js'
 import { nativeClientContribution, nativePanelTransport } from './client-remote.js'
 import { nativeInventoryState } from './inventory-core.js'
 import { nativeObserverState } from './observer-core.js'
@@ -138,6 +139,17 @@ export async function apply(ctx) {
     const inventory = nativeInventoryState({ list: request => transport.list(request) })
     disposers.push(ctx.effect(() => () => inventory.dispose(), 'native-cli: release inventory'))
     disposers.push(ctx.effect(() => () => cancelReveal(), 'native-cli: cancel pending terminal reveal'))
+    // The public global-panel API renders the terminal in the central column.
+    // The same id gives the sidebar its icon, label and selection target.
+    disposers.push(ctx.slots.inject('main', () => ctx.slots.register({
+      name: 'main', key: NATIVE_MAIN_PANEL_ID,
+    }, props => React.createElement(NativeMainWorkspace, {
+      useSessions: props.useSessions,
+      createNative,
+    }))))
+    disposers.push(ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
+      name: 'sidebar.panellist', id: NATIVE_MAIN_PANEL_ID, order: 30, label: '原生 CLI',
+    }, NativeMainWorkspaceIcon)))
     disposers.push(ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
       name: 'sidebar.right.pane.tab', key: pageId,
       // A real session-scoped inject receives the rendered Session ID.
