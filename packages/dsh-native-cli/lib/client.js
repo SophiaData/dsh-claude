@@ -611,6 +611,7 @@ function NativeCliDock({ sessionId, createNative, parentView, initialOpen = fals
 	const [ownedView, setOwnedView] = react.default.useState(null);
 	const [draft, setDraft] = react.default.useState("");
 	const [rawMode, setRawMode] = react.default.useState(false);
+	const [showHandoff, setShowHandoff] = react.default.useState(false);
 	const [resuming, setResuming] = react.default.useState(false);
 	const inputRef = react.default.useRef(null);
 	const view = parentView ?? ownedView;
@@ -649,15 +650,20 @@ function NativeCliDock({ sessionId, createNative, parentView, initialOpen = fals
 		"data-native-cli-keymode": rawMode ? "raw" : "line",
 		onClick: () => {
 			setRawMode(!rawMode);
+			setShowHandoff(rawMode);
 			setDraft("");
 			if (!rawMode) inputRef.current?.focus();
 		}
-	}, rawMode ? "按键直传：开" : "按键直传：关"), rawMode && h("small", { "data-native-cli-keyhint": true }, "按键立即发送；按 Ctrl+Shift+Backspace 退出直传，再可用 Tab 切换控件。关闭后可用整行输入和粘贴。Alt/Meta 快捷键与输入法组合保留给浏览器。"), h("input", {
+	}, rawMode ? "按键直传：开" : "按键直传：关"), rawMode && h("small", { "data-native-cli-keyhint": true }, "按键立即发送；按 Ctrl+Shift+Backspace 退出直传，再可用 Tab 切换控件。关闭后可用整行输入和粘贴。Alt/Meta 快捷键与输入法组合保留给浏览器。"), !rawMode && showHandoff && h("small", {
+		"data-native-cli-modehint": true,
+		role: "note"
+	}, "已停止直传；此前发送的按键可能仍留在 CLI 输入行。请先核对终端内容，再决定是否按 Enter。"), h("input", {
 		ref: inputRef,
 		"aria-label": "发送到原生 CLI",
 		placeholder: "直接输入终端按键或命令",
 		autoComplete: "off",
 		spellCheck: false,
+		readOnly: rawMode,
 		value: draft,
 		onChange: (e) => setDraft(e.target.value),
 		onKeyDown: (e) => {
@@ -667,6 +673,7 @@ function NativeCliDock({ sessionId, createNative, parentView, initialOpen = fals
 					e.preventDefault();
 					e.stopPropagation();
 					setRawMode(false);
+					setShowHandoff(true);
 					setDraft("");
 					return;
 				}
@@ -681,9 +688,12 @@ function NativeCliDock({ sessionId, createNative, parentView, initialOpen = fals
 				return;
 			}
 			if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+				const latest = view?.getSnapshot?.() ?? state;
+				if (latest?.phase !== "running" || latest.inputPaused) return;
 				e.preventDefault();
 				view?.input(e.ctrlKey ? draft + "\n" : draft + "\r");
 				setDraft("");
+				setShowHandoff(false);
 			}
 		}
 	}), h("button", {
