@@ -1,0 +1,3 @@
+# Generated native client is normalized to LF so every CI runner emits the
+# same bytes; Git keeps the canonical blob portable on Windows checkouts.
+packages/dsh-native-cli/lib/client.js text eol=lf
