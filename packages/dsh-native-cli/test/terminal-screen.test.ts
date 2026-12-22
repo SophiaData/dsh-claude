@@ -537,7 +537,7 @@ it('requires explicit takeover before sending text to another terminal, and rele
   expect(host.querySelector('[data-native-cli-control-warning]')?.textContent)
     .toContain('原会话仍保留自己的输入入口，请勿同时键入')
   expect((host.querySelector('[data-native-cli-control-text]') as HTMLInputElement).placeholder)
-    .toBe('输入文本；回车发送，Ctrl+Enter 换行')
+    .toBe('输入文本；回车发送')
   for (const absent of ['launch', 'resize', 'close']) expect(controller[absent]).toBeUndefined()
   const input = host.querySelector('[data-native-cli-control-text]') as HTMLInputElement
   const setDraft = async (value: string) => {

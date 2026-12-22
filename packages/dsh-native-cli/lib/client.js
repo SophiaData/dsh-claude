@@ -14313,7 +14313,7 @@ function NativeRemoteInput({ view, state }) {
 	}, "输入只发送到上方这个其他会话的原生终端，不在此启动、调整尺寸或关闭它。原会话仍保留自己的输入入口，请勿同时键入；退出接管只释放本视图，不关闭原终端。"), h$2("input", {
 		ref: inputRef,
 		"aria-label": "发送到接管的其他原生 CLI",
-		placeholder: "输入文本；回车发送，Ctrl+Enter 换行",
+		placeholder: "输入文本；回车发送",
 		autoComplete: "off",
 		spellCheck: false,
 		"data-native-cli-control-text": true,
