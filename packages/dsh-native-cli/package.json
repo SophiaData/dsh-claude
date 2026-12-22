@@ -30,6 +30,8 @@
     "@deepseek-ai/dsh-client-connection": "0.3.0-rc.4",
     "@deepseek-ai/dsh-typert-protocol": "0.3.0-rc.4",
     "@deepseek-ai/dsh-typert-registry": "0.3.0-rc.4",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0",
     "zod": "4.4.3"
   },
   "optionalDependencies": {

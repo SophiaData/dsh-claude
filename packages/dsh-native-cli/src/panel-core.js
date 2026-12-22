@@ -114,7 +114,7 @@ export function nativePanelState({ transport, sessionId }) {
   let resizePending = false
   let afterDispose
   let finishAfterDispose
-  const snapshot = { phase: 'idle', text: '', exitCode: null, error: null, snapshotBytes: 0, inputPaused: false, inputError: null, cols: null, rows: null, resizeError: null }
+  const snapshot = { phase: 'idle', text: '', renderEpoch: 0, outputRevision: 0, exitCode: null, error: null, snapshotBytes: 0, inputPaused: false, inputError: null, cols: null, rows: null, resizeError: null }
   const listeners = new Set()
   let publishedSnapshot = snapshot
   const publish = () => {
@@ -167,6 +167,8 @@ export function nativePanelState({ transport, sessionId }) {
       active = undefined
       snapshot.phase = 'idle'; snapshot.exitCode = null; snapshot.error = null
       snapshot.text = ''; snapshot.snapshotBytes = 0; decoder = new TextDecoder()
+      snapshot.renderEpoch++
+      snapshot.outputRevision++
       resetInputQueue()
       clearInputFailure()
       resetResizeQueue()
@@ -206,6 +208,8 @@ export function nativePanelState({ transport, sessionId }) {
     active = row
     if (!preserveError) snapshot.error = null
     snapshot.text = ''
+    snapshot.renderEpoch++
+    snapshot.outputRevision++
     snapshot.exitCode = null
     snapshot.snapshotBytes = 0
     decoder = new TextDecoder()
@@ -255,8 +259,10 @@ export function nativePanelState({ transport, sessionId }) {
           return invalidFrame(new Error('终端流尚未就绪，不能接收数据或退出'))
         } else if (payload.type === 'chunk') {
           snapshot.text = (snapshot.text + decoder.decode(Uint8Array.from(atob(payload.b64), c => c.charCodeAt(0)), { stream: true })).slice(-262144)
+          snapshot.outputRevision++
         } else if (payload.type === 'exit') {
           snapshot.text += decoder.decode()
+          snapshot.outputRevision++
           snapshot.phase = 'exited'
           snapshot.exitCode = payload.exitCode
           resetInputQueue()
@@ -266,6 +272,7 @@ export function nativePanelState({ transport, sessionId }) {
           terminal = true
         } else if (payload.type === 'closed') {
           snapshot.text += decoder.decode()
+          snapshot.outputRevision++
           snapshot.phase = payload.exitCode === null ? 'closed' : 'exited'
           snapshot.exitCode = payload.exitCode
           terminal = true
@@ -276,6 +283,7 @@ export function nativePanelState({ transport, sessionId }) {
           snapshot.resizeError = null
         } else if (payload.type === 'unconfirmed') {
           snapshot.text += decoder.decode()
+          snapshot.outputRevision++
           snapshot.phase = 'unknown'
           snapshot.error = payload.message
           terminal = true
@@ -373,6 +381,8 @@ export function nativePanelState({ transport, sessionId }) {
             snapshot.exitCode = closed.exitCode
             snapshot.phase = closed.exitCode === null ? 'closed' : closed.exitCode === 0 ? 'idle' : 'exited'
             snapshot.text = ''
+            snapshot.renderEpoch++
+            snapshot.outputRevision++
             publish()
           } catch (error) {
             snapshot.phase = 'failed'
@@ -528,6 +538,8 @@ export function nativePanelState({ transport, sessionId }) {
         snapshot.exitCode = result.exitCode
         snapshot.phase = result.exitCode === null ? 'closed' : result.exitCode === 0 ? 'idle' : 'exited'
         snapshot.text = ''
+        snapshot.renderEpoch++
+        snapshot.outputRevision++
         decoder = new TextDecoder()
         resetInputQueue()
         clearInputFailure()

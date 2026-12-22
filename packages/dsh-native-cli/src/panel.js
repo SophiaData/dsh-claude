@@ -1,6 +1,10 @@
 /** Native CLI dock. Plain React/createElement so it can be mounted by the existing Web runtime. */
 import React from 'react'
+import { Terminal } from '@xterm/xterm'
+import { FitAddon } from '@xterm/addon-fit'
 import { isRawModeExitShortcut, presets, terminalKeyData } from './panel-core.js'
+import { terminalOutputDelta } from './terminal-render.js'
+import { xtermCss } from './xterm-style.js'
 
 const h = React.createElement
 const noSubscribe = () => () => {}
@@ -24,6 +28,7 @@ export function NativeCliDock({ sessionId, createNative, parentView, initialOpen
   const [resuming, setResuming] = React.useState(false)
   const inputRef = React.useRef(null)
   const outputRef = React.useRef(null)
+  const screenApiRef = React.useRef(null)
   const view = parentView ?? ownedView
   const state = useTerminalView(view)
   React.useEffect(() => {
@@ -37,24 +42,21 @@ export function NativeCliDock({ sessionId, createNative, parentView, initialOpen
     }
   }, [open, sessionId, createNative, parentView])
   const fitTerminal = () => {
-    // Resolve the live DOM node and view at click time. The panel body can be
-    // collapsed while its terminal remains running and later expanded without
-    // changing view or phase, so an effect-captured old <pre> would be detached.
+    // Resolve the live screen and view at click time. Folding the panel can
+    // dispose an xterm instance while the Host process remains running.
     const node = outputRef.current
+    const api = screenApiRef.current
     const latest = view?.getSnapshot?.() ?? state
-    if (!node || !view || typeof view.resize !== 'function' || latest?.phase !== 'running') return
-    const style = window.getComputedStyle(node)
-    const width = node.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0)
-    const height = node.clientHeight - (parseFloat(style.paddingTop) || 0) - (parseFloat(style.paddingBottom) || 0)
-    const context = document.createElement('canvas').getContext('2d')
-    if (!context || width < 160 || height < 120) return
-    context.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
-    const charWidth = context.measureText('M').width
-    const lineHeight = parseFloat(style.lineHeight) || (parseFloat(style.fontSize) || 16) * 1.2
-    if (!(charWidth > 0) || !(lineHeight > 0)) return
-    const cols = Math.max(20, Math.min(1000, Math.floor(width / charWidth)))
-    const rows = Math.max(8, Math.min(500, Math.floor(height / lineHeight)))
-    void view.resize(cols, rows)
+    if (!node || !api?.terminal || !view || typeof view.resize !== 'function' || latest?.phase !== 'running') return
+    if (node.clientWidth < 160 || node.clientHeight < 120) return
+    let proposed
+    try { proposed = api.fit.proposeDimensions() } catch { return }
+    if (!proposed || !Number.isInteger(proposed.cols) || !Number.isInteger(proposed.rows)
+      || proposed.cols < 2 || proposed.cols > 1000 || proposed.rows < 1 || proposed.rows > 500) return
+    // Only propose. The local emulator keeps its last confirmed grid until the
+    // Host accepts this request; stale/failed replies therefore cannot silently
+    // leave the visible terminal dimensions ahead of what the PTY was told.
+    void view.resize(proposed.cols, proposed.rows).catch(() => {})
   }
   return h('section', { 'data-native-cli-panel': true, 'aria-label': '原生 CLI 终端' },
     h('button', { type: 'button', onClick: () => setOpen(value => !value) }, open ? '收起终端' : '原生 CLI 终端'),
@@ -122,7 +124,7 @@ export function NativeCliDock({ sessionId, createNative, parentView, initialOpen
           && h('small', { 'data-native-cli-size': true }, `终端尺寸：${state.cols} × ${state.rows}`),
         h('button', { type: 'button', 'data-native-cli-fit': true, onClick: fitTerminal }, '适配终端尺寸')),
       state?.resizeError && h('small', { 'data-native-cli-resize-error': true, role: 'alert' }, `终端尺寸调整未确认：${state.resizeError}`),
-      h(NativeOutput, { state, outputRef }),
+      h(NativeOutput, { state, outputRef, screenApiRef }),
     ),
   )
 }
@@ -140,12 +142,75 @@ export function NativeTerminalTab({ sessionId, createNative }) {
     h(NativeCliDock, { sessionId, createNative, parentView: view, initialOpen: true }))
 }
 
-function NativeOutput({ state, outputRef }) {
+let xtermStyleInstalled = false
+function installXtermStyle() {
+  if (xtermStyleInstalled || typeof document === 'undefined') return
+  const style = document.createElement('style')
+  style.id = 'dsh-native-cli-xterm-style'
+  style.textContent = xtermCss
+  document.head.appendChild(style)
+  xtermStyleInstalled = true
+}
+
+/** Output is parsed by a read-only emulator. No onData subscription exists:
+ *  mouse/TUI replies and terminal keystrokes never become Host writes. */
+function NativeScreen({ text, revision, cols, rows, screenApiRef }) {
+  const hostRef = React.useRef(null)
+  React.useEffect(() => {
+    const host = hostRef.current
+    if (!host) return
+    installXtermStyle()
+    const terminal = new Terminal({
+      cols: Number.isInteger(cols) ? cols : 80, rows: Number.isInteger(rows) ? rows : 24,
+      disableStdin: true, convertEol: false, cursorBlink: false, allowProposedApi: false,
+      fontFamily: 'Consolas, "Cascadia Mono", monospace', fontSize: 13, lineHeight: 1.15,
+      scrollback: 5000, scrollOnUserInput: false,
+      theme: { background: '#15171c', foreground: '#e6e6e6', cursor: '#e6e6e6', selectionBackground: '#44536b' },
+    })
+    const fit = new FitAddon()
+    terminal.loadAddon(fit)
+    terminal.open(host)
+    const api = { terminal, fit, text: '', revision: -1 }
+    screenApiRef.current = api
+    // React StrictMode runs setup -> cleanup -> setup again. A replacement
+    // emulator starts with its own cursor. An effect belonging to an older
+    // revision can then be ignored instead of moving the shared cursor back.
+    if (text) terminal.write(text)
+    api.text = text
+    api.revision = revision
+    return () => {
+      if (screenApiRef.current?.terminal === terminal) screenApiRef.current = null
+      terminal.dispose()
+    }
+  }, [screenApiRef])
+  React.useEffect(() => {
+    const api = screenApiRef.current
+    if (!api?.terminal || revision <= api.revision) return
+    const delta = terminalOutputDelta(api.text, text)
+    const terminal = api.terminal
+    if (delta.reset) terminal.reset()
+    if (delta.write) terminal.write(delta.write)
+    api.text = text
+    api.revision = revision
+  }, [text, revision, screenApiRef])
+  React.useEffect(() => {
+    const terminal = screenApiRef.current?.terminal
+    if (!terminal || !Number.isInteger(cols) || !Number.isInteger(rows) || cols < 2 || rows < 1) return
+    if (terminal.cols !== cols || terminal.rows !== rows) terminal.resize(cols, rows)
+  }, [cols, rows, screenApiRef])
+  return h('div', { ref: hostRef, 'aria-label': '只读终端画面', role: 'group', style: { height: '100%', width: '100%' } })
+}
+
+function NativeOutput({ state, outputRef, screenApiRef }) {
   if (!state) return null
   const phaseText = { idle: '未启动', starting: '正在启动', clearing: '正在等待宿主确认进程回收', running: '原生终端运行中', exited: `CLI 已退出：${state.exitCode ?? '未知'}`, closed: '终端已关闭（退出码未确认）', failed: '操作未完成或失败，确认后方可重新操作' }[state.phase] ?? state.phase
   return h('div', null,
     h('p', { role: 'status' }, state.error ?? (state.phase === 'running' && state.inputPaused
       ? `输入已暂停：${state.inputError ?? '终端写入未确认'}` : phaseText)),
-    h('pre', { ref: outputRef, 'data-native-cli-output': true, style: { whiteSpace: 'pre-wrap', height: '40vh', minHeight: '220px', overflow: 'auto' } }, state.text || '尚无终端输出'),
+    h('div', { ref: outputRef, 'data-native-cli-output': true, 'data-native-cli-render-epoch': state.renderEpoch,
+      style: { background: '#15171c', padding: '6px', height: '40vh', minHeight: '220px', overflow: 'hidden', boxSizing: 'content-box' } },
+      !state.text && ['idle', 'starting'].includes(state.phase)
+        ? h('span', { style: { color: '#a9b1bf' } }, '尚无终端输出')
+        : h(NativeScreen, { key: state.renderEpoch, text: state.text, revision: state.outputRevision, cols: state.cols, rows: state.rows, screenApiRef })),
   )
 }
