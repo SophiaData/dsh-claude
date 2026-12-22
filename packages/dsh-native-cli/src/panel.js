@@ -23,6 +23,8 @@ export function NativeCliDock({ sessionId, createNative, parentView, initialOpen
   const [showHandoff, setShowHandoff] = React.useState(false)
   const [resuming, setResuming] = React.useState(false)
   const inputRef = React.useRef(null)
+  const outputRef = React.useRef(null)
+  const fitRef = React.useRef(null)
   const view = parentView ?? ownedView
   const state = useTerminalView(view)
   React.useEffect(() => {
@@ -35,6 +37,28 @@ export function NativeCliDock({ sessionId, createNative, parentView, initialOpen
       panel.dispose()
     }
   }, [open, sessionId, createNative, parentView])
+  React.useEffect(() => {
+    const node = outputRef.current
+    if (!node || !view || typeof view.resize !== 'function' || state?.phase !== 'running') return
+    // Explicit action: real browser layout can still be settling when ready
+    // arrives, and automatic fits then briefly requested undersized grids.
+    // Measure only when the user asks, and publish only the Host's confirmed grid.
+    fitRef.current = () => {
+      const style = window.getComputedStyle(node)
+      const width = node.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0)
+      const height = node.clientHeight - (parseFloat(style.paddingTop) || 0) - (parseFloat(style.paddingBottom) || 0)
+      const context = document.createElement('canvas').getContext('2d')
+      if (!context || width < 160 || height < 120) return
+      context.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
+      const charWidth = context.measureText('M').width
+      const lineHeight = parseFloat(style.lineHeight) || (parseFloat(style.fontSize) || 16) * 1.2
+      if (!(charWidth > 0) || !(lineHeight > 0)) return
+      const cols = Math.max(20, Math.min(1000, Math.floor(width / charWidth)))
+      const rows = Math.max(8, Math.min(500, Math.floor(height / lineHeight)))
+      void view.resize(cols, rows)
+    }
+    return () => { fitRef.current = null }
+  }, [view, state?.phase])
   return h('section', { 'data-native-cli-panel': true, 'aria-label': '原生 CLI 终端' },
     h('button', { type: 'button', onClick: () => setOpen(value => !value) }, open ? '收起终端' : '原生 CLI 终端'),
     open && h('div', null,
@@ -96,7 +120,12 @@ export function NativeCliDock({ sessionId, createNative, parentView, initialOpen
             finally { setResuming(false) }
           },
         }, resuming ? '正在向宿主核验终端状态…' : '确认终端仍在运行，恢复输入')),
-      h(NativeOutput, { state }),
+      state?.phase === 'running' && h('div', { 'data-native-cli-size-controls': true },
+        Number.isInteger(state.cols) && Number.isInteger(state.rows)
+          && h('small', { 'data-native-cli-size': true }, `终端尺寸：${state.cols} × ${state.rows}`),
+        h('button', { type: 'button', 'data-native-cli-fit': true, onClick: () => fitRef.current?.() }, '适配终端尺寸')),
+      state?.resizeError && h('small', { 'data-native-cli-resize-error': true, role: 'alert' }, `终端尺寸调整未确认：${state.resizeError}`),
+      h(NativeOutput, { state, outputRef }),
     ),
   )
 }
@@ -114,12 +143,12 @@ export function NativeTerminalTab({ sessionId, createNative }) {
     h(NativeCliDock, { sessionId, createNative, parentView: view, initialOpen: true }))
 }
 
-function NativeOutput({ state }) {
+function NativeOutput({ state, outputRef }) {
   if (!state) return null
   const phaseText = { idle: '未启动', starting: '正在启动', clearing: '正在等待宿主确认进程回收', running: '原生终端运行中', exited: `CLI 已退出：${state.exitCode ?? '未知'}`, closed: '终端已关闭（退出码未确认）', failed: '操作未完成或失败，确认后方可重新操作' }[state.phase] ?? state.phase
   return h('div', null,
     h('p', { role: 'status' }, state.error ?? (state.phase === 'running' && state.inputPaused
       ? `输入已暂停：${state.inputError ?? '终端写入未确认'}` : phaseText)),
-    h('pre', { 'data-native-cli-output': true, style: { whiteSpace: 'pre-wrap', maxHeight: '40vh', overflow: 'auto' } }, state.text || '尚无终端输出'),
+    h('pre', { ref: outputRef, 'data-native-cli-output': true, style: { whiteSpace: 'pre-wrap', height: '40vh', minHeight: '220px', overflow: 'auto' } }, state.text || '尚无终端输出'),
   )
 }

@@ -195,6 +195,9 @@ function nativePanelState({ transport, sessionId }) {
 	let inputQueue = Promise.resolve();
 	let inputEpoch = 0;
 	let inputPending = false;
+	let resizeQueue = Promise.resolve();
+	let resizeEpoch = 0;
+	let resizePending = false;
 	let afterDispose;
 	let finishAfterDispose;
 	const snapshot = {
@@ -204,7 +207,10 @@ function nativePanelState({ transport, sessionId }) {
 		error: null,
 		snapshotBytes: 0,
 		inputPaused: false,
-		inputError: null
+		inputError: null,
+		cols: null,
+		rows: null,
+		resizeError: null
 	};
 	const listeners = /* @__PURE__ */ new Set();
 	let publishedSnapshot = snapshot;
@@ -224,6 +230,11 @@ function nativePanelState({ transport, sessionId }) {
 	const clearInputFailure = () => {
 		snapshot.inputPaused = false;
 		snapshot.inputError = null;
+	};
+	const resetResizeQueue = () => {
+		resizeEpoch++;
+		resizeQueue = Promise.resolve();
+		resizePending = false;
 	};
 	const stopObservation = () => {
 		const stop = stopOutput;
@@ -258,6 +269,10 @@ function nativePanelState({ transport, sessionId }) {
 			decoder = new TextDecoder();
 			resetInputQueue();
 			clearInputFailure();
+			resetResizeQueue();
+			snapshot.cols = null;
+			snapshot.rows = null;
+			snapshot.resizeError = null;
 			publish();
 			return {
 				stale: false,
@@ -277,11 +292,15 @@ function nativePanelState({ transport, sessionId }) {
 				snapshot.exitCode = Number.isInteger(row.exitCode) ? row.exitCode : null;
 				resetInputQueue();
 				clearInputFailure();
+				resetResizeQueue();
+				snapshot.resizeError = null;
 				publish();
 			} else if (row.status === "cleaning") {
 				snapshot.phase = "cleaning";
 				resetInputQueue();
 				clearInputFailure();
+				resetResizeQueue();
+				snapshot.resizeError = null;
 				publish();
 			}
 		}
@@ -294,6 +313,10 @@ function nativePanelState({ transport, sessionId }) {
 		stopObservation();
 		resetInputQueue();
 		clearInputFailure();
+		resetResizeQueue();
+		snapshot.resizeError = null;
+		snapshot.cols = Number.isInteger(row.cols) ? row.cols : null;
+		snapshot.rows = Number.isInteger(row.rows) ? row.rows : null;
 		active = row;
 		if (!preserveError) snapshot.error = null;
 		snapshot.text = "";
@@ -346,6 +369,8 @@ function nativePanelState({ transport, sessionId }) {
 					snapshot.exitCode = payload.exitCode;
 					resetInputQueue();
 					clearInputFailure();
+					resetResizeQueue();
+					snapshot.resizeError = null;
 					terminal = true;
 				} else if (payload.type === "closed") {
 					snapshot.text += decoder.decode();
@@ -355,6 +380,8 @@ function nativePanelState({ transport, sessionId }) {
 					active = void 0;
 					resetInputQueue();
 					clearInputFailure();
+					resetResizeQueue();
+					snapshot.resizeError = null;
 				} else if (payload.type === "unconfirmed") {
 					snapshot.text += decoder.decode();
 					snapshot.phase = "unknown";
@@ -362,6 +389,8 @@ function nativePanelState({ transport, sessionId }) {
 					terminal = true;
 					resetInputQueue();
 					clearInputFailure();
+					resetResizeQueue();
+					snapshot.resizeError = null;
 				} else return false;
 			} catch (error) {
 				return invalidFrame(new Error("原生终端返回了无效输出块", { cause: error }));
@@ -378,6 +407,8 @@ function nativePanelState({ transport, sessionId }) {
 				if (snapshot.phase !== "exited" && snapshot.phase !== "closed") snapshot.phase = "unknown";
 				resetInputQueue();
 				clearInputFailure();
+				resetResizeQueue();
+				snapshot.resizeError = null;
 				fail(error);
 			});
 			if (protocolFailed) {
@@ -435,6 +466,8 @@ function nativePanelState({ transport, sessionId }) {
 			const op = ++operation;
 			resetInputQueue();
 			clearInputFailure();
+			resetResizeQueue();
+			snapshot.resizeError = null;
 			try {
 				if (!presets.some((p) => p.id === preset)) throw new Error("请选择 Claude / Codex / Agy");
 				if (active) {
@@ -544,11 +577,57 @@ function nativePanelState({ transport, sessionId }) {
 				return false;
 			}
 		},
+		async resize(cols, rows) {
+			if (!Number.isInteger(cols) || !Number.isInteger(rows) || cols < 2 || cols > 1e3 || rows < 1 || rows > 500) throw new Error("终端尺寸无效");
+			if (disposed || !active || snapshot.phase !== "running") return false;
+			if (!resizePending && snapshot.cols === cols && snapshot.rows === rows && snapshot.resizeError === null) return true;
+			const target = active;
+			const op = operation;
+			const epoch = resizeEpoch;
+			const pump = async () => {
+				if (disposed || epoch !== resizeEpoch || op !== operation || active !== target || snapshot.phase !== "running") return false;
+				try {
+					await call("resize", {
+						id: target.id,
+						cols,
+						rows
+					});
+					if (!disposed && epoch === resizeEpoch && op === operation && active === target && snapshot.phase === "running") {
+						snapshot.cols = cols;
+						snapshot.rows = rows;
+						snapshot.resizeError = null;
+						publish();
+						return true;
+					}
+				} catch (e) {
+					if (!disposed && epoch === resizeEpoch && op === operation && active === target && snapshot.phase === "running") {
+						resetResizeQueue();
+						snapshot.resizeError = e instanceof Error ? e.message : String(e);
+						publish();
+					}
+				}
+				return false;
+			};
+			let current;
+			if (resizePending) current = resizeQueue.then(pump);
+			else {
+				resizePending = true;
+				current = pump();
+			}
+			resizeQueue = current;
+			const settled = () => {
+				if (resizeQueue === current) resizePending = false;
+			};
+			current.then(settled, settled);
+			return current;
+		},
 		async close() {
 			if (!active || clearing || disposed || snapshot.phase === "starting") return;
 			const op = ++operation;
 			resetInputQueue();
 			clearInputFailure();
+			resetResizeQueue();
+			snapshot.resizeError = null;
 			try {
 				clearing = true;
 				clearPending = true;
@@ -567,6 +646,8 @@ function nativePanelState({ transport, sessionId }) {
 				decoder = new TextDecoder();
 				resetInputQueue();
 				clearInputFailure();
+				resetResizeQueue();
+				snapshot.resizeError = null;
 				publish();
 			} catch (e) {
 				clearing = false;
@@ -612,6 +693,8 @@ function NativeCliDock({ sessionId, createNative, parentView, initialOpen = fals
 	const [showHandoff, setShowHandoff] = react.default.useState(false);
 	const [resuming, setResuming] = react.default.useState(false);
 	const inputRef = react.default.useRef(null);
+	const outputRef = react.default.useRef(null);
+	const fitRef = react.default.useRef(null);
 	const view = parentView ?? ownedView;
 	const state = useTerminalView(view);
 	react.default.useEffect(() => {
@@ -629,6 +712,27 @@ function NativeCliDock({ sessionId, createNative, parentView, initialOpen = fals
 		createNative,
 		parentView
 	]);
+	react.default.useEffect(() => {
+		const node = outputRef.current;
+		if (!node || !view || typeof view.resize !== "function" || state?.phase !== "running") return;
+		fitRef.current = () => {
+			const style = window.getComputedStyle(node);
+			const width = node.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
+			const height = node.clientHeight - (parseFloat(style.paddingTop) || 0) - (parseFloat(style.paddingBottom) || 0);
+			const context = document.createElement("canvas").getContext("2d");
+			if (!context || width < 160 || height < 120) return;
+			context.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+			const charWidth = context.measureText("M").width;
+			const lineHeight = parseFloat(style.lineHeight) || (parseFloat(style.fontSize) || 16) * 1.2;
+			if (!(charWidth > 0) || !(lineHeight > 0)) return;
+			const cols = Math.max(20, Math.min(1e3, Math.floor(width / charWidth)));
+			const rows = Math.max(8, Math.min(500, Math.floor(height / lineHeight)));
+			view.resize(cols, rows);
+		};
+		return () => {
+			fitRef.current = null;
+		};
+	}, [view, state?.phase]);
 	return h("section", {
 		"data-native-cli-panel": true,
 		"aria-label": "原生 CLI 终端"
@@ -714,7 +818,17 @@ function NativeCliDock({ sessionId, createNative, parentView, initialOpen = fals
 				setResuming(false);
 			}
 		}
-	}, resuming ? "正在向宿主核验终端状态…" : "确认终端仍在运行，恢复输入")), h(NativeOutput, { state })));
+	}, resuming ? "正在向宿主核验终端状态…" : "确认终端仍在运行，恢复输入")), state?.phase === "running" && h("div", { "data-native-cli-size-controls": true }, Number.isInteger(state.cols) && Number.isInteger(state.rows) && h("small", { "data-native-cli-size": true }, `终端尺寸：${state.cols} × ${state.rows}`), h("button", {
+		type: "button",
+		"data-native-cli-fit": true,
+		onClick: () => fitRef.current?.()
+	}, "适配终端尺寸")), state?.resizeError && h("small", {
+		"data-native-cli-resize-error": true,
+		role: "alert"
+	}, `终端尺寸调整未确认：${state.resizeError}`), h(NativeOutput, {
+		state,
+		outputRef
+	})));
 }
 /** An independent right-side tab, not the existing shell terminal or Chat. */
 const NATIVE_PAGE_ID = "native-cli.terminal";
@@ -737,7 +851,7 @@ function NativeTerminalTab({ sessionId, createNative }) {
 		initialOpen: true
 	}));
 }
-function NativeOutput({ state }) {
+function NativeOutput({ state, outputRef }) {
 	if (!state) return null;
 	const phaseText = {
 		idle: "未启动",
@@ -749,10 +863,12 @@ function NativeOutput({ state }) {
 		failed: "操作未完成或失败，确认后方可重新操作"
 	}[state.phase] ?? state.phase;
 	return h("div", null, h("p", { role: "status" }, state.error ?? (state.phase === "running" && state.inputPaused ? `输入已暂停：${state.inputError ?? "终端写入未确认"}` : phaseText)), h("pre", {
+		ref: outputRef,
 		"data-native-cli-output": true,
 		style: {
 			whiteSpace: "pre-wrap",
-			maxHeight: "40vh",
+			height: "40vh",
+			minHeight: "220px",
 			overflow: "auto"
 		}
 	}, state.text || "尚无终端输出"));
@@ -14646,6 +14762,7 @@ function nativePanelTransport(remote) {
 		list: (request) => unary("list", request),
 		launch: (request) => unary("launch", request),
 		input: (request) => unary("input", request),
+		resize: (request) => unary("resize", request),
 		close: (request) => unary("close", request),
 		stream(request, onItem, onFailure) {
 			const abort = new AbortController();
@@ -14744,6 +14861,7 @@ async function apply(ctx) {
 				list: (request) => transport.list(request),
 				launch: (request) => transport.launch(request),
 				input: (request) => transport.input(request),
+				resize: (request) => transport.resize(request),
 				close: (request) => transport.close(request),
 				stream(request, onItem, onFailure) {
 					if (invalidation.signal.aborted) return onFailure(/* @__PURE__ */ new Error("此面板挂载已失效"));
@@ -14773,6 +14891,7 @@ async function apply(ctx) {
 				refresh: () => source.refresh(),
 				launch: (preset) => source.launch(preset),
 				input: (text) => source.input(text),
+				resize: (cols, rows) => source.resize(cols, rows),
 				resumeInput: () => source.resumeInput(),
 				close: () => source.close(),
 				dispose() {

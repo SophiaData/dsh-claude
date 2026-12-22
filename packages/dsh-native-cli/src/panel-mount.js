@@ -19,6 +19,7 @@ export async function apply(ctx) {
       list: request => transport.list(request),
       launch: request => transport.launch(request),
       input: request => transport.input(request),
+      resize: request => transport.resize(request),
       close: request => transport.close(request),
       stream(request, onItem, onFailure) {
         if (invalidation.signal.aborted) return onFailure(new Error('此面板挂载已失效'))
@@ -44,7 +45,7 @@ export async function apply(ctx) {
           if (disposed || released || typeof listener !== 'function') return () => {}
           return source.subscribe(() => listener())
         },
-        refresh: () => source.refresh(), launch: preset => source.launch(preset), input: text => source.input(text), resumeInput: () => source.resumeInput(), close: () => source.close(),
+        refresh: () => source.refresh(), launch: preset => source.launch(preset), input: text => source.input(text), resize: (cols, rows) => source.resize(cols, rows), resumeInput: () => source.resumeInput(), close: () => source.close(),
         dispose() { if (released) return; released = true; leases.delete(lease); release() },
       }
       leases.add(lease)

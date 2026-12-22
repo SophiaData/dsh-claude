@@ -109,9 +109,12 @@ export function nativePanelState({ transport, sessionId }) {
   let inputQueue = Promise.resolve()
   let inputEpoch = 0
   let inputPending = false
+  let resizeQueue = Promise.resolve()
+  let resizeEpoch = 0
+  let resizePending = false
   let afterDispose
   let finishAfterDispose
-  const snapshot = { phase: 'idle', text: '', exitCode: null, error: null, snapshotBytes: 0, inputPaused: false, inputError: null }
+  const snapshot = { phase: 'idle', text: '', exitCode: null, error: null, snapshotBytes: 0, inputPaused: false, inputError: null, cols: null, rows: null, resizeError: null }
   const listeners = new Set()
   let publishedSnapshot = snapshot
   const publish = () => {
@@ -133,6 +136,11 @@ export function nativePanelState({ transport, sessionId }) {
   const clearInputFailure = () => {
     snapshot.inputPaused = false
     snapshot.inputError = null
+  }
+  const resetResizeQueue = () => {
+    resizeEpoch++
+    resizeQueue = Promise.resolve()
+    resizePending = false
   }
   const stopObservation = () => {
     const stop = stopOutput
@@ -161,6 +169,8 @@ export function nativePanelState({ transport, sessionId }) {
       snapshot.text = ''; snapshot.snapshotBytes = 0; decoder = new TextDecoder()
       resetInputQueue()
       clearInputFailure()
+      resetResizeQueue()
+      snapshot.cols = null; snapshot.rows = null; snapshot.resizeError = null
       publish()
       return { stale: false, active: false }
     }
@@ -178,8 +188,10 @@ export function nativePanelState({ transport, sessionId }) {
         snapshot.exitCode = Number.isInteger(row.exitCode) ? row.exitCode : null
         resetInputQueue()
         clearInputFailure()
+        resetResizeQueue()
+        snapshot.resizeError = null
         publish()
-      } else if (row.status === 'cleaning') { snapshot.phase = 'cleaning'; resetInputQueue(); clearInputFailure(); publish() }
+      } else if (row.status === 'cleaning') { snapshot.phase = 'cleaning'; resetInputQueue(); clearInputFailure(); resetResizeQueue(); snapshot.resizeError = null; publish() }
     }
     return { stale: false, active: Boolean(active) }
   }
@@ -187,6 +199,10 @@ export function nativePanelState({ transport, sessionId }) {
     stopObservation()
     resetInputQueue()
     clearInputFailure()
+    resetResizeQueue()
+    snapshot.resizeError = null
+    snapshot.cols = Number.isInteger(row.cols) ? row.cols : null
+    snapshot.rows = Number.isInteger(row.rows) ? row.rows : null
     active = row
     if (!preserveError) snapshot.error = null
     snapshot.text = ''
@@ -243,6 +259,8 @@ export function nativePanelState({ transport, sessionId }) {
           snapshot.exitCode = payload.exitCode
           resetInputQueue()
           clearInputFailure()
+          resetResizeQueue()
+          snapshot.resizeError = null
           terminal = true
         } else if (payload.type === 'closed') {
           snapshot.text += decoder.decode()
@@ -252,6 +270,8 @@ export function nativePanelState({ transport, sessionId }) {
           active = undefined
           resetInputQueue()
           clearInputFailure()
+          resetResizeQueue()
+          snapshot.resizeError = null
         } else if (payload.type === 'unconfirmed') {
           snapshot.text += decoder.decode()
           snapshot.phase = 'unknown'
@@ -259,6 +279,8 @@ export function nativePanelState({ transport, sessionId }) {
           terminal = true
           resetInputQueue()
           clearInputFailure()
+          resetResizeQueue()
+          snapshot.resizeError = null
         } else return false
       } catch (error) { return invalidFrame(new Error('原生终端返回了无效输出块', { cause: error })) }
       publish()
@@ -270,6 +292,8 @@ export function nativePanelState({ transport, sessionId }) {
         if (snapshot.phase !== 'exited' && snapshot.phase !== 'closed') snapshot.phase = 'unknown'
         resetInputQueue()
         clearInputFailure()
+        resetResizeQueue()
+        snapshot.resizeError = null
         fail(error)
       })
       if (protocolFailed) {
@@ -321,6 +345,8 @@ export function nativePanelState({ transport, sessionId }) {
       const op = ++operation
       resetInputQueue()
       clearInputFailure()
+      resetResizeQueue()
+      snapshot.resizeError = null
       try {
         if (!presets.some(p => p.id === preset)) throw new Error('请选择 Claude / Codex / Agy')
         if (active) {
@@ -440,6 +466,45 @@ export function nativePanelState({ transport, sessionId }) {
         return false
       }
     },
+    async resize(cols, rows) {
+      if (!Number.isInteger(cols) || !Number.isInteger(rows) || cols < 2 || cols > 1000 || rows < 1 || rows > 500) {
+        throw new Error('终端尺寸无效')
+      }
+      if (disposed || !active || snapshot.phase !== 'running') return false
+      if (!resizePending && snapshot.cols === cols && snapshot.rows === rows && snapshot.resizeError === null) return true
+      const target = active
+      const op = operation
+      const epoch = resizeEpoch
+      // Resize requests are ordered too: a slower earlier RPC must not land
+      // after a newer size. Successful replies only confirm the local snapshot.
+      const pump = async () => {
+        if (disposed || epoch !== resizeEpoch || op !== operation || active !== target || snapshot.phase !== 'running') return false
+        try {
+          await call('resize', { id: target.id, cols, rows })
+          if (!disposed && epoch === resizeEpoch && op === operation && active === target && snapshot.phase === 'running') {
+            snapshot.cols = cols
+            snapshot.rows = rows
+            snapshot.resizeError = null
+            publish()
+            return true
+          }
+        } catch (e) {
+          if (!disposed && epoch === resizeEpoch && op === operation && active === target && snapshot.phase === 'running') {
+            resetResizeQueue()
+            snapshot.resizeError = e instanceof Error ? e.message : String(e)
+            publish()
+          }
+        }
+        return false
+      }
+      let current
+      if (resizePending) current = resizeQueue.then(pump)
+      else { resizePending = true; current = pump() }
+      resizeQueue = current
+      const settled = () => { if (resizeQueue === current) resizePending = false }
+      void current.then(settled, settled)
+      return current
+    },
     async close() {
       // A recorded old close can still have a Host-owned process if native
       // teardown was not confirmed; offer an explicit close again rather than
@@ -448,6 +513,8 @@ export function nativePanelState({ transport, sessionId }) {
       const op = ++operation
       resetInputQueue()
       clearInputFailure()
+      resetResizeQueue()
+      snapshot.resizeError = null
       try {
         // Detach the old observation while the Host handles the request.
         // Its output is not evidence that a pending close was confirmed.
@@ -463,6 +530,8 @@ export function nativePanelState({ transport, sessionId }) {
         decoder = new TextDecoder()
         resetInputQueue()
         clearInputFailure()
+        resetResizeQueue()
+        snapshot.resizeError = null
         publish()
       } catch (e) {
         clearing = false; clearPending = false

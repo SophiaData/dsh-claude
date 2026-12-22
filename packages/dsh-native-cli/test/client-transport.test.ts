@@ -45,6 +45,17 @@ describe('native CLIENT stream lifetime', () => {
     await expect(nativePanelTransport(remote).close({})).rejects.toThrow('终端RPC返回了无效结果')
   })
 
+  it('forwards the existing resize request and requires an undefined success value', async () => {
+    const remote = remoteWith(null)
+    const reply = vi.fn(async () => ({ ok: true, value: undefined }))
+    remote.resize = reply
+    const request = { sessionId: 'session-a', id: 'terminal-a', cols: 80, rows: 24 }
+    await expect(nativePanelTransport(remote).resize(request)).resolves.toBeUndefined()
+    expect(reply).toHaveBeenCalledWith(request)
+    remote.resize = async () => ({ ok: true, value: {} })
+    await expect(nativePanelTransport(remote).resize(request)).rejects.toThrow('终端RPC返回了无效结果')
+  })
+
   it('closes the iterator that owns the subscription, not a missing handle-level return', async () => {
     let releaseReturn!: (value: IteratorResult<any>) => void
     const returned = new Promise<IteratorResult<any>>(resolve => { releaseReturn = resolve })

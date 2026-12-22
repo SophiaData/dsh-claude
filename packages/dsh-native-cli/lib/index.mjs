@@ -798,7 +798,7 @@ let NativeTerminalService = (() => {
 			this.terminals.write(request.id, Buffer.from(request.text, "utf8"));
 		}
 		resize(request) {
-			if (!Number.isInteger(request.cols) || !Number.isInteger(request.rows) || request.cols < 1 || request.rows < 1 || request.cols > 4096 || request.rows > 4096) throw new Error("终端尺寸无效");
+			if (!Number.isInteger(request.cols) || !Number.isInteger(request.rows) || request.cols < 2 || request.cols > 1e3 || request.rows < 1 || request.rows > 500) throw new Error("终端尺寸无效");
 			this.liveOwner(request);
 			this.terminals.resize(request.id, request.cols, request.rows);
 		}

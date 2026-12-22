@@ -108,6 +108,7 @@ export function nativePanelTransport(remote) {
     list: request => unary('list', request),
     launch: request => unary('launch', request),
     input: request => unary('input', request),
+    resize: request => unary('resize', request),
     close: request => unary('close', request),
     stream(request, onItem, onFailure) {
       const abort = new AbortController()

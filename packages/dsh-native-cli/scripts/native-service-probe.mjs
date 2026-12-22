@@ -22,12 +22,14 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
 async function harness(firstSubscriptionFails, terminateError, releaseHook) {
   const ptys = []
   let spawns = 0, terminations = 0, releaseCount = 0
+  const resizes = []
   const backend = {
     spawn() {
       spawns++
       const emitter = new EventEmitter()
       const pty = Object.assign(emitter, {
-        pid: 5000 + spawns, process: { pid: 5000 + spawns }, kill() {}, write() {}, resize() {},
+        pid: 5000 + spawns, process: { pid: 5000 + spawns }, kill() {}, write() {},
+        resize(cols, rows) { resizes.push([this.pid, cols, rows]) },
         onData(listener) {
           emitter.on('data', listener)
           return { dispose() { emitter.off('data', listener) } }
@@ -60,7 +62,7 @@ async function harness(firstSubscriptionFails, terminateError, releaseHook) {
     session: { header: { cwd: process.cwd() }, append(type, data) { appended.push({ type, data }); return { seq: appended.length } } },
   }
   root.get('agents').store.set(agent.id, agent)
-  return { root, service, appended, ptys, spawns: () => spawns, terminations: () => terminations, releases: () => releaseCount }
+  return { root, service, appended, ptys, resizes, spawns: () => spawns, terminations: () => terminations, releases: () => releaseCount }
 }
 
 async function disposal(root) {
@@ -202,7 +204,27 @@ async function sharedCleanupFailure() {
   } finally { await shut().catch(() => {}) }
 }
 
+async function resizeForwarding() {
+  const h = await harness(false)
+  const shut = await disposal(h.root)
+  try {
+    const { terminal } = await h.service.launch(request)
+    h.service.resize({ sessionId: request.sessionId, id: terminal.id, cols: 111, rows: 37 })
+    assert.deepEqual(h.resizes, [[terminal.pid, 111, 37]])
+    assert.equal(h.service.list({ sessionId: request.sessionId })[0].cols, 111)
+    assert.equal(h.service.list({ sessionId: request.sessionId })[0].rows, 37)
+    assert.throws(() => h.service.resize({ sessionId: request.sessionId, id: terminal.id, cols: 1, rows: 37 }), /终端尺寸无效/)
+    assert.equal(h.resizes.length, 1)
+    assert.equal(h.terminations(), 0)
+    assert.deepEqual(await h.service.close({ sessionId: request.sessionId, id: terminal.id }), { exitCode: null })
+    assert.equal(h.terminations(), 1)
+    await shut()
+    console.info('native service probe: resize reaches only the owned running PTY and reports the acknowledged grid')
+  } finally { await shut().catch(() => {}) }
+}
+
 await firstSubscriptionFailure()
 await failedCloseRecovery()
 await boundedSlowObservation()
 await sharedCleanupFailure()
+await resizeForwarding()
