@@ -15,7 +15,7 @@ Claude Code remains responsible for its agent loop, tools, `CLAUDE.md`, Skills, 
 
 ## Experimental native CLI workspace
 
-The experimental, unpublished [`packages/dsh-native-cli`](packages/dsh-native-cli/) package is a Windows native CLI workspace for DSH Web, separate from the published `@sophiadata-ai/dsh-claude` bundle. When creating a blank session, you can choose to create Claude, Codex, or Agy in the central main canvas; the shared read-only terminal inventory, explicit takeover of another owned terminal, and the original right-sidebar tabs remain available. It is not an installer, an independent desktop shell, or a replacement for Chat. Read the package's [verification record and supported scope](packages/dsh-native-cli/docs/verification.md) before trying it.
+The experimental, unpublished [`packages/dsh-native-cli`](packages/dsh-native-cli/) package is a Windows native CLI workspace for DSH Web, separate from the published `@sophiadata-ai/dsh-claude` bundle. When creating a blank session, you can choose to create Claude, Codex, or Agy in the central main canvas; the shared read-only terminal inventory, explicit takeover of another owned terminal, and the original right-sidebar tabs remain available. It is not an installer, an independent desktop shell, or a replacement for Chat. Its package stays `private: true` and ships only `lib/`, `package.json`, and `THIRD_PARTY_NOTICES.md`; the `native-cli` CI matrix runs `pack:verify` (read-only dry-run manifest and bundle syntax checks) on Ubuntu Node 22/24 and Windows Node 22. Read the package's [verification record and supported scope](packages/dsh-native-cli/docs/verification.md) before trying it.
 
 ## 2. Installation and removal
 

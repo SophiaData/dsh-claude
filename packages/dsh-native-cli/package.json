@@ -3,6 +3,11 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "files": [
+    "package.json",
+    "lib/",
+    "THIRD_PARTY_NOTICES.md"
+  ],
   "main": "./lib/index.mjs",
   "exports": {
     ".": "./lib/index.mjs",
@@ -25,7 +30,8 @@
   "description": "Experimental Windows native CLI workspace for DSH Web: optional Claude, Codex or Agy PTY at new-session creation; uses the main canvas, not a replacement Chat",
   "scripts": {
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "pack:verify": "node ./scripts/verify-native-pack.mjs"
   },
   "dependencies": {
     "@deepseek-ai/cordis": "4.2.1",
