@@ -18,10 +18,11 @@ const EXPECTED_EXPORTS = {
   './client': './lib/client.js',
   './package.json': './package.json',
 }
+const normalizePackedPath = value => typeof value === 'string' ? value.replace(/^\.\//u, '') : value
 const REQUIRED_FILES = [
   'package.json',
   'THIRD_PARTY_NOTICES.md',
-  ...new Set([manifest.main, ...Object.values(EXPECTED_EXPORTS)]),
+  ...new Set([manifest.main, ...Object.values(EXPECTED_EXPORTS)].map(normalizePackedPath)),
 ]
 const RUNTIME_BUNDLES = ['lib/index.mjs', 'lib/client.js']
 const ALLOWED_FILES = /^(?:package\.json|THIRD_PARTY_NOTICES\.md|lib\/[A-Za-z0-9@._/-]+)$/
