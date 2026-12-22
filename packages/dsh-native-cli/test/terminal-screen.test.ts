@@ -17,6 +17,7 @@ afterEach(async () => {
 
 function makeView() {
   let log = ''
+  let base = 0
   let state: any = {
     phase: 'running', text: '', renderEpoch: 1, outputRevision: 0, cols: 100, rows: 28,
     error: null, inputPaused: false, inputError: null, resizeError: null, snapshotBytes: 0, exitCode: null,
@@ -27,20 +28,22 @@ function makeView() {
     getSnapshot: () => state,
     readOutput(requestedEpoch: number, offset: number | null) {
       if (!Number.isInteger(requestedEpoch) || requestedEpoch !== state.renderEpoch) {
-        return { epoch: state.renderEpoch, reset: true, offset: 0, end: log.length, text: log, truncated: false }
+        return { epoch: state.renderEpoch, reset: true, offset: base, end: log.length, text: log.slice(base), truncated: base > 0 }
       }
-      const from = offset === null ? 0 : Math.min(offset, log.length)
-      return { epoch: state.renderEpoch, reset: offset === null || offset !== from, offset: from, end: log.length, text: log.slice(from), truncated: false }
+      const valid = offset !== null && offset >= base && offset <= log.length
+      const from = valid ? offset as number : base
+      return { epoch: state.renderEpoch, reset: offset === null || !valid, offset: from, end: log.length, text: log.slice(from), truncated: offset === null ? base > 0 : !valid }
     },
     launch: vi.fn(), input: vi.fn(), resize: vi.fn(), close: vi.fn(), dispose: vi.fn(),
   }
-  const publish = async (patch: { append?: string; renderEpoch?: number; cols?: number; rows?: number }) => {
-    const { append = '', ...rest } = patch
-    if (rest.renderEpoch !== undefined && rest.renderEpoch !== state.renderEpoch) log = ''
+  const publish = async (patch: { append?: string; discard?: string; renderEpoch?: number; cols?: number; rows?: number }) => {
+    const { append = '', discard = '', ...rest } = patch
+    if (rest.renderEpoch !== undefined && rest.renderEpoch !== state.renderEpoch) { log = ''; base = 0 }
+    if (discard) { log += discard; base = log.length }
     if (append) log += append
     state = {
       ...state, ...rest, text: (state.text + append).slice(-262144),
-      outputRevision: state.outputRevision + (append ? 1 : 0),
+      outputRevision: state.outputRevision + (append || discard ? 1 : 0),
     }
     await act(async () => { for (const listener of listeners) listener(); await tick(20) })
   }
@@ -118,5 +121,30 @@ it('uses a new read-only screen when the Dock switches to another session with t
   expect(rows()).not.toContain('A-only')
   expect(output().querySelectorAll('.xterm-rows>div').length).toBe(24)
   expect(b.view.input).not.toHaveBeenCalled()
+  await act(async () => root.unmount())
+})
+
+it('rebuilds after a replay gap and puts its visible warning outside the clipped terminal area', async () => {
+  const { view, publish, root } = await mountScreen()
+  const output = () => host!.querySelector('[data-native-cli-output]') as HTMLElement
+  const rows = () => [...output().querySelectorAll('.xterm-rows>div')].map(row => row.textContent ?? '').join('\n')
+  await publish({ append: '\x1b[2J\x1b[Hold-screen' })
+  await vi.waitFor(() => expect(rows()).toContain('old-screen'), { timeout: 2500 })
+  expect(host.querySelector('[data-native-cli-render-notice]')).toBeNull()
+  // These discarded bytes and the screen rebuild arrive together, so the
+  // reader's old offset is genuinely behind what the view can replay.
+  await publish({ discard: 'evicted-output', append: '\x1b[2J\x1b[HRecovered' })
+  await vi.waitFor(() => expect(rows()).toContain('Recovered'), { timeout: 2500 })
+  expect(rows()).not.toContain('old-screen')
+  expect(output().querySelector('[data-native-cli-render-notice]')).toBeNull()
+  await vi.waitFor(() => expect(host.querySelector('[data-native-cli-render-notice]')).not.toBeNull(), { timeout: 2500 })
+  const warning = host.querySelector('[data-native-cli-render-notice]') as HTMLElement
+  expect(warning.textContent).toContain('只读回放缺少较早的终端输出')
+  expect(warning.textContent).not.toContain('宿主持有')
+  expect(output().contains(warning)).toBe(false)
+  expect(warning.parentElement).toBe(output().parentElement)
+  expect(getComputedStyle(output()).overflow).toBe('hidden')
+  expect(output().querySelectorAll('.xterm')).toHaveLength(1)
+  expect(view.input).not.toHaveBeenCalled()
   await act(async () => root.unmount())
 })

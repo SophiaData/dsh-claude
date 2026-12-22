@@ -13965,7 +13965,7 @@ function installXtermStyle() {
 }
 /** Output is parsed by a read-only emulator. No onData subscription exists:
 *  mouse/TUI replies and terminal keystrokes never become Host writes. */
-function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef }) {
+function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef, onNotice }) {
 	const hostRef = react.default.useRef(null);
 	const dimsRef = react.default.useRef({
 		cols,
@@ -13975,10 +13975,10 @@ function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef }) {
 		cols,
 		rows
 	};
-	const [notice, setNotice] = react.default.useState("");
 	react.default.useEffect(() => {
 		const host = hostRef.current;
 		if (!host || !view || typeof view.readOutput !== "function") return;
+		onNotice("");
 		installXtermStyle();
 		let current;
 		const disposeApi = (old) => {
@@ -14034,12 +14034,12 @@ function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef }) {
 			if (!reply || reply.epoch !== epoch) return;
 			if (reply.reset && !initial) {
 				disposeApi(target);
-				setNotice("较早的只读屏幕回放缺失，已重建画面，显示可能不完整；原生终端进程仍由宿主持有。");
 				create();
+				onNotice("只读回放缺少较早的终端输出；已重建只读画面，当前显示可能不完整，请勿仅据画面判断 CLI 状态。");
 				return;
 			}
 			target.offset = reply.offset;
-			if (reply.truncated) setNotice("终端输出超过只读回放缓冲；较早画面可能不完整，原生终端进程仍由宿主持有。");
+			if (reply.truncated) onNotice("较早的终端输出已超出只读回放缓冲，当前画面可能不完整，请勿仅据画面判断 CLI 状态。");
 			if (!reply.text) {
 				target.offset = reply.end;
 				return;
@@ -14059,7 +14059,8 @@ function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef }) {
 	}, [
 		view,
 		epoch,
-		screenApiRef
+		screenApiRef,
+		onNotice
 	]);
 	react.default.useEffect(() => {
 		const api = screenApiRef.current;
@@ -14080,10 +14081,7 @@ function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef }) {
 		rows,
 		screenApiRef
 	]);
-	return h("div", { style: {
-		height: "100%",
-		width: "100%"
-	} }, h("div", {
+	return h("div", {
 		ref: hostRef,
 		"aria-label": "只读终端画面",
 		role: "group",
@@ -14091,16 +14089,10 @@ function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef }) {
 			height: "100%",
 			width: "100%"
 		}
-	}), notice && h("p", {
-		"data-native-cli-render-notice": true,
-		role: "note",
-		style: {
-			color: "#ffd48a",
-			margin: "4px 0 0"
-		}
-	}, notice));
+	});
 }
 function NativeOutput({ state, outputRef, screenApiRef, view, identity }) {
+	const [notice, setNotice] = react.default.useState("");
 	if (!state) return null;
 	const phaseText = {
 		idle: "未启动",
@@ -14111,6 +14103,7 @@ function NativeOutput({ state, outputRef, screenApiRef, view, identity }) {
 		closed: "终端已关闭（退出码未确认）",
 		failed: "操作未完成或失败，确认后方可重新操作"
 	}[state.phase] ?? state.phase;
+	const showsScreen = !(!state.text && ["idle", "starting"].includes(state.phase));
 	return h("div", null, h("p", { role: "status" }, state.error ?? (state.phase === "running" && state.inputPaused ? `输入已暂停：${state.inputError ?? "终端写入未确认"}` : phaseText)), h("div", {
 		ref: outputRef,
 		"data-native-cli-output": true,
@@ -14123,15 +14116,24 @@ function NativeOutput({ state, outputRef, screenApiRef, view, identity }) {
 			overflow: "hidden",
 			boxSizing: "content-box"
 		}
-	}, !state.text && ["idle", "starting"].includes(state.phase) ? h("span", { style: { color: "#a9b1bf" } }, "尚无终端输出") : h(NativeScreen, {
+	}, !showsScreen ? h("span", { style: { color: "#a9b1bf" } }, "尚无终端输出") : h(NativeScreen, {
 		key: `${identity}:${state.renderEpoch}`,
 		view,
 		epoch: state.renderEpoch,
 		revision: state.outputRevision,
 		cols: state.cols,
 		rows: state.rows,
-		screenApiRef
-	})));
+		screenApiRef,
+		onNotice: setNotice
+	})), showsScreen && notice && h("p", {
+		"data-native-cli-render-notice": true,
+		role: "note",
+		style: {
+			color: "#8a5a00",
+			margin: "6px 0 0",
+			whiteSpace: "normal"
+		}
+	}, notice));
 }
 //#endregion
 //#region ../../dsh-claude-fork/native-cli-ci-probe/packages/dsh-native-cli/node_modules/.pnpm/zod@4.4.3/node_modules/zod/v4/core/core.js

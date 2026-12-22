@@ -153,14 +153,14 @@ function installXtermStyle() {
 
 /** Output is parsed by a read-only emulator. No onData subscription exists:
  *  mouse/TUI replies and terminal keystrokes never become Host writes. */
-function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef }) {
+function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef, onNotice }) {
   const hostRef = React.useRef(null)
   const dimsRef = React.useRef({ cols, rows })
   dimsRef.current = { cols, rows }
-  const [notice, setNotice] = React.useState('')
   React.useEffect(() => {
     const host = hostRef.current
     if (!host || !view || typeof view.readOutput !== 'function') return
+    onNotice('')
     installXtermStyle()
     let current
     const disposeApi = (old) => {
@@ -201,12 +201,12 @@ function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef }) {
         // the existing parser: replace the emulator so its async write queue
         // and partial escaping state cannot leak into the new screen.
         disposeApi(target)
-        setNotice('较早的只读屏幕回放缺失，已重建画面，显示可能不完整；原生终端进程仍由宿主持有。')
         create()
+        onNotice('只读回放缺少较早的终端输出；已重建只读画面，当前显示可能不完整，请勿仅据画面判断 CLI 状态。')
         return
       }
       target.offset = reply.offset
-      if (reply.truncated) setNotice('终端输出超过只读回放缓冲；较早画面可能不完整，原生终端进程仍由宿主持有。')
+      if (reply.truncated) onNotice('较早的终端输出已超出只读回放缓冲，当前画面可能不完整，请勿仅据画面判断 CLI 状态。')
       if (!reply.text) { target.offset = reply.end; return }
       target.offset = reply.end
       target.writing = true
@@ -222,7 +222,7 @@ function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef }) {
     return () => {
       disposeApi(current)
     }
-  }, [view, epoch, screenApiRef])
+  }, [view, epoch, screenApiRef, onNotice])
   React.useEffect(() => {
     const api = screenApiRef.current
     if (!api?.sync || api.disposed || api.source !== view || api.epoch !== epoch) return
@@ -233,22 +233,24 @@ function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef }) {
     if (!terminal || !Number.isInteger(cols) || !Number.isInteger(rows) || cols < 2 || rows < 1) return
     if (terminal.cols !== cols || terminal.rows !== rows) terminal.resize(cols, rows)
   }, [cols, rows, screenApiRef])
-  return h('div', { style: { height: '100%', width: '100%' } },
-    h('div', { ref: hostRef, 'aria-label': '只读终端画面', role: 'group', style: { height: '100%', width: '100%' } }),
-    notice && h('p', { 'data-native-cli-render-notice': true, role: 'note', style: { color: '#ffd48a', margin: '4px 0 0' } }, notice))
+  return h('div', { ref: hostRef, 'aria-label': '只读终端画面', role: 'group', style: { height: '100%', width: '100%' } })
 }
 
 function NativeOutput({ state, outputRef, screenApiRef, view, identity }) {
+  const [notice, setNotice] = React.useState('')
   if (!state) return null
   const phaseText = { idle: '未启动', starting: '正在启动', clearing: '正在等待宿主确认进程回收', running: '原生终端运行中', exited: `CLI 已退出：${state.exitCode ?? '未知'}`, closed: '终端已关闭（退出码未确认）', failed: '操作未完成或失败，确认后方可重新操作' }[state.phase] ?? state.phase
+  const showsScreen = !(!state.text && ['idle', 'starting'].includes(state.phase))
   return h('div', null,
     h('p', { role: 'status' }, state.error ?? (state.phase === 'running' && state.inputPaused
       ? `输入已暂停：${state.inputError ?? '终端写入未确认'}` : phaseText)),
     h('div', { ref: outputRef, 'data-native-cli-output': true, 'data-native-cli-render-epoch': state.renderEpoch,
       style: { background: '#15171c', padding: '6px', height: '40vh', minHeight: '220px', overflow: 'hidden', boxSizing: 'content-box' } },
-      !state.text && ['idle', 'starting'].includes(state.phase)
+      !showsScreen
         ? h('span', { style: { color: '#a9b1bf' } }, '尚无终端输出')
         : h(NativeScreen, { key: `${identity}:${state.renderEpoch}`, view, epoch: state.renderEpoch,
-          revision: state.outputRevision, cols: state.cols, rows: state.rows, screenApiRef })),
+          revision: state.outputRevision, cols: state.cols, rows: state.rows, screenApiRef, onNotice: setNotice })),
+    showsScreen && notice && h('p', { 'data-native-cli-render-notice': true, role: 'note',
+      style: { color: '#8a5a00', margin: '6px 0 0', whiteSpace: 'normal' } }, notice),
   )
 }
