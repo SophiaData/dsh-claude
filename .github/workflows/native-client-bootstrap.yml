@@ -3,7 +3,8 @@ name: Native client artifact bootstrap
 # Temporary manual-only helper for this PR: uses a read-only token and uploads
 # the generated candidate for the maintainer to review and commit. No writes.
 on:
-  workflow_dispatch:
+  push:
+    branches: [feat/native-cli-client-build-and-smoke]
 
 permissions:
   contents: read
