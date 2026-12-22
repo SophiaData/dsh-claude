@@ -315,10 +315,11 @@ function nativePanelState({ transport, sessionId }) {
 			};
 		},
 		async refresh() {
+			const op = operation;
 			try {
 				if (disposed || active || snapshot.phase === "starting" || launchPending) return;
 				const result = await call("list", {});
-				if (disposed || active || snapshot.phase === "starting" || launchPending) return;
+				if (op !== operation || disposed || active || snapshot.phase === "starting" || launchPending) return;
 				if (!Array.isArray(result)) throw new Error("终端列表响应无效");
 				const row = result.find((row) => row?.sessionId === sessionId);
 				if (!row) {
@@ -329,7 +330,7 @@ function nativePanelState({ transport, sessionId }) {
 				if (typeof row.id !== "string" || !row.id) throw new Error("终端列表响应无效");
 				attach(row);
 			} catch (e) {
-				fail(e);
+				if (op === operation && !disposed) fail(e);
 			}
 		},
 		async launch(preset) {
@@ -379,10 +380,12 @@ function nativePanelState({ transport, sessionId }) {
 				}
 				attach(row);
 			} catch (e) {
+				if (op !== operation || disposed) return;
 				snapshot.phase = "failed";
 				fail(e);
 				if (!disposed) try {
 					const rows = await transport.list({ sessionId });
+					if (op !== operation || disposed) return;
 					const row = Array.isArray(rows) ? rows.find((candidate) => candidate?.sessionId === sessionId && typeof candidate?.id === "string" && candidate.id.length > 0) : void 0;
 					if (!disposed && !active && row) attach(row, true);
 				} catch {}

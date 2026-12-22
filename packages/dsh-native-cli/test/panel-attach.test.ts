@@ -6,8 +6,9 @@ const ready = (id: string) => ({ type: 'ready', id, snapshotBytes: 0 })
 const terminal = { id: 'terminal-a', status: 'running', exitCode: null as number | null }
 function deferred<T>() {
   let resolve!: (value:T) => void
-  const promise = new Promise<T>(res => { resolve = res })
-  return { promise, resolve }
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((res, fail) => { resolve = res; reject = fail })
+  return { promise, resolve, reject }
 }
 
 describe('native panel attaches observations instead of trusting a listed running row', () => {
@@ -279,6 +280,50 @@ describe('native panel attaches observations instead of trusting a listed runnin
     expect(launch).not.toHaveBeenCalled()
     expect(panel.getSnapshot()).toMatchObject({ phase: 'idle', exitCode: 0 })
     expect(stream).toHaveBeenCalledTimes(1)
+    panel.dispose()
+  })
+
+  it('ignores a late reconciliation list rejection after a newer close already succeeded', async () => {
+    let onItem!: Item
+    const launchList = deferred<any[]>()
+    const a = { ...terminal, sessionId: 'session-a' }
+    const list = vi.fn().mockResolvedValueOnce([a]).mockReturnValueOnce(launchList.promise)
+    const launch = vi.fn()
+    const close = vi.fn(async () => ({ exitCode: 0 }))
+    const stream = vi.fn((_request, listener: Item) => { onItem = listener; return vi.fn() })
+    const transport = { list, launch, close, stream, input: vi.fn(async () => undefined) }
+    const panel = nativePanelState({ transport, sessionId: 'session-a' })
+    await panel.refresh()
+    onItem(ready('terminal-a'))
+    onItem({ type: 'exit', id: 'terminal-a', exitCode: 3 })
+    const launching = panel.launch('claude')
+    await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(2))
+    await panel.close()
+    expect(panel.getSnapshot()).toMatchObject({ phase: 'idle', exitCode: 0 })
+    launchList.reject(new Error('late list timeout'))
+    await launching
+    expect(launch).not.toHaveBeenCalled()
+    expect(list).toHaveBeenCalledTimes(2)
+    expect(panel.getSnapshot()).toMatchObject({ phase: 'idle', exitCode: 0, error: null })
+    panel.dispose()
+  })
+
+  it('does not let a stale refresh rejection overwrite a terminal attached by a newer launch', async () => {
+    let onItem!: Item
+    const oldRefresh = deferred<any[]>()
+    const b = { ...terminal, id: 'terminal-b', sessionId: 'session-a' }
+    const list = vi.fn().mockReturnValueOnce(oldRefresh.promise)
+    const launch = vi.fn(async () => ({ sessionId: 'session-a', terminal: b }))
+    const stream = vi.fn((_request, listener: Item) => { onItem = listener; return vi.fn() })
+    const transport = { list, launch, stream, input: vi.fn(async () => undefined), close: vi.fn() }
+    const panel = nativePanelState({ transport, sessionId: 'session-a' })
+    const refreshing = panel.refresh()
+    await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(1))
+    await panel.launch('claude')
+    expect(onItem(ready('terminal-b'))).toBe(false)
+    oldRefresh.reject(new Error('old refresh timed out'))
+    await refreshing
+    expect(panel.getSnapshot()).toMatchObject({ phase: 'running', error: null })
     panel.dispose()
   })
 })

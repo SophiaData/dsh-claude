@@ -216,10 +216,11 @@ export function nativePanelState({ transport, sessionId }) {
       return () => { listeners.delete(listener) }
     },
     async refresh() {
+      const op = operation
       try {
         if (disposed || active || snapshot.phase === 'starting' || launchPending) return
         const result = await call('list', {})
-        if (disposed || active || snapshot.phase === 'starting' || launchPending) return
+        if (op !== operation || disposed || active || snapshot.phase === 'starting' || launchPending) return
         if (!Array.isArray(result)) throw new Error('终端列表响应无效')
         const row = result.find(row => row?.sessionId === sessionId)
         if (!row) {
@@ -231,7 +232,7 @@ export function nativePanelState({ transport, sessionId }) {
         // Binding only established by Host after a real launch, not by any
         // client-controlled terminal id.
         attach(row)
-      } catch (e) { fail(e) }
+      } catch (e) { if (op === operation && !disposed) fail(e) }
     },
     async launch(preset) {
       if (disposed || launchPending) return
@@ -273,10 +274,14 @@ export function nativePanelState({ transport, sessionId }) {
         // input disabled until this exact terminal's stream delivers ready.
         attach(row)
       } catch (e) {
+        // A newer action owns the panel now. Its state must not be overwritten
+        // by this attempt's late rejection (including a stale list timeout).
+        if (op !== operation || disposed) return
         snapshot.phase = 'failed'; fail(e)
         if (!disposed) {
           try {
             const rows = await transport.list({ sessionId })
+            if (op !== operation || disposed) return
             const row = Array.isArray(rows) ? rows.find(candidate => candidate?.sessionId === sessionId && typeof candidate?.id === 'string' && candidate.id.length > 0) : undefined
             if (!disposed && !active && row) {
               // Only a fresh Host list response makes the failed attempt
