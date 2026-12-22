@@ -1,6 +1,6 @@
 # Installation and removal runbook
 
-Current guidance: 2026-11-13, plugin 0.2.4, development graph DSH 0.2.1-rc.5.
+Current guidance: 2026-12-19, plugin 0.3.3, development graph DSH 0.2.1-rc.5.
 
 ## 1. Identify the running installation
 
@@ -18,7 +18,7 @@ If `dsh` is not on PATH, use that installation's CLI entry point instead.
 dsh plugin --profile desktop add @sophiadata-ai/dsh-claude
 ```
 
-npm's `latest` tag and the GitHub release below both carry `0.2.4`. Use the release tarball to pin that build.
+npm's `latest` tag and the GitHub release below both carry `0.3.3`. Install that published npm build, or use the GitHub repository URL below if you prefer not to use npm.
 
 Wait for the profile operation to finish, then quit Desktop completely and
 reopen it. Select **Claude** in a new session. The package's bundle patch
@@ -34,24 +34,15 @@ straight from the Git URL with no build step:
 dsh plugin --profile desktop add https://github.com/SophiaData/dsh-claude
 ```
 
-## 4. Install from the GitHub release (no npm account needed)
+## 4. GitHub release assets (optional prebuilt tarball)
 
-Each release also carries the same build as a prebuilt tarball:
+The current `v0.3.3` GitHub release has no attached `.tgz` asset. Install
+`0.3.3` from npm or directly from the GitHub repository using the options above.
+A prebuilt tarball is optional for a future release: use one only when that
+release's **Assets** lists a `.tgz`; it can pin that published build.
 
-```sh
-gh release download v0.2.4 --repo SophiaData/dsh-claude --pattern '*.tgz'
-dsh plugin --profile desktop add ./sophiadata-ai-dsh-claude-0.2.4.tgz
-```
-
-The asset URL works the same way:
-
-```sh
-dsh plugin --profile desktop add https://github.com/SophiaData/dsh-claude/releases/download/v0.2.4/sophiadata-ai-dsh-claude-0.2.4.tgz
-```
-
-Use the `.tgz` in the release's **Assets** to pin one published build. A Git
-URL follows the repository head. Both carry the built `lib/`, so neither runs a
-build step.
+A Git URL follows the repository head. npm and Git installs both use the built
+`lib/`, so neither runs a build step.
 
 ### Updating an existing installation
 

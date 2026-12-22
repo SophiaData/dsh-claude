@@ -223,4 +223,34 @@ describe('native CLI slot wiring', () => {
     expect(sidebarRight.mounted.getSnapshot).not.toHaveBeenCalled()
     expect(sidebarRight.openTab).not.toHaveBeenCalled()
   })
+
+  it('returns a callable no-op unsubscribe from a retired mount proxy', async () => {
+    const registrations: Array<{ options: any; component: any }> = []
+    const disposers = new Map<string, () => unknown>()
+    const remote = { list: vi.fn(), launch: vi.fn(), input: vi.fn(), resize: vi.fn(), close: vi.fn(), stream: vi.fn() }
+    const ctx = {
+      remote: { $mount: vi.fn(async () => vi.fn()) },
+      get: (key: string) => key === 'remote.nativeTerminals' ? remote : undefined,
+      slots: {
+        register: (options: any, component: any) => { registrations.push({ options, component }); return component },
+        inject: (_name: string, factory: () => any) => { factory(); return vi.fn() },
+      },
+      sidebarRightTabs: { register: vi.fn(() => vi.fn()) },
+      effect: (setup: () => unknown, label?: string) => {
+        disposers.set(label ?? '', setup() as () => unknown)
+        return vi.fn()
+      },
+    }
+    await applyPanel(ctx as any)
+    const main = registrations.find(entry => entry.options.name === 'main')!.component
+    const createNative = main({}).props.createNative
+    const stale = createNative('session-a')
+    const retire = disposers.get('native-cli: drop view leases')
+    expect(retire).toBeTypeOf('function')
+    await retire!()
+    const unsubscribe = stale.subscribe(() => {})
+    expect(unsubscribe).toBeTypeOf('function')
+    expect(() => unsubscribe()).not.toThrow()
+    expect(stale.getSnapshot()).toBeUndefined()
+  })
 })

@@ -19,8 +19,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
       - run: node scripts/check-agent-governance.mjs
@@ -43,11 +43,11 @@ jobs:
       run:
         working-directory: packages/dsh-native-cli
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
         with:
           version: 11.28.5
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: ${{ matrix.node }}
       - name: Reserve native package lockfile for the first platform install
@@ -73,9 +73,6 @@ jobs:
             pnpm exec vitest run "test/$($file.Name)" --reporter=verbose --reporter=junit --outputFile="terminal-$test.xml"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-      - uses: actions/setup-node@v4
-        with:
-          node-version: ${{ matrix.node }}
       - name: Check portable installed connections against the pinned native package
         shell: pwsh
         run: |
@@ -136,7 +133,7 @@ jobs:
         run: node --experimental-strip-types scripts/native-host-smoke.mjs
       - name: Upload terminal test evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: native-cli-junit-${{ matrix.os }}-node-${{ matrix.node }}
           path: |
@@ -160,14 +157,14 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           # Need HEAD^ for comparing the merge commit (PR) or push commit to its parent.
           fetch-depth: 2
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         with:
           version: 11.28.5
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: ${{ matrix.node }}
           cache: pnpm
