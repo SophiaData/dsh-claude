@@ -113,4 +113,23 @@ describe('native panel PTY size confirmation', () => {
       expect(panel.getSnapshot()).toMatchObject({ phase: 'running', cols: 70, rows: 20, resizeError: null, error: null })
     } finally { panel.dispose() }
   })
+
+  it('clears a resize failure and invalidates its pending requests on an invalid stream frame', async () => {
+    const pending = deferred<undefined>()
+    const resize = vi.fn()
+      .mockRejectedValueOnce(new Error('resize denied'))
+      .mockReturnValueOnce(pending.promise)
+    const { panel, transport, onItem } = await runningPanel(resize)
+    try {
+      await expect(panel.resize(80, 24)).resolves.toBe(false)
+      expect(panel.getSnapshot()).toMatchObject({ phase: 'running', resizeError: 'resize denied' })
+      const queued = panel.resize(90, 30)
+      expect(transport.resize).toHaveBeenCalledTimes(2)
+      expect(onItem({ type: 'ready', id: 'terminal-a', snapshotBytes: 0 })).toBe(false)
+      expect(panel.getSnapshot()).toMatchObject({ phase: 'unknown', resizeError: null, error: '终端流重复发送就绪快照' })
+      pending.resolve(undefined)
+      await expect(queued).resolves.toBe(false)
+      expect(panel.getSnapshot()).toMatchObject({ phase: 'unknown', cols: 100, rows: 28, resizeError: null })
+    } finally { panel.dispose() }
+  })
 })

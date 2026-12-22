@@ -344,6 +344,8 @@ function nativePanelState({ transport, sessionId }) {
 			snapshot.phase = "unknown";
 			resetInputQueue();
 			clearInputFailure();
+			resetResizeQueue();
+			snapshot.resizeError = null;
 			fail(error);
 			return false;
 		};
