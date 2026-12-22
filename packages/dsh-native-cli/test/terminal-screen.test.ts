@@ -153,8 +153,9 @@ it('rebuilds after a replay gap and puts its visible warning outside the clipped
   await act(async () => root.unmount())
 })
 
-it('keeps a live real-lease subscription through StrictMode using the registered tab entry', async () => {
+it('keeps a real lease subscribed through StrictMode and collapse during a pending launch', async () => {
   let TabComponent: React.ComponentType<any> | undefined
+  let resolveLaunch!: (result: unknown) => void
   const queue: unknown[] = []
   let wake: ((result: IteratorResult<unknown>) => void) | undefined
   const push = (value: unknown) => {
@@ -173,8 +174,8 @@ it('keeps a live real-lease subscription through StrictMode using the registered
   }
   const service = {
     list: vi.fn(async () => ({ ok: true, value: [] })),
-    launch: vi.fn(async () => ({ ok: true, value: { sessionId: 'session-real-lease', terminal: { ...row } } })),
-    input: vi.fn(async () => ({ ok: true, value: undefined })), resize: vi.fn(async () => ({ ok: true, value: undefined })),
+    launch: vi.fn(() => new Promise(resolve => { resolveLaunch = resolve })),
+    input: vi.fn(async () => ({ ok: false, error: { message: 'write rejected by Host' } })), resize: vi.fn(async () => ({ ok: true, value: undefined })),
     close: vi.fn(async () => ({ ok: true, value: { exitCode: 0 } })), stream: vi.fn(() => handle),
   }
   const ctx = {
@@ -209,7 +210,25 @@ it('keeps a live real-lease subscription through StrictMode using the registered
   const launch = [...host.querySelectorAll('button')].find(button => button.textContent === 'Claude') as HTMLButtonElement
   expect(launch).toBeTruthy()
   await act(async () => { launch.dispatchEvent(new MouseEvent('click', { bubbles: true })); await tick(30) })
+  expect(service.launch).toHaveBeenCalledTimes(1)
+  // Collapsing only hides the body. It must not dispose the controller while
+  // the launch RPC is still pending, which would make late-launch cleanup
+  // close the newly created native CLI even though the user just folded it.
+  const collapse = [...host.querySelectorAll('button')].find(button => button.textContent === '收起终端') as HTMLButtonElement
+  await act(async () => { collapse.dispatchEvent(new MouseEvent('click', { bubbles: true })); await tick(30) })
+  expect(host.querySelector('[data-native-cli-output]')).toBeNull()
+  expect(host.querySelector('input[aria-label="发送到原生 CLI"]')).toBeNull()
+  expect(service.close).not.toHaveBeenCalled()
+  expect(service.stream).not.toHaveBeenCalled()
+  await act(async () => {
+    resolveLaunch({ ok: true, value: { sessionId: 'session-real-lease', terminal: { ...row } } })
+    await tick(40)
+  })
   await vi.waitFor(() => expect(service.stream).toHaveBeenCalledTimes(1), { timeout: 2500 })
+  expect(service.close).not.toHaveBeenCalled()
+  const reopen = [...host.querySelectorAll('button')].find(button => button.textContent === '原生 CLI 终端') as HTMLButtonElement
+  await act(async () => { reopen.dispatchEvent(new MouseEvent('click', { bubbles: true })); await tick(30) })
+  await vi.waitFor(() => expect(host.querySelector('[data-native-cli-output]')).not.toBeNull(), { timeout: 2500 })
   await act(async () => {
     push({ type: 'ready', id: row.id, snapshotBytes: 0 })
     push({ type: 'chunk', id: row.id, b64: Buffer.from('\x1b[2J\x1b[HAfter-Strict-replay').toString('base64') })
@@ -218,5 +237,30 @@ it('keeps a live real-lease subscription through StrictMode using the registered
   const rows = () => [...host!.querySelectorAll('[data-native-cli-output] .xterm-rows>div')].map(el => el.textContent ?? '').join('\n')
   await vi.waitFor(() => expect(rows()).toContain('After-Strict-replay'), { timeout: 2500 })
   expect(host.querySelector('[data-native-cli-panel] [role=status]')?.textContent).toBe('原生终端运行中')
+  expect(service.stream).toHaveBeenCalledTimes(1)
+  expect(service.close).not.toHaveBeenCalled()
+  // Force the explicit input path to fail, then fold the same tab. Pause is
+  // controller state, so it must survive hiding the body and reappear with
+  // the same lease and stream rather than being reset by a new controller.
+  const rawToggle = [...host.querySelectorAll('button')].find(button => button.textContent === '按键直传：关') as HTMLButtonElement
+  await act(async () => { rawToggle.dispatchEvent(new MouseEvent('click', { bubbles: true })); await tick(20) })
+  const input = host.querySelector('input[aria-label="发送到原生 CLI"]') as HTMLInputElement
+  await act(async () => {
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'x', code: 'KeyX', bubbles: true, cancelable: true }))
+    await tick(50)
+  })
+  await vi.waitFor(() => expect(host!.querySelector('[data-native-cli-input-paused]')).not.toBeNull(), { timeout: 2500 })
+  expect(service.input).toHaveBeenCalledTimes(1)
+  const collapsePaused = [...host.querySelectorAll('button')].find(button => button.textContent === '收起终端') as HTMLButtonElement
+  await act(async () => { collapsePaused.dispatchEvent(new MouseEvent('click', { bubbles: true })); await tick(20) })
+  expect(host.querySelector('[data-native-cli-input-paused]')).toBeNull()
+  const reopenPaused = [...host.querySelectorAll('button')].find(button => button.textContent === '原生 CLI 终端') as HTMLButtonElement
+  await act(async () => { reopenPaused.dispatchEvent(new MouseEvent('click', { bubbles: true })); await tick(20) })
+  await vi.waitFor(() => expect(host!.querySelector('[data-native-cli-input-paused]')).not.toBeNull(), { timeout: 2500 })
+  expect(host.querySelector('[data-native-cli-input-paused]')?.textContent).toContain('输入已暂停')
+  expect(host.querySelector('input[aria-label="发送到原生 CLI"]')?.hasAttribute('readonly')).toBe(true)
+  expect(service.input).toHaveBeenCalledTimes(1)
+  expect(service.stream).toHaveBeenCalledTimes(1)
+  expect(service.close).not.toHaveBeenCalled()
   await act(async () => root.unmount())
 })
