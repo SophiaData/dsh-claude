@@ -40,8 +40,11 @@ export default defineConfig({
   clean: false,
   minify: false,
   hash: false,
+  // The DSH client export is ./lib/client.js even though this envelope is CJS.
+  outExtensions: () => ({ js: '.js' }),
   checks: { legacyCjs: false },
   deps: {
+    onlyBundle: false,
     neverBundle: [/^react(?:\/.*)?$/, /^react-dom(?:\/.*)?$/],
     alwaysBundle: [
       /^zod$/,
