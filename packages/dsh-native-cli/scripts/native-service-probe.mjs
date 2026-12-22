@@ -18,7 +18,7 @@ class AgentDirectory extends Service {
 const request = { sessionId: 'session-a', preset: 'codex', cols: 80, rows: 24 }
 const tick = () => new Promise(resolve => setTimeout(resolve, 0))
 
-async function harness(firstSubscriptionFails, terminateError) {
+async function harness(firstSubscriptionFails, terminateError, releaseHook) {
   const ptys = []
   let spawns = 0, terminations = 0, releaseCount = 0
   const backend = {
@@ -49,7 +49,7 @@ async function harness(firstSubscriptionFails, terminateError) {
   await root.plugin(TypertRegistry)
   await root.plugin(AgentDirectory)
   await root.plugin(NativeTerminalService, {
-    backend, releaseExited: async () => { releaseCount++ },
+    backend, releaseExited: async (...args) => { releaseCount++; if (releaseHook) await releaseHook(...args) },
     env: { PATH: process.env.PATH ?? '' }, codexPath: process.execPath, graceMs: 100,
   })
   const service = root.get('nativeTerminals')
@@ -112,7 +112,10 @@ async function firstSubscriptionFailure() {
 }
 
 async function failedCloseRecovery() {
-  const h = await harness(true, new Error('termination not confirmed'))
+  let exited = false
+  const h = await harness(true, new Error('termination not confirmed'), async () => {
+    if (!exited) throw new Error('native exit not yet observed or cleanup not verified')
+  })
   const shut = await disposal(h.root)
   try {
     const error = await h.service.launch(request).then(() => null, failed => failed)
@@ -129,13 +132,14 @@ async function failedCloseRecovery() {
     assert.equal(rows.length, 1)
     assert.equal(rows[0].status, 'cleaning')
     h.ptys[0].emit('exit', { exitCode: 5 })
+    exited = true
     await tick()
     rows = h.service.list({ sessionId: request.sessionId })
     assert.equal(rows.length, 1)
     assert.equal(rows[0].status, 'exited')
     assert.equal(rows[0].exitCode, 5)
     assert.deepEqual(await h.service.close({ sessionId: request.sessionId, id }), { exitCode: 5 })
-    assert.equal(h.releases(), 1)
+    assert.equal(h.releases(), 2)
     assert.deepEqual(h.service.list({ sessionId: request.sessionId }), [])
     assert.equal(h.spawns(), 1)
     await shut()

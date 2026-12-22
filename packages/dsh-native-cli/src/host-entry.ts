@@ -1,7 +1,7 @@
 /** Experimental bundle entry. Native terminals are opt-in and do not replace the Chat route. */
 import { createRequire } from 'node:module'
 import { NativeTerminalService } from './terminal-service.ts'
-import { waitProcessAbsent } from './session-lifecycle.ts'
+import { trackedProcessIds, waitProcessesAbsent } from './session-lifecycle.ts'
 import type { LaunchConfig } from './presets.ts'
 
 type ServiceConfig = NonNullable<ConstructorParameters<typeof NativeTerminalService>[1]>
@@ -13,7 +13,13 @@ export interface NativeDeploymentConfig extends LaunchConfig {
   releaseExited?: ServiceConfig['releaseExited']
 }
 
-function loadNativeAdapter(): NonNullable<ServiceConfig['backend']> {
+/** The default confirmation checks every public numeric PID on the original
+ * owned PTY handle. It does not claim ports or an arbitrary descendant tree. */
+export async function waitNativeProcessesAbsent(pty:{pid?:unknown;process?:unknown}, pid:number, graceMs:number):Promise<void>{
+  await waitProcessesAbsent(trackedProcessIds(pty,pid),graceMs)
+}
+
+export function loadNativeAdapter(): NonNullable<ServiceConfig['backend']> {
   if (process.platform !== 'win32') throw new Error('当前平台的交互适配尚未验证')
   // Optional installation: the native host only loads the binding when its
   // default adapter is actually used, not while importing this plugin.
@@ -40,7 +46,7 @@ function loadNativeAdapter(): NonNullable<ServiceConfig['backend']> {
       }
       // Public node-pty kill() terminates the console process list. Only an
       // independent liveness observation counts as the cleanup confirmation.
-      await waitProcessAbsent(pid, graceMs)
+      await waitNativeProcessesAbsent(p, pid, graceMs)
     },
   }
 }
@@ -55,8 +61,8 @@ export function apply(ctx: any, config: NativeDeploymentConfig = {}) {
     // A normal exit is followed by an OS liveness check of the owned public
     // pid. This confirms that pid is gone; it does not claim descendant-tree
     // or ConPTY port release. A deployment may supply a stronger proof.
-    releaseExited: releaseExited ?? (async (_id: string, pid: number) => {
-      await waitProcessAbsent(pid, graceMs)
+    releaseExited: releaseExited ?? (async (_id: string, pid: number, pty: { pid: number; process?: { pid?: number } }) => {
+      await waitNativeProcessesAbsent(pty, pid, graceMs)
     }),
   })
 }

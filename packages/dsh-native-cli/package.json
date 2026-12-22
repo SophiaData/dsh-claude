@@ -19,7 +19,7 @@
       ]
     }
   },
-  "description": "Native CLI terminal manager candidate; no Desktop mount or interactive terminal UI yet",
+  "description": "Experimental Windows native CLI PTY dock for DSH Web; does not replace Chat",
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit"

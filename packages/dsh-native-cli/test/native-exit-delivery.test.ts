@@ -53,7 +53,7 @@ describe('native exit observed during a termination attempt', () => {
     expect(exits).toHaveLength(1)
   })
 
-  it('delivers the deferred exit when termination rejects, before release can be retried', async () => {
+  it('delivers the deferred exit once when termination rejects and then verifies without another kill', async () => {
     const release = vi.fn(async () => {})
     const { m, emitter, started, rejectTerminate, terminateCalls } = fixture(release)
     const row = await m.createSession(request)
@@ -61,19 +61,19 @@ describe('native exit observed during a termination attempt', () => {
     m.subscribe(row.id, event => { if (event.type === 'exit') exits.push(event) })
     const closing = m.closeSession(row.id)
     const outcome = closing.then(() => null, error => error)
+    const joinedVerify = m.releaseExited(row.id).then(() => null, error => error)
     await started
     emitter.emit('exit', { exitCode: 9 })
     expect(exits).toEqual([])
-    await expect(m.releaseExited(row.id)).rejects.toThrow('清理确认尚未结束')
     rejectTerminate(new Error('adapter did not confirm'))
     expect(await outcome).toMatchObject({ code: 'TERMINAL_CLEANUP_UNCONFIRMED' })
+    expect(await joinedVerify).toMatchObject({ code: 'TERMINAL_CLEANUP_UNCONFIRMED' })
     expect(exits).toEqual([{ type: 'exit', exitCode: 9 }])
     expect(m.getSession(row.id)).toMatchObject({ status: 'exited', exitCode: 9 })
     expect(m.hasCleanupFailure()).toBe(true)
-    await expect(m.closeSession(row.id)).rejects.toThrow('普通退出事件不能替代')
     expect(terminateCalls()).toBe(1)
     expect(release).not.toHaveBeenCalled()
-    await expect(m.releaseExited(row.id)).resolves.toBeUndefined()
+    await expect(m.closeSession(row.id)).resolves.toBe(9)
     expect(release).toHaveBeenCalledTimes(1)
     expect(m.getSession(row.id)).toBeUndefined()
     emitter.emit('exit', { exitCode: 42 })

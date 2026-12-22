@@ -66,9 +66,11 @@ jobs:
       - name: Run each regression in an isolated process
         shell: pwsh
         run: |
-          $files = @('client-transport','native-exit-delivery','panel-state','core','control-contract','native-boundary-probe','adapter-lifecycle','native-subscription-lifetime','cleaning-events','terminal-cleanup','terminal-feedback-order')
-          foreach ($test in $files) {
-            pnpm exec vitest run "test/$test.test.ts" --reporter=verbose --reporter=junit --outputFile="terminal-$test.xml"
+          $tests = @(Get-ChildItem -LiteralPath test -Filter '*.test.ts' -File | Sort-Object Name)
+          if ($tests.Count -eq 0) { Write-Error 'No native regressions discovered'; exit 1 }
+          foreach ($file in $tests) {
+            $test = $file.BaseName
+            pnpm exec vitest run "test/$($file.Name)" --reporter=verbose --reporter=junit --outputFile="terminal-$test.xml"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
       - uses: actions/setup-node@v4
@@ -126,6 +128,12 @@ jobs:
           $rc = $LASTEXITCODE
           Write-Output "Native smoke returned $rc after $($watch.Elapsed.TotalSeconds)s"
           if ($rc -ne 0) { exit $rc }
+      - name: Check committed Host bundle default Windows adapter and npm shim input (Windows only)
+        if: ${{ runner.os == 'Windows' && steps.native_install.outcome == 'success' && !cancelled() }}
+        env:
+          NATIVE_SMOKE_CONSOLE: ci
+        timeout-minutes: 2
+        run: node --experimental-strip-types scripts/native-host-smoke.mjs
       - name: Upload terminal test evidence
         if: always()
         uses: actions/upload-artifact@v4

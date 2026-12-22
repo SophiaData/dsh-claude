@@ -22,6 +22,27 @@ describe('native CLIENT stream lifetime', () => {
     }
   })
 
+  it('decodes results strictly instead of accepting an empty success value', () => {
+    const descriptors = nativeClientContribution(z).descriptors
+    for (const descriptor of descriptors) {
+      expect(descriptor.result.mode).toBe('strict')
+      expect(descriptor.result.decode).toBeTypeOf('function')
+    }
+    const close = descriptors.find(descriptor => descriptor.method === 'close')!
+    expect(close.result.decode!({ exitCode: null })).toEqual({ exitCode: null })
+    expect(() => close.result.decode!({})).toThrow()
+    expect(() => close.result.decode!({ exitCode: 'zero' })).toThrow()
+    const stream = descriptors.find(descriptor => descriptor.method === 'stream')!
+    expect(stream.result.decode!({ type: 'closed', id: 'terminal-a', exitCode: 7 })).toEqual({ type: 'closed', id: 'terminal-a', exitCode: 7 })
+    expect(() => stream.result.decode!({ type: 'exit', id: 'terminal-a', exitCode: 7, unexpected: true })).toThrow()
+  })
+
+  it('rejects a malformed unary success in a transport not decoded by the SDK', async () => {
+    const remote = remoteWith(null)
+    remote.close = async () => ({ ok: true, value: {} })
+    await expect(nativePanelTransport(remote).close({})).rejects.toThrow('终端RPC返回了无效结果')
+  })
+
   it('closes the iterator that owns the subscription, not a missing handle-level return', async () => {
     let releaseReturn!: (value: IteratorResult<any>) => void
     const returned = new Promise<IteratorResult<any>>(resolve => { releaseReturn = resolve })
@@ -75,5 +96,27 @@ describe('native CLIENT stream lifetime', () => {
     expect(failures).toHaveLength(1)
     expect(String(failures[0])).toContain('终端流已结束，未能确认退出或回收')
     expect(iterator.return).not.toHaveBeenCalled()
+  })
+
+  it('accepts EOF after a terminal frame confirms exit or cleanup', async () => {
+    for (const item of [
+      { type: 'exit', id: 'terminal-a', exitCode: 7 },
+      { type: 'closed', id: 'terminal-a', exitCode: null },
+    ]) {
+      let step = 0
+      const iterator = {
+        next: async () => ++step === 1 ? { done: false as const, value: item } : { done: true as const, value: undefined },
+        return: vi.fn(async () => ({ done: true as const, value: undefined })),
+      }
+      const failures: unknown[] = [], seen: unknown[] = []
+      nativePanelTransport(remoteWith({ [Symbol.asyncIterator]: () => iterator })).stream({}, value => {
+        seen.push(value)
+        return true
+      }, error => failures.push(error))
+      await vi.waitFor(() => expect(seen).toEqual([item]))
+      await tick()
+      expect(failures).toEqual([])
+      expect(iterator.return).toHaveBeenCalledTimes(1)
+    }
   })
 })

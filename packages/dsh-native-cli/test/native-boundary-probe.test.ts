@@ -14,7 +14,7 @@ it('exit by native callback requires confirming cleanup',async()=>{
 })
 it('exit fact during a shared attempt does not leak into successful cleanup acknowledgement or destroy its waiters',async()=>{
  let resolve!:()=>void
- const {m,pty,calls}=create(()=>new Promise(r=>{resolve=r}));const {id}=await m.createSession(request);const a=m.closeSession(id),b=m.closeSession(id);await expect.poll(()=>calls.length).toBe(1);pty.emit('exit',{exitCode:4});expect(m.getSession(id)).toMatchObject({status:'exited',exitCode:4});expect(m.hasCleanupFailure()).toBe(true);resolve();await expect(Promise.all([a,b])).resolves.toEqual([undefined,undefined]);expect(m.getSession(id)).toBeUndefined()
+ const {m,pty,calls}=create(()=>new Promise(r=>{resolve=r}));const {id}=await m.createSession(request);const a=m.closeSession(id),b=m.closeSession(id);await expect.poll(()=>calls.length).toBe(1);pty.emit('exit',{exitCode:4});expect(m.getSession(id)).toMatchObject({status:'exited',exitCode:4});expect(m.hasCleanupFailure()).toBe(true);resolve();await expect(Promise.all([a,b])).resolves.toEqual([4,4]);expect(m.getSession(id)).toBeUndefined()
 })
 it('native onExit does not overwrite a rejected attempt as clean',async()=>{
  let reject!:()=>void

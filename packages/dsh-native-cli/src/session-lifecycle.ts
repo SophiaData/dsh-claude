@@ -6,7 +6,41 @@ import {execFile} from 'node:child_process'
 import type {TerminalProcess} from './terminal.ts'
 export interface PtyLike {pid:number;process?:{pid:number};write(s:string):void;resize(c:number,r:number):void;kill():void;onData(f:(s:string|Uint8Array)=>void):{dispose?():void}|unknown;onExit(f:(e:{exitCode:number})=>void):{dispose?():void}|unknown;onError?(f:(error:unknown)=>void):unknown;terminate?(force:boolean):void|Promise<void>;listenerCount?(event:'error'):number}
 export interface PtyAdapter {spawn(argv:string[],cwd:string,env:Record<string,string>,cols:number,rows:number,rawCommandLine?:string):PtyLike;terminate(p:PtyLike,grace:number):Promise<void>;dispose?():Promise<void>}
-const alive=(pid:number)=>{try{process.kill(pid,0);return true}catch(e){return (e as NodeJS.ErrnoException).code==='EPERM'}}
+type ProcessProbe=(pid:number,signal?:NodeJS.Signals|0)=>unknown
+const defaultProbe:ProcessProbe=(pid,signal)=>process.kill(pid,signal)
+/** Only an explicit OS "no such process" answer means absent. Permission
+ * denial means it still exists; any other error cannot prove either state. */
+export function isProcessPresent(pid:number,probe:ProcessProbe=defaultProbe):boolean{
+ if(!Number.isSafeInteger(pid)||pid<=0||pid===process.pid)throw new Error('原生 PTY 缺少可确认的外部 PID')
+ try{probe(pid,0);return true}catch(cause){
+  const code=(cause as NodeJS.ErrnoException)?.code
+  if(code==='ESRCH')return false
+  if(code==='EPERM')return true
+  throw new Error('无法确认原生进程是否已退出',{cause})
+ }
+}
+/** Check every public numeric identity exposed by the owned terminal. Do not
+ * inspect private node-pty fields or infer a descendant tree from these IDs. */
+export function trackedProcessIds(p:{pid?:unknown;process?:unknown},primary?:number):number[]{
+ const candidates=[primary,p.pid,(p.process as {pid?:unknown}|undefined)?.pid]
+ const ids=[...new Set(candidates.filter((id):id is number=>Number.isSafeInteger(id)&&Number(id)>0&&id!==process.pid))]
+ if(!ids.length)throw new Error('原生 PTY 缺少可确认的公开 PID')
+ return ids
+}
+export async function waitProcessesAbsent(pids:number[],grace:number,probe:ProcessProbe=defaultProbe):Promise<void>{
+ if(!Number.isFinite(grace)||grace<0)throw new Error('清理等待时间无效')
+ const ids=[...new Set(pids)]
+ if(!ids.length)throw new Error('原生 PTY 缺少可确认的公开 PID')
+ const deadline=Date.now()+grace
+ const wait=Math.max(5,Math.min(25,grace))
+ for(;;){
+  let present=false
+  for(const pid of ids){if(isProcessPresent(pid,probe)){present=true;break}}
+  if(!present)return
+  if(Date.now()>=deadline)throw new Error('原生 PTY 尚未确认退出')
+  await new Promise(r=>setTimeout(r,wait))
+ }
+}
 export interface NativePtyBackend {
  spawn(file:string,args:string[],options: {name:string;cols:number;rows:number;cwd:string;env:Record<string,string>;useConptyDll?:boolean}):PtyLike
 }
@@ -66,17 +100,15 @@ export function nativePtyAdapter(pty:NativePtyBackend,platform=process.platform)
  }
 }
 
-export async function waitProcessAbsent(pid:number,grace:number):Promise<void>{
- const deadline=Date.now()+Math.max(0,grace)
- const wait=Math.max(5,Math.min(25,grace))
- while(alive(pid)) {if(Date.now()>=deadline)throw new Error('原生 PTY 尚未确认退出');await new Promise(r=>setTimeout(r,wait))}
+export async function waitProcessAbsent(pid:number,grace:number,probe:ProcessProbe=defaultProbe):Promise<void>{
+ await waitProcessesAbsent([pid],grace,probe)
 }
 
 export async function terminateTree(p:PtyLike,graceMs:number,platform=process.platform,childPid?:number):Promise<void>{
  const pid=childPid??p.pid;if(!Number.isSafeInteger(pid)||pid<1||pid===process.pid)throw new Error('原生进程缺少可验证 PID，无法确认清理')
  const task=(args:string[])=>new Promise<void>((res,rej)=>execFile('taskkill.exe',args,{timeout:Math.max(1000,graceMs),windowsHide:true},(e)=>e?rej(e):res()))
- try{if(platform==='win32')await task(['/PID',String(pid),'/T','/F']);else process.kill(-pid,'SIGTERM');p.kill()}catch(e){if(platform!=='win32'||alive(pid))throw e}
- const deadline=Date.now()+Math.max(1000,graceMs);while(alive(pid)&&Date.now()<deadline)await new Promise(r=>setTimeout(r,40));if(alive(pid))throw new Error('未能确认原生进程退出')
+ try{if(platform==='win32')await task(['/PID',String(pid),'/T','/F']);else process.kill(-pid,'SIGTERM');p.kill()}catch(e){if(platform!=='win32'||isProcessPresent(pid))throw e}
+ const deadline=Date.now()+Math.max(1000,graceMs);while(isProcessPresent(pid)&&Date.now()<deadline)await new Promise(r=>setTimeout(r,40));if(isProcessPresent(pid))throw new Error('未能确认原生进程退出')
 }
 export function managedPty(p:PtyLike,backend:PtyAdapter,graceMs:number):TerminalProcess & {dispose():Promise<void>}{
  let stopped:Promise<void>|undefined

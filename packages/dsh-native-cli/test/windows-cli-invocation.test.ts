@@ -22,11 +22,14 @@ it('prefers a Windows executable or command shim over npm POSIX shell shim', () 
 it('keeps a raw cmd.exe remainder for the Windows ConPTY fork', () => {
   const result = invocation('C:\\Tools With Spaces\\codex.cmd', ['exec', 'two words', '--flag', 'a&b'], 'win32')
   expect(result.file.toLowerCase()).toMatch(/cmd\.exe$/)
-  expect(result.args.slice(0, 3)).toEqual(['/d', '/s', '/c'])
+  expect(result.args.slice(0, 4)).toEqual(['/d', '/v:off', '/s', '/c'])
   expect(result.verbatim).toBe(false)
   expect(result.rawCommandLine).toBe(result.args.join(' '))
-  expect(result.rawCommandLine).toBe('/d /s /c ""C:\\Tools With Spaces\\codex.cmd" "exec" "two words" "--flag" "a&b""')
+  expect(result.rawCommandLine).toBe('/d /v:off /s /c ""C:\\Tools With Spaces\\codex.cmd" "exec" "two words" "--flag" "a&b""')
   expect(result.rawCommandLine).not.toContain('\\"')
+  for (const unsafe of ['%PATH%', '!DELAYED!', 'quote"here', 'trailing\\']) {
+    expect(() => invocation('C:\\Tools\\codex.cmd', [unsafe], 'win32')).toThrow('无法按字面传递')
+  }
 })
 
 it('leaves direct native executables on the argv path', () => {
@@ -56,7 +59,7 @@ it.runIf(process.platform === 'win32')('passes the resolved npm shim and its raw
     try {
       const { id } = await manager.createSession({ preset: 'codex', cwd: directory, cols: 80, rows: 24 })
       expect(seen?.argv[0].toLowerCase()).toMatch(/cmd\.exe$/)
-      expect(seen?.raw).toBe(`/d /s /c ""${shim}""`)
+      expect(seen?.raw).toBe(`/d /v:off /s /c ""${shim}""`)
       pty.emit('exit', { exitCode: 0 })
       await manager.releaseExited(id)
     } finally {

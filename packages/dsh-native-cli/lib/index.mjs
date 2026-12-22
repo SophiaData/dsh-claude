@@ -127,18 +127,23 @@ function resolveExecutable(command, env = process.env, platform = process.platfo
 function invocation(executable, args, platform = process.platform) {
 	const ext = extname(executable).toLowerCase();
 	if (platform === "win32" && (ext === ".cmd" || ext === ".bat")) {
-		const quoted = (s) => "\"" + s.replace(/\r?\n/g, " ").replace(/"/g, "\"\"") + "\"";
+		const quoted = (s) => {
+			if (/[\r\n\0%!"]|\\$/.test(s)) throw new Error("Windows批处理参数无法按字面传递，请仅配置安全的路径和参数");
+			return "\"" + s + "\"";
+		};
+		if (/[\r\n\0%!"]/.test(executable)) throw new Error("Windows批处理入口路径无法按字面传递");
 		const inner = quoted(executable) + (args.length ? " " + args.map(quoted).join(" ") : "");
 		return {
 			file: process.env.ComSpec || "cmd.exe",
 			args: [
 				"/d",
+				"/v:off",
 				"/s",
 				"/c",
 				"\"" + inner + "\""
 			],
 			verbatim: false,
-			rawCommandLine: "/d /s /c \"" + inner + "\""
+			rawCommandLine: "/d /v:off /s /c \"" + inner + "\""
 		};
 	}
 	return {
@@ -155,10 +160,6 @@ function launchArgs(preset, cfg, request = {}) {
 //#endregion
 //#region host-js/native-management-proto.js
 /** Independent native PTY manager, with no Chat session or agent loop. */
-function refusal(s, reason) {
-	if (s.nativeExit && s.ctl !== "cleaning") s.ctl = "exited";
-	throw cleanupError(reason);
-}
 const cleanupError = (message, cause, terminalId) => Object.assign(new Error(message, { cause }), {
 	code: "TERMINAL_CLEANUP_UNCONFIRMED",
 	...terminalId ? { terminalId } : {}
@@ -179,7 +180,7 @@ var NativeManagementPrototype = class {
 		return [...this.#sessions.values()].filter((s) => !s.retired).map((s) => this.current(s));
 	}
 	current(s) {
-		const status = s.nativeExit && !this.#uncertainRelease.has(s) ? "exited" : s.terminating || s.status === "cleaning" ? "cleaning" : s.status;
+		const status = s.nativeExit ? "exited" : s.terminating || s.status === "cleaning" ? "cleaning" : s.status;
 		if (!s.nativeExit && Number.isSafeInteger(s.pty.pid) && s.pty.pid > 0) s.pid = s.pty.pid;
 		return {
 			id: s.id,
@@ -245,7 +246,7 @@ var NativeManagementPrototype = class {
 			if (Number.isSafeInteger(pid) && pid > 0) s.actualPid = pid;
 			this.#sessions.set(id, s);
 			pty.onData((chunk) => {
-				if (s.retired || s.status === "cleaning") return;
+				if (s.retired || s.status !== "running") return;
 				const bytes = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : Buffer.from(chunk);
 				s.ring.append(bytes);
 				for (const f of s.listeners) f({
@@ -329,6 +330,31 @@ var NativeManagementPrototype = class {
 			console.error("原生终端退出通知失败", error);
 		}
 	}
+	notifyClosed(s) {
+		for (const listener of [...s.listeners]) try {
+			listener({
+				type: "closed",
+				exitCode: s.exitCode
+			});
+		} catch (error) {
+			console.error("原生终端关闭通知失败", error);
+		}
+	}
+	/** A cleanup acknowledgement ends every waiting observation even when no
+	* native exit event supplied an exit code. Do not label this as an exit. */
+	retire(s) {
+		if (!s.exitDelivered) {
+			if (s.nativeExit) this.notifyExit(s);
+			if (!s.exitDelivered) this.notifyClosed(s);
+		}
+		s.retired = true;
+		this.#uncertainRelease.delete(s);
+		s.listeners.clear();
+		s.terminationAttempted = false;
+		s.ctl = "exited";
+		s.status = "exited";
+		this.#sessions.delete(s.id);
+	}
 	write(id, input) {
 		const s = this.require(id);
 		if (s.status === "cleaning") throw new Error("终端正在清理");
@@ -355,129 +381,128 @@ var NativeManagementPrototype = class {
 			s.listeners.delete(listener);
 		};
 	}
+	/** All explicit cleanup intents share one manager-owned operation. The fact
+	* that a native exit was observed selects verification; it never starts a
+	* second termination. A failed attempt can only be retried by verification. */
 	async closeSession(id) {
-		await this.stop(this.require(id));
+		return await this.cleanup(this.require(id), true);
 	}
-	async stop(s) {
-		if (s.retired) return;
-		if (this.#uncertainRelease.has(s)) throw cleanupError("回收尚未确认，不能将当前记录释放为正常退出");
-		if (s.termination) {
-			await s.termination;
-			return;
-		}
-		if (s.nativeExit) refusal(s, "普通退出事件不能替代 native process 回收确认");
-		if (s.terminationAttempted) refusal(s, "先前清理未确认");
-		s.terminating = true;
-		s.ctl = "cleaning";
-		s.status = "cleaning";
-		s.terminationAttempted = true;
-		let finish, rejectPending;
-		const pending = new Promise((resolve, reject) => {
-			finish = resolve;
-			rejectPending = reject;
-		});
-		pending.catch(() => {});
-		s.termination = pending;
-		s.status = "cleaning";
-		let clean = false;
-		try {
-			if (s.nativeExit) throw cleanupError("退出状态改变，已取消终止并等待显式核实回收");
-			await this.adapter.terminate(s.pty, this.config.graceMs ?? 1500);
-			clean = true;
-		} catch (e) {
-			const failure = cleanupError("未能确认原生进程退出", e);
-			s.ctl = "cleaning";
-			s.status = "cleaning";
-			this.#teardown.set(failure, {
-				session: s,
-				kind: "terminate"
-			});
-			rejectPending(failure);
-			throw failure;
-		} finally {
-			if (s.nativeExit && !s.exitDelivered) {
-				s.status = "exited";
-				this.notifyExit(s);
-			}
-			if (s.termination === pending) s.termination = void 0;
-			s.terminating = false;
-			finish();
-		}
-		if (clean) {
-			s.retired = true;
-			s.listeners.clear();
-			s.terminationAttempted = false;
-			s.ctl = "exited";
-			s.status = "exited";
-			this.#sessions.delete(s.id);
-			return;
-		} else throw cleanupError("原生记录仍保留，未确认可以回收");
-	}
-	/** Verify a reported normal exit, or a teardown whose confirmation is still
-	* unknown. Does not repeat an unproven termination for a reused PID. */
+	/** Verify a reported normal exit or a termination whose acknowledgement is
+	* unknown. This never invokes the kill path, including for a reused PID. */
 	releaseExited(id) {
 		try {
-			const s = this.require(id);
-			if (s.retired) throw cleanupError("该终端已确认回收");
-			if (s.termination) throw cleanupError("清理确认尚未结束");
-			return this.confirmExit(s);
+			return this.cleanup(this.require(id), false);
 		} catch (error) {
 			return Promise.reject(error);
 		}
 	}
-	async confirmExit(s) {
-		const confirmingPriorFailure = this.#uncertainRelease.has(s);
-		if (!s.nativeExit && !confirmingPriorFailure) refusal(s, "尚未观察到原生退出，不能确认释放");
-		if (!s.nativeExit && s.ctl === "cleaning" && !s.terminationAttempted && !confirmingPriorFailure) refusal(s, "先前清理尚未确认，不能释放原生句柄");
+	cleanup(s, allowTerminate) {
+		if (s.retired) return Promise.reject(cleanupError("该终端已确认回收"));
+		if (s.termination) return s.termination;
+		if (s.nativeExit || s.terminationAttempted || this.#uncertainRelease.has(s)) return this.verifyCleanup(s);
+		if (!allowTerminate) return Promise.reject(cleanupError("尚未观察到原生退出，不能确认释放"));
+		return this.terminateOwned(s);
+	}
+	terminateOwned(s) {
+		s.terminationAttempted = true;
+		s.ctl = "cleaning";
 		s.terminating = true;
-		this.#uncertainRelease.delete(s);
-		try {
-			if (typeof this.config.releaseExited !== "function") throw cleanupError("未提供已退出终端的原生回收确认器");
-			await this.config.releaseExited(s.id, s.pid, s.pty);
+		s.status = "cleaning";
+		let resolvePending, rejectPending;
+		const pending = new Promise((resolve, reject) => {
+			resolvePending = resolve;
+			rejectPending = reject;
+		});
+		pending.catch(() => {});
+		s.termination = pending;
+		(async () => {
 			try {
-				const cleanup = s.releaseConnection;
-				if (cleanup) {
-					s.releaseConnection = void 0;
-					cleanup();
-				}
-			} catch (error) {
-				const failure = cleanupError("退出监听回收未确认", error);
+				if (s.nativeExit) throw cleanupError("退出状态改变，已取消终止并等待显式核实回收");
+				await this.adapter.terminate(s.pty, this.config.graceMs ?? 1500);
+				const code = s.exitCode;
+				this.retire(s);
+				resolvePending(code);
+			} catch (e) {
+				const failure = e instanceof TerminalCleanupError ? e : cleanupError("未能确认原生进程退出", e);
+				if (!this.#teardown.has(failure)) this.#teardown.set(failure, {
+					session: s,
+					kind: "terminate"
+				});
 				s.ctl = "cleaning";
 				s.status = "cleaning";
-				s.terminationAttempted = true;
-				this.#teardown.set(failure, {
-					session: s,
-					kind: "release-listener"
-				});
-				throw failure;
+				if (s.nativeExit && !s.exitDelivered) {
+					s.status = "exited";
+					this.notifyExit(s);
+				}
+				rejectPending(failure);
+			} finally {
+				if (s.termination === pending) s.termination = void 0;
+				s.terminating = false;
 			}
-			s.retired = true;
-			this.#uncertainRelease.delete(s);
-			s.listeners.clear();
-			s.terminationAttempted = false;
-			s.ctl = "exited";
-			s.status = "exited";
-			this.#sessions.delete(s.id);
-		} catch (error) {
-			const failure = error instanceof TerminalCleanupError && this.#teardown.has(error) ? error : cleanupError("尚未确认已退出终端的回收", error);
-			if (!this.#teardown.has(failure)) this.#teardown.set(failure, {
-				session: s,
-				kind: "native-exit"
-			});
-			this.#uncertainRelease.add(s);
-			s.ctl = "cleaning";
-			s.status = "cleaning";
-			throw failure;
-		} finally {
-			s.terminating = false;
-		}
+		})();
+		return pending;
+	}
+	verifyCleanup(s) {
+		s.terminating = true;
+		this.#uncertainRelease.delete(s);
+		let resolvePending, rejectPending;
+		const pending = new Promise((resolve, reject) => {
+			resolvePending = resolve;
+			rejectPending = reject;
+		});
+		pending.catch(() => {});
+		s.termination = pending;
+		(async () => {
+			try {
+				if (typeof this.config.releaseExited !== "function") throw cleanupError("未提供已退出终端的原生回收确认器");
+				await this.config.releaseExited(s.id, s.pid, s.pty);
+				try {
+					const cleanup = s.releaseConnection;
+					if (cleanup) {
+						s.releaseConnection = void 0;
+						cleanup();
+					}
+				} catch (error) {
+					const failure = cleanupError("退出监听回收未确认", error);
+					s.ctl = "cleaning";
+					s.status = "cleaning";
+					s.terminationAttempted = true;
+					this.#teardown.set(failure, {
+						session: s,
+						kind: "release-listener"
+					});
+					throw failure;
+				}
+				const code = s.exitCode;
+				this.retire(s);
+				resolvePending(code);
+			} catch (error) {
+				const failure = error instanceof TerminalCleanupError && this.#teardown.has(error) ? error : cleanupError("尚未确认已退出终端的回收", error);
+				if (!this.#teardown.has(failure)) this.#teardown.set(failure, {
+					session: s,
+					kind: "native-exit"
+				});
+				this.#uncertainRelease.add(s);
+				s.ctl = "cleaning";
+				s.status = "cleaning";
+				if (s.nativeExit && !s.exitDelivered) {
+					s.status = "exited";
+					this.notifyExit(s);
+				}
+				rejectPending(failure);
+			} finally {
+				if (s.termination === pending) s.termination = void 0;
+				s.terminating = false;
+			}
+		})();
+		return pending;
 	}
 	async restartSession(id) {
-		if (this.require(id).nativeExit) throw cleanupError("普通退出后使用 releaseExited 核实回收，不可绕过");
 		const s = this.require(id);
-		if (s.status === "cleaning") throw new Error("终端仍在清理");
+		if (s.nativeExit) throw cleanupError("普通退出后使用 releaseExited 核实回收，不可绕过");
+		if (s.status === "cleaning" || s.termination || this.#uncertainRelease.has(s)) throw new Error("终端仍在清理");
 		const req = s.request;
-		await this.stop(s);
+		await this.closeSession(id);
 		return this.createSession(req);
 	}
 	async dispose() {
@@ -489,8 +514,7 @@ var NativeManagementPrototype = class {
 				continue;
 			}
 			try {
-				await this.stop(this.require(id));
-				this.#sessions.delete(id);
+				await this.closeSession(id);
 			} catch (e) {
 				errors.push(e);
 			}
@@ -669,8 +693,7 @@ let NativeTerminalService = (() => {
 				if (!owned || owned.agent !== agent) return;
 				if (ctx.agents.get(agent.id) !== void 0) return;
 				const stop = async () => {
-					if (this.terminals.getSession(owned.id)?.status === "exited") await this.terminals.releaseExited(owned.id);
-					else await this.terminals.closeSession(owned.id);
+					await this.terminals.closeSession(owned.id);
 					if (this.owners.get(agent.id) === owned && !this.terminals.getSession(owned.id)) {
 						this.owners.delete(agent.id);
 						this.connected.delete(owned.id);
@@ -776,30 +799,51 @@ let NativeTerminalService = (() => {
 			const id = request.id;
 			this.liveOwner(request);
 			let queue = [];
+			let queuedBytes = 0;
+			let overflow = false;
+			let terminalQueued = false;
 			let wake;
 			let onAbort;
 			let closed = false;
 			let detach;
-			const send = (item) => {
-				if (closed) return;
-				queue.push(item);
-				wake?.();
+			const budget = Math.max(262144, this.terminals.config.ringBytes ?? 262144) + 65536;
+			const terminal = (item) => item.type === "exit" || item.type === "closed";
+			const send = (item, bytes = 0) => {
+				if (closed || terminalQueued) return;
+				if (queuedBytes + bytes > budget) {
+					overflow = true;
+					const abort = wake;
+					wake = void 0;
+					abort?.();
+					return;
+				}
+				queue.push({
+					item,
+					bytes
+				});
+				queuedBytes += bytes;
+				if (terminal(item)) terminalQueued = true;
+				const resume = wake;
 				wake = void 0;
+				resume?.();
 			};
 			try {
 				const history = this.terminals.replay(id).bytes;
 				const opening = this.terminals.getSession(id);
 				if (!opening) throw new Error("当前原生终端不存在");
 				queue.push({
-					type: "ready",
-					id,
-					snapshotBytes: history.length
+					item: {
+						type: "ready",
+						id,
+						snapshotBytes: history.length
+					},
+					bytes: 0
 				});
 				if (history.length) send({
 					type: "chunk",
 					id,
 					b64: Buffer.from(history).toString("base64")
-				});
+				}, history.length);
 				if (opening.status === "exited") send({
 					type: "exit",
 					id,
@@ -811,22 +855,44 @@ let NativeTerminalService = (() => {
 						type: "chunk",
 						id,
 						b64: Buffer.from(event.bytes).toString("base64")
+					}, event.bytes.byteLength);
+					else if (event.type === "exit") send({
+						type: "exit",
+						id,
+						exitCode: event.exitCode
 					});
 					else send({
-						type: "exit",
+						type: "closed",
 						id,
 						exitCode: event.exitCode
 					});
 				});
 				for (;;) {
 					if (closed || signal?.aborted) return;
-					while (queue.length) yield queue.shift();
+					if (overflow) throw new Error("原生终端输出积压超出上限，请重新打开终端观察");
+					while (queue.length) {
+						const { item, bytes } = queue.shift();
+						queuedBytes -= bytes;
+						yield item;
+						if (terminal(item)) return;
+					}
+					if (terminalQueued) return;
 					if (closed || signal?.aborted) return;
 					await new Promise((resolve) => {
-						wake = resolve;
+						let settled = false;
+						const finish = () => {
+							if (!settled) {
+								settled = true;
+								resolve();
+							}
+						};
+						wake = () => {
+							wake = void 0;
+							finish();
+						};
 						onAbort = () => {
 							wake = void 0;
-							resolve();
+							finish();
 						};
 						signal?.addEventListener("abort", onAbort, { once: true });
 						if (signal?.aborted) onAbort();
@@ -842,36 +908,63 @@ let NativeTerminalService = (() => {
 				wake?.();
 				if (signal && onAbort) signal.removeEventListener("abort", onAbort);
 				queue = [];
+				queuedBytes = 0;
 			}
 		}
 		async close(request) {
 			this.liveOwner(request);
 			const owner = this.owners.get(request.sessionId);
-			const before = this.terminals.getSession(request.id);
-			if (!owner || !before) throw new Error("当前原生终端不存在");
-			if (before.status === "exited") await this.terminals.releaseExited(request.id);
-			else await this.terminals.closeSession(request.id);
+			if (!owner || !this.terminals.getSession(request.id)) throw new Error("当前原生终端不存在");
+			const exitCode = await this.terminals.closeSession(request.id);
 			if (this.terminals.getSession(request.id)) throw new Error("宿主尚未确认终端回收");
 			if (this.owners.get(request.sessionId) === owner) this.owners.delete(request.sessionId);
 			this.connected.delete(request.id);
-			return { exitCode: before.exitCode };
+			return { exitCode };
 		}
 	};
 })();
 //#endregion
 //#region host-js/session-lifecycle.js
-const alive = (pid) => {
+const defaultProbe = (pid, signal) => process.kill(pid, signal);
+/** Only an explicit OS "no such process" answer means absent. Permission
+* denial means it still exists; any other error cannot prove either state. */
+function isProcessPresent(pid, probe = defaultProbe) {
+	if (!Number.isSafeInteger(pid) || pid <= 0 || pid === process.pid) throw new Error("原生 PTY 缺少可确认的外部 PID");
 	try {
-		process.kill(pid, 0);
+		probe(pid, 0);
 		return true;
-	} catch (e) {
-		return e.code === "EPERM";
+	} catch (cause) {
+		const code = cause?.code;
+		if (code === "ESRCH") return false;
+		if (code === "EPERM") return true;
+		throw new Error("无法确认原生进程是否已退出", { cause });
 	}
-};
-async function waitProcessAbsent(pid, grace) {
-	const deadline = Date.now() + Math.max(0, grace);
+}
+/** Check every public numeric identity exposed by the owned terminal. Do not
+* inspect private node-pty fields or infer a descendant tree from these IDs. */
+function trackedProcessIds(p, primary) {
+	const candidates = [
+		primary,
+		p.pid,
+		p.process?.pid
+	];
+	const ids = [...new Set(candidates.filter((id) => Number.isSafeInteger(id) && Number(id) > 0 && id !== process.pid))];
+	if (!ids.length) throw new Error("原生 PTY 缺少可确认的公开 PID");
+	return ids;
+}
+async function waitProcessesAbsent(pids, grace, probe = defaultProbe) {
+	if (!Number.isFinite(grace) || grace < 0) throw new Error("清理等待时间无效");
+	const ids = [...new Set(pids)];
+	if (!ids.length) throw new Error("原生 PTY 缺少可确认的公开 PID");
+	const deadline = Date.now() + grace;
 	const wait = Math.max(5, Math.min(25, grace));
-	while (alive(pid)) {
+	for (;;) {
+		let present = false;
+		for (const pid of ids) if (isProcessPresent(pid, probe)) {
+			present = true;
+			break;
+		}
+		if (!present) return;
 		if (Date.now() >= deadline) throw new Error("原生 PTY 尚未确认退出");
 		await new Promise((r) => setTimeout(r, wait));
 	}
@@ -879,6 +972,11 @@ async function waitProcessAbsent(pid, grace) {
 //#endregion
 //#region host-js/host-entry.js
 /** Experimental bundle entry. Native terminals are opt-in and do not replace the Chat route. */
+/** The default confirmation checks every public numeric PID on the original
+* owned PTY handle. It does not claim ports or an arbitrary descendant tree. */
+async function waitNativeProcessesAbsent(pty, pid, graceMs) {
+	await waitProcessesAbsent(trackedProcessIds(pty, pid), graceMs);
+}
 function loadNativeAdapter() {
 	if (process.platform !== "win32") throw new Error("当前平台的交互适配尚未验证");
 	const pty = createRequire(import.meta.url)("node-pty");
@@ -903,7 +1001,7 @@ function loadNativeAdapter() {
 			} catch (cause) {
 				throw new Error("原生 PTY 终止调用失败", { cause });
 			}
-			await waitProcessAbsent(pid, graceMs);
+			await waitNativeProcessesAbsent(p, pid, graceMs);
 		}
 	};
 }
@@ -915,10 +1013,10 @@ function apply(ctx, config = {}) {
 		...limits,
 		graceMs,
 		backend: backend ?? loadNativeAdapter(),
-		releaseExited: releaseExited ?? (async (_id, pid) => {
-			await waitProcessAbsent(pid, graceMs);
+		releaseExited: releaseExited ?? (async (_id, pid, pty) => {
+			await waitNativeProcessesAbsent(pty, pid, graceMs);
 		})
 	});
 }
 //#endregion
-export { apply, inject };
+export { apply, inject, loadNativeAdapter, waitNativeProcessesAbsent };

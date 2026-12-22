@@ -13,6 +13,24 @@ const text = z.string().max(1048576)
 const col = z.number().int().min(2).max(1000)
 const maxRow = z.number().int().min(1).max(500)
 const preset = z.enum(['claude', 'codex', 'agy'])
+const exitCode = z.number().int().nullable()
+const status = z.enum(['running', 'exited', 'cleaning'])
+const terminalFields = { id, preset, cwd: z.string(), cols: z.number().int().min(1), rows: z.number().int().min(1),
+  pid: z.number().int().nonnegative(), status, exitCode, startedAt: z.string() }
+const rowResult = z.strictObject({ ...terminalFields, terminalId: id.optional(), sessionId: sessionId.optional() })
+const launchResult = z.strictObject({ sessionId,
+  terminal: z.strictObject({ ...terminalFields, terminalId: id, sessionId }) })
+const closeResult = z.strictObject({ exitCode })
+const streamItem = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('ready'), id, snapshotBytes: z.number().int().nonnegative() }),
+  z.strictObject({ type: z.literal('chunk'), id, b64: z.string() }),
+  z.strictObject({ type: z.literal('exit'), id, exitCode }),
+  z.strictObject({ type: z.literal('closed'), id, exitCode }),
+])
+const resultSchemas = {
+  list: z.array(rowResult), launch: launchResult, input: z.undefined(),
+  resize: z.undefined(), close: closeResult, stream: streamItem,
+}
 const params = (shape) => {
   // Objects on the Host are SRC JSON. Close frontend inputs so a panic or
   // ambiguity is rejected before reaching an actual Host service.
@@ -46,20 +64,20 @@ export function nativeClientContribution(create = z) {
   // of this same package's contract; runtime validation must prove they accept
   // every response at the real Gateway, and the Host/Client type checks must
   // agree before installation. Do not mix this with the SRC-only manifest shape.
-  // The inner RPC value is read after the result wrapper's codec. This
-  // codec is currently permissive, not a generated, complete result decoder.
-  // Production use requires verifying every result kind in CI and tightening
-  // this schema; do not present the contract as typechecked or deployed.
+  // The inner RPC value is read after the result wrapper's codec. Decode every
+  // successful return and stream item; the Gateway validates requests itself.
   const spec = { package: common.package, methods: Object.fromEntries(methods.map(([method, shape]) => {
     const request = params(shape)
+    const result = resultSchemas[method]
+    if (!result) throw new Error(`native-cli: missing result schema for ${method}`)
     return [`nativeTerminals/${method}`, {
       service: 'nativeTerminals', ...(method === 'stream' ? { mode: 'stream' } : {}),
       invocation: { kind: 'direct' },
       // NativeTerminalService receives one `request` object. Named wire fields
       // would call it with several positional arguments instead.
       parameters: [{ name: 'request', wire: 'request', source: 'json', codec: request, strictCodec: request }],
-      // Return decoding still needs a real generated contract (not unknown schema).
-      result: { mode: 'strict', typeSymbol: 'native-cli/result', create: () => z.unknown() },
+      result: { mode: 'strict', typeSymbol: `native-cli/${method}-result`, create: () => result,
+        decode: value => result.parse(value) },
     }]
   })) }
   return createTypertRemoteInfo(spec, create)
@@ -81,7 +99,9 @@ export function nativePanelTransport(remote) {
     const result = await remote[method](request)
     if (typeof result?.ok !== 'boolean') throw new Error('终端RPC结果无效')
     if (!result.ok) throw new Error(result.error?.message ?? '终端RPC失败')
-    return result.value
+    const parsed = resultSchemas[method]?.safeParse(result.value)
+    if (!parsed?.success) throw new Error('终端RPC返回了无效结果')
+    return parsed.data
   }
   return {
     list: request => unary('list', request),
@@ -130,12 +150,14 @@ export function nativePanelTransport(remote) {
       }
       void (async () => {
         let exhausted = false
+        let terminalSeen = false
         try {
           for (;;) {
             const next = await iterator.next()
             if (abort.signal.aborted) break
             if (next.done) { exhausted = true; released = true; break }
-            onItem(next.value)
+            terminalSeen = onItem(next.value) === true
+            if (terminalSeen) break
             if (abort.signal.aborted) break
           }
         } catch (error) { if (!abort.signal.aborted) onFailure(error) } finally {
@@ -144,7 +166,7 @@ export function nativePanelTransport(remote) {
               if (!abort.signal.aborted) onFailure(error)
             }
           }
-          if (exhausted && !abort.signal.aborted) onFailure(new Error('终端流已结束，未能确认退出或回收'))
+          if (exhausted && !terminalSeen && !abort.signal.aborted) onFailure(new Error('终端流已结束，未能确认退出或回收'))
         }
       })()
       return () => {

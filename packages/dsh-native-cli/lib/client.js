@@ -51,8 +51,32 @@ const presets = Object.freeze([
 		name: "Agy"
 	}
 ]);
-function outputParser(value) {
+function outputParser(value, expectedId) {
 	if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("非法原生终端流数据");
+	if (typeof expectedId !== "string" || value.id !== expectedId) throw new Error("终端流事件不属于当前终端");
+	const allowed = {
+		ready: [
+			"type",
+			"id",
+			"snapshotBytes"
+		],
+		chunk: [
+			"type",
+			"id",
+			"b64"
+		],
+		exit: [
+			"type",
+			"id",
+			"exitCode"
+		],
+		closed: [
+			"type",
+			"id",
+			"exitCode"
+		]
+	}[value.type];
+	if (!allowed || Object.keys(value).some((key) => !allowed.includes(key))) throw new Error("原生终端流数据包含未知字段");
 	switch (value.type) {
 		case "ready":
 			if (!Number.isInteger(value.snapshotBytes) || value.snapshotBytes < 0) throw new Error("非法快照字节数");
@@ -72,15 +96,25 @@ function outputParser(value) {
 				type: value.type,
 				exitCode: value.exitCode
 			};
+		case "closed":
+			if (value.exitCode !== null && !Number.isInteger(value.exitCode)) throw new Error("非法关闭回执");
+			return {
+				type: value.type,
+				exitCode: value.exitCode
+			};
 		default: throw new Error("未知终端流数据");
 	}
+}
+function closeReceipt(value) {
+	if (!value || typeof value !== "object" || Array.isArray(value) || !Object.hasOwn(value, "exitCode") || Object.keys(value).some((key) => key !== "exitCode")) throw new Error("关闭回执无效");
+	if (value.exitCode !== null && !Number.isInteger(value.exitCode)) throw new Error("关闭回执退出码无效");
+	return { exitCode: value.exitCode };
 }
 function nativePanelState({ transport, sessionId }) {
 	let active;
 	let stopOutput;
 	let disposed = false;
-	let issue;
-	const decoder = new TextDecoder();
+	let decoder = new TextDecoder();
 	let clearing = false;
 	let clearPending = false;
 	let launchPending = false;
@@ -100,9 +134,13 @@ function nativePanelState({ transport, sessionId }) {
 		for (const listener of listeners) listener();
 	};
 	const fail = (error) => {
-		issue = error instanceof Error ? error.message : String(error);
-		snapshot.error = issue;
+		snapshot.error = error instanceof Error ? error.message : String(error);
 		publish();
+	};
+	const stopObservation = () => {
+		const stop = stopOutput;
+		stopOutput = void 0;
+		stop?.();
 	};
 	const call = async (op, payload) => {
 		if (disposed) throw new Error("面板已卸载");
@@ -111,6 +149,98 @@ function nativePanelState({ transport, sessionId }) {
 			sessionId,
 			...payload
 		});
+	};
+	const attach = (row, preserveError = false) => {
+		stopObservation();
+		active = row;
+		if (!preserveError) snapshot.error = null;
+		snapshot.text = "";
+		snapshot.exitCode = null;
+		snapshot.snapshotBytes = 0;
+		decoder = new TextDecoder();
+		if (row.status === "running") snapshot.phase = "unknown";
+		else if (row.status === "exited") {
+			snapshot.phase = "exited";
+			snapshot.exitCode = Number.isInteger(row.exitCode) ? row.exitCode : null;
+		} else if (row.status === "cleaning") snapshot.phase = "cleaning";
+		else snapshot.phase = "unknown";
+		publish();
+		if (row.status !== "running" || disposed || clearing) return;
+		let opened = false;
+		let terminal = false;
+		let protocolFailed = false;
+		let cancelled = false;
+		let stop = () => {};
+		const invalidFrame = (error) => {
+			if (cancelled || disposed || clearing || active !== row) return false;
+			protocolFailed = true;
+			cancelled = true;
+			stop?.();
+			snapshot.phase = "unknown";
+			fail(error);
+			return false;
+		};
+		const onItem = (item) => {
+			if (cancelled || disposed || clearing || active !== row || protocolFailed || terminal) return false;
+			let payload;
+			try {
+				payload = outputParser(item?.type === "item" && typeof item.streamId === "string" && item.value && typeof item.value === "object" ? item.value : item, row.id);
+			} catch (error) {
+				return invalidFrame(error);
+			}
+			try {
+				if (payload.type === "ready") {
+					if (opened) return invalidFrame(/* @__PURE__ */ new Error("终端流重复发送就绪快照"));
+					opened = true;
+					snapshot.snapshotBytes = payload.snapshotBytes;
+					snapshot.phase = "running";
+				} else if (!opened) return invalidFrame(/* @__PURE__ */ new Error("终端流尚未就绪，不能接收数据或退出"));
+				else if (payload.type === "chunk") {
+					snapshot.text = (snapshot.text + decoder.decode(Uint8Array.from(atob(payload.b64), (c) => c.charCodeAt(0)), { stream: true })).slice(-262144);
+					if (snapshot.phase !== "exited" && snapshot.phase !== "closed") snapshot.phase = "running";
+				} else if (payload.type === "exit") {
+					snapshot.text += decoder.decode();
+					snapshot.phase = "exited";
+					snapshot.exitCode = payload.exitCode;
+					terminal = true;
+				} else if (payload.type === "closed") {
+					snapshot.text += decoder.decode();
+					snapshot.phase = payload.exitCode === null ? "closed" : "exited";
+					snapshot.exitCode = payload.exitCode;
+					terminal = true;
+					active = void 0;
+				} else return false;
+			} catch (error) {
+				return invalidFrame(new Error("原生终端返回了无效输出块", { cause: error }));
+			}
+			publish();
+			return terminal;
+		};
+		try {
+			stop = transport.stream({
+				sessionId,
+				id: row.id
+			}, onItem, (error) => {
+				if (cancelled || disposed || clearing || active !== row) return;
+				if (snapshot.phase !== "exited" && snapshot.phase !== "closed") snapshot.phase = "unknown";
+				fail(error);
+			});
+			if (protocolFailed) {
+				cancelled = true;
+				stop?.();
+			} else if (!opened && !terminal && !cancelled && !disposed && active === row) {
+				snapshot.phase = "unknown";
+				publish();
+			}
+		} catch (error) {
+			invalidFrame(error);
+			cancelled = true;
+		}
+		stopOutput = () => {
+			if (cancelled) return;
+			cancelled = true;
+			stop?.();
+		};
 	};
 	return {
 		getSnapshot: () => publishedSnapshot,
@@ -122,9 +252,9 @@ function nativePanelState({ transport, sessionId }) {
 		},
 		async refresh() {
 			try {
-				if (disposed || active || snapshot.phase === "starting") return;
+				if (disposed || active || snapshot.phase === "starting" || launchPending) return;
 				const result = await call("list", {});
-				if (disposed || active || snapshot.phase === "starting") return;
+				if (disposed || active || snapshot.phase === "starting" || launchPending) return;
 				if (!Array.isArray(result)) throw new Error("终端列表响应无效");
 				const row = result.find((row) => row?.sessionId === sessionId);
 				if (!row) {
@@ -132,15 +262,8 @@ function nativePanelState({ transport, sessionId }) {
 					publish();
 					return;
 				}
-				if (snapshot.phase === "starting") return;
-				active = row;
-				snapshot.phase = [
-					"running",
-					"exited",
-					"cleaning",
-					"failed"
-				].includes(row.status) ? row.status : "unknown";
-				publish();
+				if (typeof row.id !== "string" || !row.id) throw new Error("终端列表响应无效");
+				attach(row);
 			} catch (e) {
 				fail(e);
 			}
@@ -165,11 +288,12 @@ function nativePanelState({ transport, sessionId }) {
 					snapshot.error = null;
 					publish();
 					try {
-						const closed = await transport.close({
+						const closed = closeReceipt(await transport.close({
 							sessionId,
 							id: row.id
-						});
-						snapshot.phase = closed?.exitCode === null ? "unknown" : "idle";
+						}));
+						snapshot.exitCode = closed.exitCode;
+						snapshot.phase = closed.exitCode === null ? "closed" : "idle";
 						snapshot.text = "";
 						publish();
 					} catch (error) {
@@ -178,60 +302,14 @@ function nativePanelState({ transport, sessionId }) {
 					}
 					return;
 				}
-				active = row;
-				let first = true;
-				stopOutput = transport.stream({
-					sessionId,
-					id: row.id
-				}, (item) => {
-					const typed = item?.type === "item" && item.streamId ? item.value : item;
-					const payload = typed?.id === row.id ? typed : outputParser(typed);
-					if (disposed || clearing) return;
-					if (payload.type === "ready" && first && !clearing) {
-						if (snapshot.phase === "exited") return;
-						first = false;
-						snapshot.snapshotBytes = payload.snapshotBytes;
-						snapshot.phase = "running";
-					} else if (payload.type === "chunk" && typeof payload.b64 === "string" && !clearing) {
-						try {
-							snapshot.text = (snapshot.text + decoder.decode(Uint8Array.from(atob(payload.b64), (c) => c.charCodeAt(0)), { stream: true })).slice(-262144);
-						} catch {
-							snapshot.phase = "unknown";
-							fail(/* @__PURE__ */ new Error("原生终端返回了无效输出块"));
-							stopOutput?.();
-							return;
-						}
-						if (snapshot.phase !== "exited") snapshot.phase = "running";
-					} else if (payload.type === "exit" && !clearing) {
-						snapshot.text += decoder.decode();
-						snapshot.phase = "exited";
-						snapshot.exitCode = payload.exitCode;
-					} else return;
-					publish();
-				}, (error) => {
-					if (!disposed && !clearing) {
-						if (snapshot.phase !== "exited") snapshot.phase = "unknown";
-						fail(error);
-					}
-				});
-				if (!disposed && !clearing && snapshot.phase !== "exited") snapshot.phase = "unknown";
-				publish();
+				attach(row);
 			} catch (e) {
 				snapshot.phase = "failed";
 				fail(e);
 				if (!disposed) try {
 					const rows = await transport.list({ sessionId });
 					const row = Array.isArray(rows) ? rows.find((candidate) => candidate?.sessionId === sessionId && typeof candidate?.id === "string" && candidate.id.length > 0) : void 0;
-					if (!disposed && !active && row) {
-						active = row;
-						snapshot.phase = [
-							"running",
-							"exited",
-							"cleaning",
-							"failed"
-						].includes(row.status) ? row.status : "unknown";
-						publish();
-					}
+					if (!disposed && !active && row) attach(row, true);
 				} catch {}
 			} finally {
 				launchPending = false;
@@ -257,18 +335,19 @@ function nativePanelState({ transport, sessionId }) {
 			try {
 				clearing = true;
 				clearPending = true;
-				const stop = stopOutput;
-				stopOutput = void 0;
-				stop?.();
+				stopObservation();
 				snapshot.phase = "clearing";
 				snapshot.error = null;
+				snapshot.exitCode = null;
 				publish();
-				const result = await call("close", { id: active.id });
+				const result = closeReceipt(await call("close", { id: active.id }));
 				clearing = false;
 				clearPending = false;
 				active = void 0;
-				snapshot.phase = result?.exitCode === null ? "closed" : "idle";
+				snapshot.exitCode = result.exitCode;
+				snapshot.phase = result.exitCode === null ? "closed" : "idle";
 				snapshot.text = "";
+				decoder = new TextDecoder();
 				publish();
 			} catch (e) {
 				clearing = false;
@@ -280,9 +359,7 @@ function nativePanelState({ transport, sessionId }) {
 		dispose() {
 			if (disposed) return afterDispose ?? Promise.resolve();
 			disposed = true;
-			const stop = stopOutput;
-			stopOutput = void 0;
-			stop?.();
+			stopObservation();
 			listeners.clear();
 			if (launchPending) {
 				afterDispose = new Promise((resolve) => {
@@ -14116,6 +14193,67 @@ const preset = _enum([
 	"codex",
 	"agy"
 ]);
+const exitCode = number$1().int().nullable();
+const status = _enum([
+	"running",
+	"exited",
+	"cleaning"
+]);
+const terminalFields = {
+	id,
+	preset,
+	cwd: string$1(),
+	cols: number$1().int().min(1),
+	rows: number$1().int().min(1),
+	pid: number$1().int().nonnegative(),
+	status,
+	exitCode,
+	startedAt: string$1()
+};
+const rowResult = strictObject({
+	...terminalFields,
+	terminalId: id.optional(),
+	sessionId: sessionId.optional()
+});
+const launchResult = strictObject({
+	sessionId,
+	terminal: strictObject({
+		...terminalFields,
+		terminalId: id,
+		sessionId
+	})
+});
+const closeResult = strictObject({ exitCode });
+const streamItem = discriminatedUnion("type", [
+	strictObject({
+		type: literal("ready"),
+		id,
+		snapshotBytes: number$1().int().nonnegative()
+	}),
+	strictObject({
+		type: literal("chunk"),
+		id,
+		b64: string$1()
+	}),
+	strictObject({
+		type: literal("exit"),
+		id,
+		exitCode
+	}),
+	strictObject({
+		type: literal("closed"),
+		id,
+		exitCode
+	})
+]);
+const resultSchemas = {
+	list: array(rowResult),
+	launch: launchResult,
+	input: _undefined(),
+	resize: _undefined(),
+	close: closeResult,
+	stream: streamItem
+};
 const params = (shape) => {
 	const schema = strictObject(shape);
 	return {
@@ -14170,6 +14308,8 @@ function nativeClientContribution(create = external_exports) {
 		package: common.package,
 		methods: Object.fromEntries(methods.map(([method, shape]) => {
 			const request = params(shape);
+			const result = resultSchemas[method];
+			if (!result) throw new Error(`native-cli: missing result schema for ${method}`);
 			return [`nativeTerminals/${method}`, {
 				service: "nativeTerminals",
 				...method === "stream" ? { mode: "stream" } : {},
@@ -14183,8 +14323,9 @@ function nativeClientContribution(create = external_exports) {
 				}],
 				result: {
 					mode: "strict",
-					typeSymbol: "native-cli/result",
-					create: () => unknown()
+					typeSymbol: `native-cli/${method}-result`,
+					create: () => result,
+					decode: (value) => result.parse(value)
 				}
 			}];
 		}))
@@ -14210,7 +14351,9 @@ function nativePanelTransport(remote) {
 		const result = await remote[method](request);
 		if (typeof result?.ok !== "boolean") throw new Error("终端RPC结果无效");
 		if (!result.ok) throw new Error(result.error?.message ?? "终端RPC失败");
-		return result.value;
+		const parsed = resultSchemas[method]?.safeParse(result.value);
+		if (!parsed?.success) throw new Error("终端RPC返回了无效结果");
+		return parsed.data;
 	};
 	return {
 		list: (request) => unary("list", request),
@@ -14260,6 +14403,7 @@ function nativePanelTransport(remote) {
 			};
 			(async () => {
 				let exhausted = false;
+				let terminalSeen = false;
 				try {
 					for (;;) {
 						const next = await iterator.next();
@@ -14269,7 +14413,8 @@ function nativePanelTransport(remote) {
 							released = true;
 							break;
 						}
-						onItem(next.value);
+						terminalSeen = onItem(next.value) === true;
+						if (terminalSeen) break;
 						if (abort.signal.aborted) break;
 					}
 				} catch (error) {
@@ -14280,7 +14425,7 @@ function nativePanelTransport(remote) {
 					} catch (error) {
 						if (!abort.signal.aborted) onFailure(error);
 					}
-					if (exhausted && !abort.signal.aborted) onFailure(/* @__PURE__ */ new Error("终端流已结束，未能确认退出或回收"));
+					if (exhausted && !terminalSeen && !abort.signal.aborted) onFailure(/* @__PURE__ */ new Error("终端流已结束，未能确认退出或回收"));
 				}
 			})();
 			return () => {

@@ -41,14 +41,20 @@ export function resolveExecutable(command:string,env:Record<string,string|undefi
 export function invocation(executable:string,args:readonly string[],platform=process.platform):{file:string;args:string[];verbatim?:boolean;rawCommandLine?:string}{
  const ext=extname(executable).toLowerCase()
  if(platform==='win32'&&(ext==='.cmd'||ext==='.bat')){
-  const quoted=(s:string)=>'"'+s.replace(/\r?\n/g,' ').replace(/"/g,'""')+'"'
-  const inner=quoted(executable)+(args.length?' '+args.map(quoted).join(' '):'')
-  return {file:process.env.ComSpec||'cmd.exe',args:['/d','/s','/c','"'+inner+'"'],verbatim:false,
+   const quoted=(s:string)=>{
+    // cmd.exe expands %VAR% even inside quotes; embedded quotes and trailing
+    // backslashes cannot be made literal in this quoted batch command form.
+    if(/[\r\n\0%!"]|\\$/.test(s))throw new Error('Windows批处理参数无法按字面传递，请仅配置安全的路径和参数')
+    return '"'+s+'"'
+   }
+   if(/[\r\n\0%!"]/.test(executable))throw new Error('Windows批处理入口路径无法按字面传递')
+   const inner=quoted(executable)+(args.length?' '+args.map(quoted).join(' '):'')
+   return {file:process.env.ComSpec||'cmd.exe',args:['/d','/v:off','/s','/c','"'+inner+'"'],verbatim:false,
     // node-pty's Windows argv encoder adds MSVC backslash escapes around the
     // /c payload, which cmd.exe does not parse. Its fork API accepts one raw
     // command-line string, so the ConPTY adapter passes this exact remainder
     // after cmd.exe. Keep args above for callers that use verbatim CreateProcess.
-    rawCommandLine:'/d /s /c "'+inner+'"'}
+    rawCommandLine:'/d /v:off /s /c "'+inner+'"'}
  }
  return {file:executable,args:[...args]}
 }

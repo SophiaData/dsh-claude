@@ -48,14 +48,9 @@ export class NativeTerminalService extends Service {
       // No calls are accepted for this disposed instance. Keep its record
       // while cleanup is in flight or uncertain; release only on confirmed close.
       const stop = async () => {
-        // A reported normal exit requires the backend's explicit verification.
-        // No calls to closeSession here: the adapter contract forbids treating
-        // that report itself as permission to terminate again.
-        if (this.terminals.getSession(owned.id)?.status === 'exited') {
-          await this.terminals.releaseExited(owned.id)
-        } else {
-          await this.terminals.closeSession(owned.id)
-        }
+        // The manager routes an observed exit or failed teardown to
+        // verification only, never to a second termination.
+        await this.terminals.closeSession(owned.id)
         if (this.owners.get(agent.id) === owned && !this.terminals.getSession(owned.id)) {
           this.owners.delete(agent.id)
           this.connected.delete(owned.id)
@@ -165,14 +160,30 @@ export class NativeTerminalService extends Service {
     const id = request.id
     this.liveOwner(request)
     // Opening confirms subscription is installed before returning any gap.
-    let queue: ({ type: 'ready'; id: string; snapshotBytes: number } | { type: 'chunk'; id: string; b64: string } | { type: 'exit'; id: string; exitCode: number | null })[] = []
+    type TerminalItem = { type: 'ready'; id: string; snapshotBytes: number }
+      | { type: 'chunk'; id: string; b64: string }
+      | { type: 'exit'; id: string; exitCode: number | null }
+      | { type: 'closed'; id: string; exitCode: number | null }
+    let queue: Array<{ item: TerminalItem; bytes: number }> = []
+    let queuedBytes = 0
+    let overflow = false
+    let terminalQueued = false
     let wake: (() => void) | undefined
     let onAbort: (() => void) | undefined
     let closed = false
     let detach: (() => void) | undefined
-    const send = (item: typeof queue[number]) => {
-      if (closed) return
-      queue.push(item); wake?.(); wake = undefined
+    const budget = Math.max(262144, this.terminals.config.ringBytes ?? 262144) + 65536
+    const terminal = (item: TerminalItem) => item.type === 'exit' || item.type === 'closed'
+    const send = (item: TerminalItem, bytes = 0) => {
+      if (closed || terminalQueued) return
+      if (queuedBytes + bytes > budget) {
+        overflow = true
+        const abort = wake; wake = undefined; abort?.()
+        return
+      }
+      queue.push({ item, bytes }); queuedBytes += bytes
+      if (terminal(item)) terminalQueued = true
+      const resume = wake; wake = undefined; resume?.()
     }
     try {
       // The bounded ring snapshot is {sequence, bytes}, not the byte array
@@ -180,8 +191,8 @@ export class NativeTerminalService extends Service {
       const history = this.terminals.replay(id).bytes
       const opening = this.terminals.getSession(id)
       if (!opening) throw new Error('当前原生终端不存在')
-      queue.push({ type: 'ready', id, snapshotBytes: history.length })
-      if (history.length) send({ type: 'chunk', id, b64: Buffer.from(history).toString('base64') })
+      queue.push({ item: { type: 'ready', id, snapshotBytes: history.length }, bytes: 0 })
+      if (history.length) send({ type: 'chunk', id, b64: Buffer.from(history).toString('base64') }, history.length)
       if (opening.status === 'exited') {
         // An exit already observed before this subscriber arrived remains an
         // exit fact. It must not wait for another event that cannot occur.
@@ -190,17 +201,27 @@ export class NativeTerminalService extends Service {
         throw new Error('终端正在清理，不能订阅新的终端事件')
       } else {
         detach = this.terminals.subscribe(id, event => {
-          if (event.type === 'output') send({ type: 'chunk', id, b64: Buffer.from(event.bytes).toString('base64') })
-          else send({ type: 'exit', id, exitCode: event.exitCode })
+          if (event.type === 'output') send({ type: 'chunk', id, b64: Buffer.from(event.bytes).toString('base64') }, event.bytes.byteLength)
+          else if (event.type === 'exit') send({ type: 'exit', id, exitCode: event.exitCode })
+          else send({ type: 'closed', id, exitCode: event.exitCode })
         })
       }
       for (;;) {
         if (closed || signal?.aborted) return
-        while (queue.length) yield queue.shift()!
+        if (overflow) throw new Error('原生终端输出积压超出上限，请重新打开终端观察')
+        while (queue.length) {
+          const { item, bytes } = queue.shift()!
+          queuedBytes -= bytes
+          yield item
+          if (terminal(item)) return
+        }
+        if (terminalQueued) return
         if (closed || signal?.aborted) return
         await new Promise<void>(resolve => {
-          wake = resolve
-          onAbort = () => { wake = undefined; resolve() }
+          let settled = false
+          const finish = () => { if (!settled) { settled = true; resolve() } }
+          wake = () => { wake = undefined; finish() }
+          onAbort = () => { wake = undefined; finish() }
           signal?.addEventListener('abort', onAbort, { once: true })
           if (signal?.aborted) onAbort()
         }).finally(() => {
@@ -213,7 +234,7 @@ export class NativeTerminalService extends Service {
       detach?.()
       wake?.()
       if (signal && onAbort) signal.removeEventListener('abort', onAbort)
-      queue = []
+      queue = []; queuedBytes = 0
     }
   }
 
@@ -221,16 +242,16 @@ export class NativeTerminalService extends Service {
   async close(request: { sessionId: string; id: string }) {
     this.liveOwner(request)
     const owner = this.owners.get(request.sessionId)
-    const before = this.terminals.getSession(request.id)
-    if (!owner || !before) throw new Error('当前原生终端不存在')
+    if (!owner || !this.terminals.getSession(request.id)) throw new Error('当前原生终端不存在')
     // Retain ownership on a rejected confirmation. Expose the error instead of
     // detaching the shell and silently losing the outstanding cleanup record.
-    if (before.status === 'exited') await this.terminals.releaseExited(request.id)
-    else await this.terminals.closeSession(request.id)
+    // The manager chooses verification-only if an exit was observed or a
+    // terminate attempt already happened, and shares any in-flight cleanup.
+    const exitCode = await this.terminals.closeSession(request.id)
     if (this.terminals.getSession(request.id)) throw new Error('宿主尚未确认终端回收')
     if (this.owners.get(request.sessionId) === owner) this.owners.delete(request.sessionId)
     this.connected.delete(request.id)
-    return { exitCode: before.exitCode }
+    return { exitCode }
   }
 }
 

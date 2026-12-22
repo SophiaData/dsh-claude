@@ -19,7 +19,7 @@ describe('native terminal cleanup confirmation (in-memory adapter only)',()=>{
    const b=m.closeSession(s.id)
    await expect(m.restartSession(s.id)).rejects.toThrow(/清理/)
    release()
-   await expect(Promise.all([a,b])).resolves.toEqual([undefined,undefined])
+   await expect(Promise.all([a,b])).resolves.toEqual([null,null])
    expect(m.getSession(s.id)).toBeUndefined()
    expect(count()).toBe(1)
   }finally{await m.dispose()}
