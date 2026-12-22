@@ -93,3 +93,7 @@ try {
   await normal.dispose().catch(() => {})
   await serving.dispose().catch(() => {})
 }
+// node-pty can retain native/worker handles after all owned processes and
+// listeners are gone. All assertions above have settled; exit normally instead
+// of keeping the CI step open until its watchdog.
+process.exit(0)
