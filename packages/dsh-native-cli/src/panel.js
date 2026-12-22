@@ -1,6 +1,6 @@
 /** Native CLI dock. Plain React/createElement so it can be mounted by the existing Web runtime. */
 import React from 'react'
-import { presets, terminalKeyData } from './panel-core.js'
+import { isRawModeExitShortcut, presets, terminalKeyData } from './panel-core.js'
 
 const h = React.createElement
 const noSubscribe = () => () => {}
@@ -20,6 +20,8 @@ export function NativeCliDock({ sessionId, createNative, parentView, initialOpen
   const [ownedView, setOwnedView] = React.useState(null)
   const [draft, setDraft] = React.useState('')
   const [rawMode, setRawMode] = React.useState(false)
+  const [resuming, setResuming] = React.useState(false)
+  const inputRef = React.useRef(null)
   const view = parentView ?? ownedView
   const state = useTerminalView(view)
   React.useEffect(() => {
@@ -42,19 +44,29 @@ export function NativeCliDock({ sessionId, createNative, parentView, initialOpen
       }, p.name)),
       h('button', {
         type: 'button', 'aria-pressed': rawMode, 'data-native-cli-keymode': rawMode ? 'raw' : 'line',
-        onClick: () => { setRawMode(value => !value); if (!rawMode) setDraft('') },
+        onClick: () => { setRawMode(!rawMode); setDraft(''); if (!rawMode) inputRef.current?.focus() },
       }, rawMode ? '按键直传：开' : '按键直传：关'),
       rawMode && h('small', { 'data-native-cli-keyhint': true },
-        '按键立即发送；关闭后可用整行输入和粘贴。Alt/Meta 快捷键与输入法组合保留给浏览器。'),
+        '按键立即发送；按 Ctrl+Shift+Backspace 退出直传，再可用 Tab 切换控件。关闭后可用整行输入和粘贴。Alt/Meta 快捷键与输入法组合保留给浏览器。'),
       h('input', {
+        ref: inputRef,
         'aria-label': '发送到原生 CLI', placeholder: '直接输入终端按键或命令',
         autoComplete: 'off', spellCheck: false,
         value: draft, onChange: e => setDraft(e.target.value),
         onKeyDown: e => {
           if (rawMode) {
-            const data = terminalKeyData(e.nativeEvent)
+            const event = e.nativeEvent
+            if (isRawModeExitShortcut(event)) {
+              e.preventDefault(); e.stopPropagation()
+              setRawMode(false)
+              setDraft('')
+              return
+            }
+            const latest = view?.getSnapshot?.() ?? state
+            if (latest?.phase !== 'running' || latest.inputPaused) return
+            const data = terminalKeyData(event)
             if (data !== null) {
-              e.preventDefault()
+              e.preventDefault(); e.stopPropagation()
               void view?.input(data)
             }
             return
@@ -67,6 +79,16 @@ export function NativeCliDock({ sessionId, createNative, parentView, initialOpen
         },
       }),
       h('button', { type: 'button', disabled: !view, onClick: () => { void view?.close() } }, '关闭终端进程'),
+      state?.phase === 'running' && state.inputPaused && h('div', { 'data-native-cli-input-paused': true, role: 'alert' },
+        h('span', null, '终端仍在运行，输入已暂停；先确认它仍可接收按键。'),
+        h('button', {
+          type: 'button', disabled: resuming,
+          onClick: async () => {
+            setResuming(true)
+            try { if (await view?.resumeInput?.()) inputRef.current?.focus() } catch { /* the view retains the observable error */ }
+            finally { setResuming(false) }
+          },
+        }, resuming ? '正在向宿主核验终端状态…' : '确认终端仍在运行，恢复输入')),
       h(NativeOutput, { state }),
     ),
   )
@@ -87,8 +109,10 @@ export function NativeTerminalTab({ sessionId, createNative }) {
 
 function NativeOutput({ state }) {
   if (!state) return null
+  const phaseText = { idle: '未启动', starting: '正在启动', clearing: '正在等待宿主确认进程回收', running: '原生终端运行中', exited: `CLI 已退出：${state.exitCode ?? '未知'}`, closed: '终端已关闭（退出码未确认）', failed: '操作未完成或失败，确认后方可重新操作' }[state.phase] ?? state.phase
   return h('div', null,
-    h('p', { role: 'status' }, state.error ?? ({ idle: '未启动', starting: '正在启动', clearing: '正在等待宿主确认进程回收', running: '原生终端运行中', exited: `CLI 已退出：${state.exitCode ?? '未知'}`, closed: '终端已关闭（退出码未确认）', failed: '操作未完成或失败，确认后方可重新操作' }[state.phase] ?? state.phase)),
+    h('p', { role: 'status' }, state.error ?? (state.phase === 'running' && state.inputPaused
+      ? `输入已暂停：${state.inputError ?? '终端写入未确认'}` : phaseText)),
     h('pre', { 'data-native-cli-output': true, style: { whiteSpace: 'pre-wrap', maxHeight: '40vh', overflow: 'auto' } }, state.text || '尚无终端输出'),
   )
 }

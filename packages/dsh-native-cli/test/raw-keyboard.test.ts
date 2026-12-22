@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { nativePanelState, terminalKeyData } from '../src/panel-core.js'
+import { isRawModeExitShortcut, nativePanelState, terminalKeyData } from '../src/panel-core.js'
 
 type Item = (item: unknown) => boolean
 const key = (value: string, modifiers: Record<string, unknown> = {}) => ({ key: value, ...modifiers })
@@ -8,7 +8,7 @@ const terminal = { id: 'terminal-a', status: 'running', exitCode: null }
 async function runningPanel(input: (request: any) => Promise<unknown>) {
   let onItem!: Item
   const transport = {
-    list: async () => [], launch: vi.fn(async () => ({ sessionId: 'session-a', terminal: { ...terminal } })),
+    list: vi.fn(async (): Promise<any[]> => []), launch: vi.fn(async () => ({ sessionId: 'session-a', terminal: { ...terminal } })),
     input, close: vi.fn(async () => ({ exitCode: 0 })),
     stream: vi.fn((_request: unknown, listener: Item) => { onItem = listener; return vi.fn() }),
   }
@@ -65,6 +65,16 @@ describe('opt-in native terminal raw keys', () => {
     expect(terminalKeyData(key('1', { ctrlKey: true }))).toBeNull()
     expect(terminalKeyData(null as any)).toBeNull()
   })
+  it('recognizes the documented keyboard exit without sending it to the TUI', () => {
+    const chord = key('Backspace', { ctrlKey: true, shiftKey: true })
+    expect(isRawModeExitShortcut(chord)).toBe(true)
+    expect(terminalKeyData(chord)).toBeNull()
+    expect(isRawModeExitShortcut(key('Backspace', { ctrlKey: true }))).toBe(false)
+    expect(isRawModeExitShortcut(key('Backspace', { ctrlKey: true, shiftKey: true, altKey: true }))).toBe(false)
+    expect(isRawModeExitShortcut(key('Backspace', { ctrlKey: true, shiftKey: true, metaKey: true }))).toBe(false)
+    expect(isRawModeExitShortcut(key('Delete', { ctrlKey: true, shiftKey: true }))).toBe(false)
+    expect(isRawModeExitShortcut(key('Backspace', { ctrlKey: true, shiftKey: true, isComposing: true }))).toBe(false)
+  })
 })
 
 describe('ordered raw writes through the native panel view', () => {
@@ -101,7 +111,62 @@ describe('ordered raw writes through the native panel view', () => {
       reject(new Error('native write failed'))
       await Promise.all([first, second])
       expect(input).toHaveBeenCalledTimes(1)
-      expect(panel.getSnapshot()).toMatchObject({ phase: 'running', error: 'native write failed' })
+      expect(panel.getSnapshot()).toMatchObject({ phase: 'running', error: null, inputPaused: true, inputError: 'native write failed' })
+      await panel.input('\r')
+      expect(input).toHaveBeenCalledTimes(1)
+    } finally { panel.dispose() }
+  })
+
+  it('requires explicit Host confirmation before accepting fresh input after a failure', async () => {
+    let failed = false
+    const input = vi.fn(async (request: { text: string }) => {
+      if (!failed) { failed = true; throw new Error('native write failed') }
+    })
+    const { panel, transport } = await runningPanel(input)
+    try {
+      await panel.input('a')
+      expect(panel.getSnapshot()).toMatchObject({ phase: 'running', inputPaused: true, inputError: 'native write failed' })
+      transport.list.mockResolvedValueOnce([{ ...terminal, sessionId: 'session-a' }])
+      await expect(panel.resumeInput()).resolves.toBe(true)
+      expect(panel.getSnapshot()).toMatchObject({ phase: 'running', inputPaused: false, inputError: null, error: null })
+      await panel.input('confirmed')
+      expect(input).toHaveBeenCalledTimes(2)
+      expect(input.mock.calls[1][0]).toMatchObject({ sessionId: 'session-a', id: 'terminal-a', text: 'confirmed' })
+    } finally { panel.dispose() }
+  })
+
+  it('keeps input paused if the Host cannot confirm that the same terminal is running', async () => {
+    let reject!: (error: Error) => void
+    const input = vi.fn(() => new Promise<void>((_resolve, fail) => { reject = fail }))
+    const { panel, transport } = await runningPanel(input)
+    try {
+      const first = panel.input('a')
+      await vi.waitFor(() => expect(input).toHaveBeenCalledTimes(1))
+      reject(new Error('native write failed'))
+      await first
+      transport.list.mockRejectedValueOnce(new Error('Host list unavailable'))
+      await expect(panel.resumeInput()).resolves.toBe(false)
+      expect(panel.getSnapshot()).toMatchObject({ phase: 'running', inputPaused: true, error: null })
+      expect(panel.getSnapshot().inputError).toContain('Host list unavailable')
+      await panel.input('not-sent')
+      expect(input).toHaveBeenCalledTimes(1)
+    } finally { panel.dispose() }
+  })
+
+  it('shows a real exit instead of a stale write error when the terminal ends while paused', async () => {
+    let reject!: (error: Error) => void
+    const input = vi.fn(() => new Promise<void>((_resolve, fail) => { reject = fail }))
+    const { panel, onItem } = await runningPanel(input)
+    try {
+      const first = panel.input('a')
+      await vi.waitFor(() => expect(input).toHaveBeenCalledTimes(1))
+      reject(new Error('native write failed'))
+      await first
+      expect(panel.getSnapshot()).toMatchObject({ phase: 'running', inputPaused: true, error: null })
+      expect(onItem({ type: 'exit', id: 'terminal-a', exitCode: 7 })).toBe(true)
+      expect(panel.getSnapshot()).toMatchObject({ phase: 'exited', exitCode: 7, error: null, inputPaused: false, inputError: null })
+      await expect(panel.resumeInput()).resolves.toBe(false)
+      expect(input).toHaveBeenCalledTimes(1)
     } finally { panel.dispose() }
   })
 
@@ -137,6 +202,37 @@ describe('ordered raw writes through the native panel view', () => {
       rejectOld(new Error('late old write failed'))
       await Promise.all([old, oldQueued])
       expect(panel.getSnapshot()).toMatchObject({ phase: 'running', error: null })
+    } finally { panel.dispose() }
+  })
+
+  it('does not queue input for a terminal attached by refresh behind an old pending write', async () => {
+    let rejectOld!: (error: Error) => void
+    const first = { ...terminal, sessionId: 'session-a' }
+    const input = vi.fn((request: { text: string }) => request.text === 'old'
+      ? new Promise<void>((_resolve, reject) => { rejectOld = reject }) : Promise.resolve())
+    const { panel, transport, onItem } = await runningPanel(input)
+    try {
+      const old = panel.input('old')
+      await vi.waitFor(() => expect(input).toHaveBeenCalledTimes(1))
+      expect(onItem({ type: 'closed', id: 'terminal-a', exitCode: 0 })).toBe(true)
+      transport.list.mockResolvedValueOnce([{ ...terminal, id: 'terminal-b', sessionId: 'session-a' }])
+      await panel.refresh()
+      expect(transport.stream).toHaveBeenCalledTimes(2)
+      const onReplacement = transport.stream.mock.calls[1][1] as Item
+      expect(onReplacement({ type: 'ready', id: 'terminal-b', snapshotBytes: 0 })).toBe(false)
+      const fresh = panel.input('new')
+      await expect(Promise.race([
+        fresh.then(() => true),
+        new Promise<boolean>(resolve => setTimeout(() => resolve(false), 150)),
+      ])).resolves.toBe(true)
+      expect(input).toHaveBeenCalledTimes(2)
+      expect(input.mock.calls.map(call => call[0])).toEqual([
+        { sessionId: 'session-a', id: 'terminal-a', text: 'old' },
+        { sessionId: 'session-a', id: 'terminal-b', text: 'new' },
+      ])
+      rejectOld(new Error('late old write failed'))
+      await old
+      expect(panel.getSnapshot()).toMatchObject({ phase: 'running', error: null, inputPaused: false })
     } finally { panel.dispose() }
   })
 })

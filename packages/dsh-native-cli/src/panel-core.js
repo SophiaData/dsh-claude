@@ -56,6 +56,13 @@ export function terminalKeyData(event) {
   return null
 }
 
+/** The documented keyboard exit from raw mode. It is never sent to the TUI. */
+export function isRawModeExitShortcut(event) {
+  return Boolean(event) && !event.isComposing && event.keyCode !== 229
+    && event.ctrlKey === true && event.shiftKey === true
+    && !event.altKey && !event.metaKey && event.key === 'Backspace'
+}
+
 function outputParser(value, expectedId) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('非法原生终端流数据')
   if (typeof expectedId !== 'string' || value.id !== expectedId) throw new Error('终端流事件不属于当前终端')
@@ -104,7 +111,7 @@ export function nativePanelState({ transport, sessionId }) {
   let inputPending = false
   let afterDispose
   let finishAfterDispose
-  const snapshot = { phase: 'idle', text: '', exitCode: null, error: null, snapshotBytes: 0 }
+  const snapshot = { phase: 'idle', text: '', exitCode: null, error: null, snapshotBytes: 0, inputPaused: false, inputError: null }
   const listeners = new Set()
   let publishedSnapshot = snapshot
   const publish = () => {
@@ -117,6 +124,15 @@ export function nativePanelState({ transport, sessionId }) {
   const fail = (error) => {
     snapshot.error = error instanceof Error ? error.message : String(error)
     publish()
+  }
+  const resetInputQueue = () => {
+    inputEpoch++
+    inputQueue = Promise.resolve()
+    inputPending = false
+  }
+  const clearInputFailure = () => {
+    snapshot.inputPaused = false
+    snapshot.inputError = null
   }
   const stopObservation = () => {
     const stop = stopOutput
@@ -142,6 +158,8 @@ export function nativePanelState({ transport, sessionId }) {
       active = undefined
       snapshot.phase = 'idle'; snapshot.exitCode = null; snapshot.error = null
       snapshot.text = ''; snapshot.snapshotBytes = 0; decoder = new TextDecoder()
+      resetInputQueue()
+      clearInputFailure()
       publish()
       return { stale: false, active: false }
     }
@@ -155,13 +173,17 @@ export function nativePanelState({ transport, sessionId }) {
       if (row.status === 'exited') {
         snapshot.phase = 'exited'
         snapshot.exitCode = Number.isInteger(row.exitCode) ? row.exitCode : null
+        resetInputQueue()
+        clearInputFailure()
         publish()
-      } else if (row.status === 'cleaning') { snapshot.phase = 'cleaning'; publish() }
+      } else if (row.status === 'cleaning') { snapshot.phase = 'cleaning'; resetInputQueue(); clearInputFailure(); publish() }
     }
     return { stale: false, active: Boolean(active) }
   }
   const attach = (row, preserveError = false) => {
     stopObservation()
+    resetInputQueue()
+    clearInputFailure()
     active = row
     if (!preserveError) snapshot.error = null
     snapshot.text = ''
@@ -187,6 +209,8 @@ export function nativePanelState({ transport, sessionId }) {
       cancelled = true
       stop?.()
       snapshot.phase = 'unknown'
+      resetInputQueue()
+      clearInputFailure()
       fail(error)
       return false
     }
@@ -215,6 +239,8 @@ export function nativePanelState({ transport, sessionId }) {
           snapshot.text += decoder.decode()
           snapshot.phase = 'exited'
           snapshot.exitCode = payload.exitCode
+          resetInputQueue()
+          clearInputFailure()
           terminal = true
         } else if (payload.type === 'closed') {
           snapshot.text += decoder.decode()
@@ -222,11 +248,15 @@ export function nativePanelState({ transport, sessionId }) {
           snapshot.exitCode = payload.exitCode
           terminal = true
           active = undefined
+          resetInputQueue()
+          clearInputFailure()
         } else if (payload.type === 'unconfirmed') {
           snapshot.text += decoder.decode()
           snapshot.phase = 'unknown'
           snapshot.error = payload.message
           terminal = true
+          resetInputQueue()
+          clearInputFailure()
         } else return false
       } catch (error) { return invalidFrame(new Error('原生终端返回了无效输出块', { cause: error })) }
       publish()
@@ -236,6 +266,8 @@ export function nativePanelState({ transport, sessionId }) {
       stop = transport.stream({ sessionId, id: row.id }, onItem, (error) => {
         if (cancelled || disposed || clearing || active !== row) return
         if (snapshot.phase !== 'exited' && snapshot.phase !== 'closed') snapshot.phase = 'unknown'
+        resetInputQueue()
+        clearInputFailure()
         fail(error)
       })
       if (protocolFailed) {
@@ -285,9 +317,8 @@ export function nativePanelState({ transport, sessionId }) {
       if (active && ['running', 'starting', 'clearing'].includes(snapshot.phase)) return
       launchPending = true
       const op = ++operation
-      inputQueue = Promise.resolve()
-      inputEpoch++
-      inputPending = false
+      resetInputQueue()
+      clearInputFailure()
       try {
         if (!presets.some(p => p.id === preset)) throw new Error('请选择 Claude / Codex / Agy')
         if (active) {
@@ -350,7 +381,7 @@ export function nativePanelState({ transport, sessionId }) {
       }
     },
     async input(text) {
-      if (disposed || !active || snapshot.phase !== 'running') return
+      if (disposed || !active || snapshot.phase !== 'running' || snapshot.inputPaused) return
       if (typeof text !== 'string') throw new Error('终端输入必须是文本')
       if (clearPending) throw new Error('等待终端回收确认期间不能发送输入')
       const target = active
@@ -360,18 +391,18 @@ export function nativePanelState({ transport, sessionId }) {
       // operation starts a fresh queue so a stalled old write cannot block a
       // replacement terminal. Old queued writes become inert when they run.
       const pump = async () => {
-        if (disposed || epoch !== inputEpoch || op !== operation || active !== target || clearPending || snapshot.phase !== 'running') return
+        if (disposed || epoch !== inputEpoch || op !== operation || active !== target || clearPending || snapshot.inputPaused || snapshot.phase !== 'running') return
         try { await call('input', { id: target.id, text }) } catch (e) {
           // An old send must not paint an error over a closed, replaced, or
           // unconfirmed newer terminal state.
           if (!disposed && epoch === inputEpoch && op === operation && active === target && snapshot.phase === 'running') {
             // Do not deliver later queued keys after an earlier write failed.
-            // A new explicit user input may retry while this terminal remains
-            // owned; new operations already get a fresh queue/epoch.
-            inputEpoch++
-            inputQueue = Promise.resolve()
-            inputPending = false
-            fail(e)
+            // Input stays paused until an explicit Host check clears it; new
+            // operations already get a fresh queue/epoch.
+            resetInputQueue()
+            snapshot.inputPaused = true
+            snapshot.inputError = e instanceof Error ? e.message : String(e)
+            publish()
           }
         }
       }
@@ -383,15 +414,37 @@ export function nativePanelState({ transport, sessionId }) {
       void current.then(settled, settled)
       return current
     },
+    async resumeInput() {
+      if (disposed || !active || snapshot.phase !== 'running' || !snapshot.inputPaused) return false
+      const target = active
+      const op = operation
+      try {
+        const reconciled = await reconcileFromHost(false, op)
+        if (reconciled.stale || disposed || op !== operation || snapshot.phase !== 'running'
+          || !active || active.id !== target.id || !snapshot.inputPaused) return false
+        // The Host still reports this exact id as running. Only now clear the
+        // write failure and allow fresh input; queued pre-failure keys stay dead.
+        resetInputQueue()
+        clearInputFailure()
+        publish()
+        return true
+      } catch (e) {
+        if (!disposed && op === operation && active === target && snapshot.phase === 'running') {
+          snapshot.inputPaused = true
+          snapshot.inputError = `无法确认终端可继续输入：${e instanceof Error ? e.message : String(e)}`
+          publish()
+        }
+        return false
+      }
+    },
     async close() {
       // A recorded old close can still have a Host-owned process if native
       // teardown was not confirmed; offer an explicit close again rather than
       // granting input or starting a second process for the same Session.
       if (!active || clearing || disposed || snapshot.phase === 'starting') return
       const op = ++operation
-      inputQueue = Promise.resolve()
-      inputEpoch++
-      inputPending = false
+      resetInputQueue()
+      clearInputFailure()
       try {
         // Detach the old observation while the Host handles the request.
         // Its output is not evidence that a pending close was confirmed.
@@ -405,6 +458,8 @@ export function nativePanelState({ transport, sessionId }) {
         snapshot.phase = result.exitCode === null ? 'closed' : result.exitCode === 0 ? 'idle' : 'exited'
         snapshot.text = ''
         decoder = new TextDecoder()
+        resetInputQueue()
+        clearInputFailure()
         publish()
       } catch (e) {
         clearing = false; clearPending = false

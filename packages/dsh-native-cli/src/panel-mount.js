@@ -44,7 +44,7 @@ export async function apply(ctx) {
           if (disposed || released || typeof listener !== 'function') return () => {}
           return source.subscribe(() => listener())
         },
-        refresh: () => source.refresh(), launch: preset => source.launch(preset), input: text => source.input(text), close: () => source.close(),
+        refresh: () => source.refresh(), launch: preset => source.launch(preset), input: text => source.input(text), resumeInput: () => source.resumeInput(), close: () => source.close(),
         dispose() { if (released) return; released = true; leases.delete(lease); release() },
       }
       leases.add(lease)

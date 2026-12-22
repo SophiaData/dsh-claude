@@ -109,6 +109,10 @@ function terminalKeyData(event) {
 	if (Array.from(key).length === 1) return key;
 	return null;
 }
+/** The documented keyboard exit from raw mode. It is never sent to the TUI. */
+function isRawModeExitShortcut(event) {
+	return Boolean(event) && !event.isComposing && event.keyCode !== 229 && event.ctrlKey === true && event.shiftKey === true && !event.altKey && !event.metaKey && event.key === "Backspace";
+}
 function outputParser(value, expectedId) {
 	if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("非法原生终端流数据");
 	if (typeof expectedId !== "string" || value.id !== expectedId) throw new Error("终端流事件不属于当前终端");
@@ -198,7 +202,9 @@ function nativePanelState({ transport, sessionId }) {
 		text: "",
 		exitCode: null,
 		error: null,
-		snapshotBytes: 0
+		snapshotBytes: 0,
+		inputPaused: false,
+		inputError: null
 	};
 	const listeners = /* @__PURE__ */ new Set();
 	let publishedSnapshot = snapshot;
@@ -209,6 +215,15 @@ function nativePanelState({ transport, sessionId }) {
 	const fail = (error) => {
 		snapshot.error = error instanceof Error ? error.message : String(error);
 		publish();
+	};
+	const resetInputQueue = () => {
+		inputEpoch++;
+		inputQueue = Promise.resolve();
+		inputPending = false;
+	};
+	const clearInputFailure = () => {
+		snapshot.inputPaused = false;
+		snapshot.inputError = null;
 	};
 	const stopObservation = () => {
 		const stop = stopOutput;
@@ -241,6 +256,8 @@ function nativePanelState({ transport, sessionId }) {
 			snapshot.text = "";
 			snapshot.snapshotBytes = 0;
 			decoder = new TextDecoder();
+			resetInputQueue();
+			clearInputFailure();
 			publish();
 			return {
 				stale: false,
@@ -259,9 +276,13 @@ function nativePanelState({ transport, sessionId }) {
 			if (row.status === "exited") {
 				snapshot.phase = "exited";
 				snapshot.exitCode = Number.isInteger(row.exitCode) ? row.exitCode : null;
+				resetInputQueue();
+				clearInputFailure();
 				publish();
 			} else if (row.status === "cleaning") {
 				snapshot.phase = "cleaning";
+				resetInputQueue();
+				clearInputFailure();
 				publish();
 			}
 		}
@@ -272,6 +293,8 @@ function nativePanelState({ transport, sessionId }) {
 	};
 	const attach = (row, preserveError = false) => {
 		stopObservation();
+		resetInputQueue();
+		clearInputFailure();
 		active = row;
 		if (!preserveError) snapshot.error = null;
 		snapshot.text = "";
@@ -297,6 +320,8 @@ function nativePanelState({ transport, sessionId }) {
 			cancelled = true;
 			stop?.();
 			snapshot.phase = "unknown";
+			resetInputQueue();
+			clearInputFailure();
 			fail(error);
 			return false;
 		};
@@ -322,6 +347,8 @@ function nativePanelState({ transport, sessionId }) {
 					snapshot.text += decoder.decode();
 					snapshot.phase = "exited";
 					snapshot.exitCode = payload.exitCode;
+					resetInputQueue();
+					clearInputFailure();
 					terminal = true;
 				} else if (payload.type === "closed") {
 					snapshot.text += decoder.decode();
@@ -329,11 +356,15 @@ function nativePanelState({ transport, sessionId }) {
 					snapshot.exitCode = payload.exitCode;
 					terminal = true;
 					active = void 0;
+					resetInputQueue();
+					clearInputFailure();
 				} else if (payload.type === "unconfirmed") {
 					snapshot.text += decoder.decode();
 					snapshot.phase = "unknown";
 					snapshot.error = payload.message;
 					terminal = true;
+					resetInputQueue();
+					clearInputFailure();
 				} else return false;
 			} catch (error) {
 				return invalidFrame(new Error("原生终端返回了无效输出块", { cause: error }));
@@ -348,6 +379,8 @@ function nativePanelState({ transport, sessionId }) {
 			}, onItem, (error) => {
 				if (cancelled || disposed || clearing || active !== row) return;
 				if (snapshot.phase !== "exited" && snapshot.phase !== "closed") snapshot.phase = "unknown";
+				resetInputQueue();
+				clearInputFailure();
 				fail(error);
 			});
 			if (protocolFailed) {
@@ -403,9 +436,8 @@ function nativePanelState({ transport, sessionId }) {
 			].includes(snapshot.phase)) return;
 			launchPending = true;
 			const op = ++operation;
-			inputQueue = Promise.resolve();
-			inputEpoch++;
-			inputPending = false;
+			resetInputQueue();
+			clearInputFailure();
 			try {
 				if (!presets.some((p) => p.id === preset)) throw new Error("请选择 Claude / Codex / Agy");
 				if (active) {
@@ -460,14 +492,14 @@ function nativePanelState({ transport, sessionId }) {
 			}
 		},
 		async input(text) {
-			if (disposed || !active || snapshot.phase !== "running") return;
+			if (disposed || !active || snapshot.phase !== "running" || snapshot.inputPaused) return;
 			if (typeof text !== "string") throw new Error("终端输入必须是文本");
 			if (clearPending) throw new Error("等待终端回收确认期间不能发送输入");
 			const target = active;
 			const op = operation;
 			const epoch = inputEpoch;
 			const pump = async () => {
-				if (disposed || epoch !== inputEpoch || op !== operation || active !== target || clearPending || snapshot.phase !== "running") return;
+				if (disposed || epoch !== inputEpoch || op !== operation || active !== target || clearPending || snapshot.inputPaused || snapshot.phase !== "running") return;
 				try {
 					await call("input", {
 						id: target.id,
@@ -475,10 +507,10 @@ function nativePanelState({ transport, sessionId }) {
 					});
 				} catch (e) {
 					if (!disposed && epoch === inputEpoch && op === operation && active === target && snapshot.phase === "running") {
-						inputEpoch++;
-						inputQueue = Promise.resolve();
-						inputPending = false;
-						fail(e);
+						resetInputQueue();
+						snapshot.inputPaused = true;
+						snapshot.inputError = e instanceof Error ? e.message : String(e);
+						publish();
 					}
 				}
 			};
@@ -495,12 +527,30 @@ function nativePanelState({ transport, sessionId }) {
 			current.then(settled, settled);
 			return current;
 		},
+		async resumeInput() {
+			if (disposed || !active || snapshot.phase !== "running" || !snapshot.inputPaused) return false;
+			const target = active;
+			const op = operation;
+			try {
+				if ((await reconcileFromHost(false, op)).stale || disposed || op !== operation || snapshot.phase !== "running" || !active || active.id !== target.id || !snapshot.inputPaused) return false;
+				resetInputQueue();
+				clearInputFailure();
+				publish();
+				return true;
+			} catch (e) {
+				if (!disposed && op === operation && active === target && snapshot.phase === "running") {
+					snapshot.inputPaused = true;
+					snapshot.inputError = `无法确认终端可继续输入：${e instanceof Error ? e.message : String(e)}`;
+					publish();
+				}
+				return false;
+			}
+		},
 		async close() {
 			if (!active || clearing || disposed || snapshot.phase === "starting") return;
 			const op = ++operation;
-			inputQueue = Promise.resolve();
-			inputEpoch++;
-			inputPending = false;
+			resetInputQueue();
+			clearInputFailure();
 			try {
 				clearing = true;
 				clearPending = true;
@@ -517,6 +567,8 @@ function nativePanelState({ transport, sessionId }) {
 				snapshot.phase = result.exitCode === null ? "closed" : result.exitCode === 0 ? "idle" : "exited";
 				snapshot.text = "";
 				decoder = new TextDecoder();
+				resetInputQueue();
+				clearInputFailure();
 				publish();
 			} catch (e) {
 				clearing = false;
@@ -559,6 +611,8 @@ function NativeCliDock({ sessionId, createNative, parentView, initialOpen = fals
 	const [ownedView, setOwnedView] = react.default.useState(null);
 	const [draft, setDraft] = react.default.useState("");
 	const [rawMode, setRawMode] = react.default.useState(false);
+	const [resuming, setResuming] = react.default.useState(false);
+	const inputRef = react.default.useRef(null);
 	const view = parentView ?? ownedView;
 	const state = useTerminalView(view);
 	react.default.useEffect(() => {
@@ -594,10 +648,12 @@ function NativeCliDock({ sessionId, createNative, parentView, initialOpen = fals
 		"aria-pressed": rawMode,
 		"data-native-cli-keymode": rawMode ? "raw" : "line",
 		onClick: () => {
-			setRawMode((value) => !value);
-			if (!rawMode) setDraft("");
+			setRawMode(!rawMode);
+			setDraft("");
+			if (!rawMode) inputRef.current?.focus();
 		}
-	}, rawMode ? "按键直传：开" : "按键直传：关"), rawMode && h("small", { "data-native-cli-keyhint": true }, "按键立即发送；关闭后可用整行输入和粘贴。Alt/Meta 快捷键与输入法组合保留给浏览器。"), h("input", {
+	}, rawMode ? "按键直传：开" : "按键直传：关"), rawMode && h("small", { "data-native-cli-keyhint": true }, "按键立即发送；按 Ctrl+Shift+Backspace 退出直传，再可用 Tab 切换控件。关闭后可用整行输入和粘贴。Alt/Meta 快捷键与输入法组合保留给浏览器。"), h("input", {
+		ref: inputRef,
 		"aria-label": "发送到原生 CLI",
 		placeholder: "直接输入终端按键或命令",
 		autoComplete: "off",
@@ -606,9 +662,20 @@ function NativeCliDock({ sessionId, createNative, parentView, initialOpen = fals
 		onChange: (e) => setDraft(e.target.value),
 		onKeyDown: (e) => {
 			if (rawMode) {
-				const data = terminalKeyData(e.nativeEvent);
+				const event = e.nativeEvent;
+				if (isRawModeExitShortcut(event)) {
+					e.preventDefault();
+					e.stopPropagation();
+					setRawMode(false);
+					setDraft("");
+					return;
+				}
+				const latest = view?.getSnapshot?.() ?? state;
+				if (latest?.phase !== "running" || latest.inputPaused) return;
+				const data = terminalKeyData(event);
 				if (data !== null) {
 					e.preventDefault();
+					e.stopPropagation();
 					view?.input(data);
 				}
 				return;
@@ -625,7 +692,21 @@ function NativeCliDock({ sessionId, createNative, parentView, initialOpen = fals
 		onClick: () => {
 			view?.close();
 		}
-	}, "关闭终端进程"), h(NativeOutput, { state })));
+	}, "关闭终端进程"), state?.phase === "running" && state.inputPaused && h("div", {
+		"data-native-cli-input-paused": true,
+		role: "alert"
+	}, h("span", null, "终端仍在运行，输入已暂停；先确认它仍可接收按键。"), h("button", {
+		type: "button",
+		disabled: resuming,
+		onClick: async () => {
+			setResuming(true);
+			try {
+				if (await view?.resumeInput?.()) inputRef.current?.focus();
+			} catch {} finally {
+				setResuming(false);
+			}
+		}
+	}, resuming ? "正在向宿主核验终端状态…" : "确认终端仍在运行，恢复输入")), h(NativeOutput, { state })));
 }
 /** An independent right-side tab, not the existing shell terminal or Chat. */
 const NATIVE_PAGE_ID = "native-cli.terminal";
@@ -650,7 +731,7 @@ function NativeTerminalTab({ sessionId, createNative }) {
 }
 function NativeOutput({ state }) {
 	if (!state) return null;
-	return h("div", null, h("p", { role: "status" }, state.error ?? {
+	const phaseText = {
 		idle: "未启动",
 		starting: "正在启动",
 		clearing: "正在等待宿主确认进程回收",
@@ -658,7 +739,8 @@ function NativeOutput({ state }) {
 		exited: `CLI 已退出：${state.exitCode ?? "未知"}`,
 		closed: "终端已关闭（退出码未确认）",
 		failed: "操作未完成或失败，确认后方可重新操作"
-	}[state.phase] ?? state.phase), h("pre", {
+	}[state.phase] ?? state.phase;
+	return h("div", null, h("p", { role: "status" }, state.error ?? (state.phase === "running" && state.inputPaused ? `输入已暂停：${state.inputError ?? "终端写入未确认"}` : phaseText)), h("pre", {
 		"data-native-cli-output": true,
 		style: {
 			whiteSpace: "pre-wrap",
@@ -14683,6 +14765,7 @@ async function apply(ctx) {
 				refresh: () => source.refresh(),
 				launch: (preset) => source.launch(preset),
 				input: (text) => source.input(text),
+				resumeInput: () => source.resumeInput(),
 				close: () => source.close(),
 				dispose() {
 					if (released) return;
