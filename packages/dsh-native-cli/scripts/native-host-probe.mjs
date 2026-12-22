@@ -21,10 +21,13 @@ class AgentDirectory extends Service {
 }
 class RemotePolicy extends Service {
   static inject = []
-  constructor(ctx) { super(ctx, 'remoteAccess'); this.calls = []; this.allowedKinds = new Set() }
+  constructor(ctx) {
+    super(ctx, 'remoteAccess'); this.calls = []; this.allowedKinds = new Set()
+    this.allowedActions = new Set()
+  }
   decide(request) {
     this.calls.push(request)
-    return this.allowedKinds.has(request.principal.kind)
+    return this.allowedKinds.has(request.principal.kind) && this.allowedActions.has(request.action)
       ? { kind: 'allow' } : { kind: 'deny', reason: 'probe-policy-denies-global' }
   }
 }
@@ -86,11 +89,54 @@ try {
   assert.deepEqual(policy.calls[0].resources, [{ kind: 'global' }])
   stage = 'invoke-host-policy-allowed'
   policy.allowedKinds.add(guest.kind)
+  policy.allowedActions.add('nativeTerminals/list')
   const allowed = await gateway.invokeRpc('nativeTerminals/list', { args: {} }, new AbortController().signal, guestPeer)
   assert.equal(allowed.ok, true)
   assert.deepEqual(allowed.value.map(row => [row.sessionId, row.terminalId]), expectedOwnership)
   assert.equal(policy.calls.length, 2)
   console.info('native host probe: policy-authorized global list returns owner-bound non-empty rows; no independent owner-only check')
+  stage = 'invoke-host-stream-owner'
+  const ownerStream = await gateway.stream({ namespace: 'nativeTerminals', method: 'stream',
+    args: { request: { sessionId: 'session-a', id: terminalA.id } }, peer })
+  for await (const item of ownerStream) {
+    assert.deepEqual(item, { type: 'ready', id: terminalA.id, snapshotBytes: 0 })
+    break
+  }
+  const privateOutput = 'probe-synthetic-private-pty-output'
+  ptys[0].emit('data', privateOutput)
+  stage = 'invoke-host-stream-list-only-denied'
+  const guestAbort = new AbortController()
+  const restrictedPeer = { principal: guest, signal: guestAbort.signal }
+  const streamRefusal = await gateway.stream({ namespace: 'nativeTerminals', method: 'stream',
+    args: { request: { sessionId: 'session-a', id: terminalA.id } }, peer: restrictedPeer }).then(
+    () => { throw new Error('list-only guest must not open a terminal stream') },
+    error => error,
+  )
+  console.info('native host probe: list-only guest real stream refusal', streamRefusal.code)
+  assert.equal(streamRefusal.code, 'remote-access/denied')
+  assert.equal(JSON.stringify(streamRefusal).includes(terminalA.id), false)
+  assert.equal(JSON.stringify(streamRefusal).includes(privateOutput), false)
+  assert.equal(policy.calls.length, 3)
+  assert.equal(policy.calls[2].action, 'nativeTerminals/stream')
+  assert.equal(policy.calls[2].principal, guest)
+  stage = 'invoke-host-stream-policy-allowed'
+  policy.allowedActions.add('nativeTerminals/stream')
+  const guestStream = await gateway.stream({ namespace: 'nativeTerminals', method: 'stream',
+    args: { request: { sessionId: 'session-a', id: terminalA.id } }, peer: restrictedPeer })
+  let observed = ''
+  for await (const item of guestStream) {
+    if (item.type === 'ready') {
+      assert.deepEqual(item, { type: 'ready', id: terminalA.id, snapshotBytes: Buffer.byteLength(privateOutput) })
+    } else if (item.type === 'chunk') {
+      assert.equal(item.id, terminalA.id)
+      observed += Buffer.from(item.b64, 'base64').toString('utf8')
+      if (observed.includes(privateOutput)) break
+    } else assert.fail('unexpected terminal stream item while reading the synthetic replay')
+  }
+  assert.equal(observed.includes(privateOutput), true)
+  guestAbort.abort()
+  assert.equal(policy.calls.length, 4)
+  console.info('native host probe: separately allowed stream action reaches live owner-bound terminal; policy, not caller identity, gates guest observation')
   const info = nativeClientContribution(z)
   stage = 'client-mount'
   try {

@@ -15,7 +15,7 @@
 
 - 子包 `vitest run` 覆盖 20 个文件、100 条回归，`tsc --noEmit` 与正式 Host/Client 的 `node --check` 通过。包含实时字节流、订阅/释放、输入与尺寸确认、退出/清理、清单最新请求独占发布、不可见状态不轮询、严格 React 挂载、官方导航/有限显示重试，以及只读观察门面无控制方法/只触发 list-stream/关闭时停流和观察区输出隔离；测试不使用真实凭据。
 - 三平台 GitHub Actions 运行根生成物检查和原生包回归：离线安装子包依赖，执行类型、单测与独立进程回归，并上传测试证据。
-- 真实 Cordis Service 探针覆盖双 Agent/终端映射、越界终端 ID 的写入拒绝、确认关闭后的逐条移除、未确认清理保留原归属。离线官方 Gateway/Client 探针用合成 Agent/PTY 验证两条非空归属行的严格解码、未授权 guest 被 Gateway 拒绝且错误不含终端 UUID、只有部署策略放行后才返回清单；它不是实际认证 HTTP/Desktop 部署测试。
+- 真实 Cordis Service 探针覆盖双 Agent/终端映射、越界终端 ID 的写入拒绝、确认关闭后的逐条移除、未确认清理保留原归属。离线官方 Gateway/Client 探针用合成 Agent/PTY 验证两条非空归属行的严格解码、未授权 guest 被 Gateway 拒绝且错误不含终端 UUID、只有部署策略放行后才返回清单。真实 `Gateway.stream` 的场景中，测试策略按 action 裁决：只获 `nativeTerminals/list` 放行的 guest 已从清单拿到真实 terminalId，但请求 stream 仍收到 `remote-access/denied`，拒绝错误不含终端 UUID 或已写入的合成输出；部署策略明确再放行 `nativeTerminals/stream` 后，guest 才收到 `ready` 与该输出的真实回放字节。非 owner 能否观察由部署策略决定，服务 `liveOwner` 不按调用者身份做孤立隔离。这些是真实 Gateway/Client 的内存合成探针，不是认证 HTTP/Desktop 或真实浏览器非 owner 的实测。
 - 在隔离的 Windows DSH Web 临时环境中验证了 Claude、Codex、Agy 真实启动、首屏、清单当前行与关闭后的进程回收；真实 Claude 运行中，另一会话上下文可用只读观察看到它的实际 TUI，停止观察不退出原进程，也可导航回原会话并显示既有终端。观察区复用 xterm 的只读画面（`disableStdin`、不接 `onData`，隐藏辅助 textarea 不参与 Tab 顺序），页面不渲染终端输入控件。自动化的导航展开曾遇 CSS 动画暂停，持久化布局落定后核对了可见几何与同一进程。该临时加载不等同于已安装到用户 Desktop。
 
 ## 不在当前交付
