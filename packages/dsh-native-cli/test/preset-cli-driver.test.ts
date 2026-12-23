@@ -34,7 +34,7 @@ function setup({ phase = 'idle', running = false, rows = [] as Array<Record<stri
   const createNative = vi.fn((_id: string) => view)
   const revealNative = vi.fn((_id: string) => true)
   const onError = vi.fn()
-  const driver = createNativePresetDriver({ sessions: sessions as any, inventory: inventory as any, createNative, revealNative, onError })
+  const driver = createNativePresetDriver({ sessions: { list: sessions } as any, inventory: inventory as any, createNative, revealNative, onError })
   return { sessions, inventory, view, createNative, revealNative, onError, driver }
 }
 
