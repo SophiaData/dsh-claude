@@ -14497,7 +14497,7 @@ const mainWorkspaceCss = `
 }
 `;
 
-/** Read terminal-owner preset ids from DSH's official Session projection. */
+/** Read this terminal's package-specific trigger names from DSH's official Session projection. */
 const presetIds = new Map(presets.map((item) => [`native-cli-${item.id}`, item.id]));
 /** The official projection is authoritative; legacy summaries may carry the field directly. */
 function nativePresetOfSession(sessions, sessionId) {
