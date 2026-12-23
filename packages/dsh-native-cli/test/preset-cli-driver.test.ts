@@ -26,6 +26,7 @@ function setup({ phase = 'idle', running = false, rows = [] as Array<Record<stri
   const inventory = store({ rows, loaded: true, loading: false, error: null, revision: 1 })
   const view = {
     state: { phase, error: null as string | null } as { phase: string; error: string | null },
+    getSnapshot: () => view.state,
     refresh: vi.fn(async () => {}),
     launch: vi.fn(async (preset: string) => { view.state.phase = 'running'; view.launchedPreset = preset }),
     launchedPreset: '',
