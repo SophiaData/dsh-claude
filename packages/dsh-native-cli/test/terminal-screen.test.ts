@@ -38,7 +38,7 @@ function makeView() {
     },
     launch: vi.fn(), input: vi.fn(), resize: vi.fn(), close: vi.fn(), dispose: vi.fn(),
   }
-  const publish = async (patch: { append?: string; discard?: string; renderEpoch?: number; cols?: number; rows?: number }) => {
+  const publish = async (patch: { append?: string; discard?: string; renderEpoch?: number; cols?: number; rows?: number; inputPaused?: boolean }) => {
     const { append = '', discard = '', ...rest } = patch
     if (rest.renderEpoch !== undefined && rest.renderEpoch !== state.renderEpoch) { log = ''; base = 0 }
     if (discard) { log += discard; base = log.length }
@@ -52,7 +52,7 @@ function makeView() {
   return { view, publish, state: () => state }
 }
 
-async function mountScreen() {
+async function mountScreen(extraProps: Record<string, unknown> = {}) {
   host = document.createElement('div')
   document.body.appendChild(host)
   const root = createRoot(host)
@@ -65,7 +65,7 @@ async function mountScreen() {
   const render = async (sessionId: string, view: any) => {
     await act(async () => {
       root.render(React.createElement(React.StrictMode, null,
-        React.createElement(NativeCliDock, { sessionId, parentView: view, initialOpen: true })))
+        React.createElement(NativeCliDock, { sessionId, parentView: view, initialOpen: true, ...extraProps })))
     })
   }
   await render('s', first.view)
@@ -105,6 +105,33 @@ it('replays the journal across StrictMode, appends later revisions and follows o
   expect(output().querySelector('[data-native-cli-render-notice]')).toBeNull()
   await act(async () => root.unmount())
   expect(host.querySelector('.xterm')).toBeNull()
+})
+
+it('forwards keys typed in the bare native xterm surface to this Session and stops while input is paused', async () => {
+  const { view, publish, root } = await mountScreen({ nativeSurface: true })
+  await publish({ append: '\x1b[2J\x1b[H> ' })
+  expect(host!.querySelector('[data-native-cli-native-surface="true"]')).not.toBeNull()
+  expect(host!.querySelector('h1, header, footer, [data-native-cli-close], [data-native-cli-keymode], [data-native-cli-fit]')).toBeNull()
+  const helper = host!.querySelector('.xterm-helper-textarea') as HTMLTextAreaElement
+  expect(helper.tabIndex).toBe(0)
+  expect(document.activeElement).toBe(helper)
+  const send = (type: 'keydown' | 'keypress' | 'keyup', init: KeyboardEventInit & { which?: number }) =>
+    helper.dispatchEvent(new KeyboardEvent(type, { bubbles: true, cancelable: true, ...init }))
+  send('keydown', { key: 'a', code: 'KeyA', keyCode: 65, which: 65 })
+  send('keypress', { key: 'a', code: 'KeyA', keyCode: 97, charCode: 97, which: 97 })
+  send('keyup', { key: 'a', code: 'KeyA', keyCode: 65, which: 65 })
+  await vi.waitFor(() => expect(view.input).toHaveBeenLastCalledWith('a'))
+  send('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13 })
+  send('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13 })
+  await vi.waitFor(() => expect(view.input).toHaveBeenLastCalledWith('\r'))
+  const written = view.input.mock.calls.length
+  await publish({ inputPaused: true })
+  send('keydown', { key: 'b', code: 'KeyB', keyCode: 66, which: 66 })
+  send('keypress', { key: 'b', code: 'KeyB', keyCode: 98, charCode: 98, which: 98 })
+  send('keyup', { key: 'b', code: 'KeyB', keyCode: 66, which: 66 })
+  await tick(20)
+  expect(view.input).toHaveBeenCalledTimes(written)
+  await act(async () => root.unmount())
 })
 
 it('uses a new read-only screen when the Dock switches to another session with the same epoch and a lower revision', async () => {
