@@ -2,8 +2,8 @@
 import { createRequire } from 'node:module'
 import { NativeTerminalService } from './terminal-service.ts'
 import { trackedProcessIds, waitProcessesAbsent } from './session-lifecycle.ts'
-import { presets, resolveExecutable, type LaunchConfig, type PresetId } from './presets.ts'
-import { availablePreviewPresetIds, mountNativePresetRoster } from './native-host-presets.ts'
+import type { LaunchConfig } from './presets.ts'
+import { mountNativePresetRoster, resolvedPreviewPresetIds } from './native-host-presets.ts'
 
 type ServiceConfig = NonNullable<ConstructorParameters<typeof NativeTerminalService>[1]>
 
@@ -57,14 +57,7 @@ export async function apply(ctx: any, config: NativeDeploymentConfig = {}) {
   const { backend, releaseExited, ...limits } = config
   // Only offer a preview entry when its own CLI executable can be resolved.
   // An empty preset must never advertise an unavailable terminal capability.
-  const env = config.env ?? process.env
-  const cli = presets(config, env)
-  const resolved: Partial<Record<PresetId, string>> = {}
-  for (const id of ['claude', 'codex', 'agy'] as const) {
-    const executable = resolveExecutable(cli[id].command, env, process.platform)
-    if (executable !== undefined) resolved[id] = executable
-  }
-  const previewIds = availablePreviewPresetIds(resolved)
+  const previewIds = resolvedPreviewPresetIds(config)
   const graceMs = limits.graceMs ?? 1500
   ctx.plugin(NativeTerminalService, {
     ...limits, graceMs,

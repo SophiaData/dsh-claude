@@ -152,8 +152,20 @@ describe('main-canvas terminal', () => {
     await act(async () => root.unmount())
   })
 
-  it('replaces the terminal with a visible retry alert only while its transition failure is active', async () => {
-    const store = sessionStore('session-a')
+  it('shows only the current session and preset failure, preserves other sessions and retries explicitly', async () => {
+    const base = sessionStore().getSnapshot()
+    const choices = {
+      'a-claude': { 'session-a': 'native-cli-claude', 'session-b': 'native-cli-codex' },
+      'a-codex': { 'session-a': 'native-cli-codex', 'session-b': 'native-cli-codex' },
+      'b-codex': { 'session-a': 'native-cli-claude', 'session-b': 'native-cli-codex' },
+    }
+    const view = (mainId: string, presets: Record<string, string>) => ({
+      ...base,
+      byId: Object.fromEntries(Object.entries(base.byId).map(([id, row]: [string, any]) => [id, {
+        ...row, retainedBy: id === mainId ? { mainView: 1 } : {}, projectionValues: { agentPreset: presets[id] },
+      }])),
+    })
+    const store = observable(view('session-a', choices['a-claude']))
     const failures = createNativePresetFailures()
     const retryTransition = vi.fn()
     const createNative = vi.fn(() => idleView())
@@ -170,7 +182,7 @@ describe('main-canvas terminal', () => {
     expect(host.querySelector('[data-native-cli-transition-error]')).toBeNull()
     expect(host.querySelector('[data-native-cli-native-surface="true"]')).not.toBeNull()
     await act(async () => {
-      failures.report({ sessionId: 'session-a', preset: 'native-cli-claude', message: '原生 CLI 未能确认旧终端回收', detail: 'close confirmation failed' })
+      failures.report({ sessionId: 'session-a', preset: 'claude', message: '原生 CLI 未能确认旧终端回收', detail: 'close confirmation failed' })
       await tick(20)
     })
     const alert = host.querySelector('[role="alert"][data-native-cli-transition-error]')
@@ -184,13 +196,36 @@ describe('main-canvas terminal', () => {
       await tick(20)
     })
     expect(retryTransition).toHaveBeenCalledTimes(1)
-    // A failure belonging to another Session never covers this Session.
+    // Another selected preset on the same Session does not inherit the old error.
     await act(async () => {
-      failures.report({ sessionId: 'session-b', preset: 'claude', message: 'other session', detail: 'x' })
-      await tick(20)
+      store.set(view('session-a', choices['a-codex'])); await tick(20)
     })
     expect(host.querySelector('[data-native-cli-transition-error]')).toBeNull()
     expect(host.querySelector('[data-native-cli-native-surface="true"]')).not.toBeNull()
+    // Returning to the failed preset exposes its still-pending retry, and a
+    // failure in another Session does not overwrite the first one.
+    await act(async () => {
+      store.set(view('session-a', choices['a-claude']))
+      failures.report({ sessionId: 'session-b', preset: 'codex', message: 'Codex session failed', detail: 'other detail' })
+      await tick(20)
+    })
+    expect(host.querySelector('[data-native-cli-transition-error]')?.textContent).toContain('原生 CLI 未能确认旧终端回收')
+    expect(host.querySelector('[data-native-cli-transition-error]')?.textContent).not.toContain('Codex session failed')
+    await act(async () => {
+      store.set(view('session-b', choices['b-codex'])); await tick(20)
+    })
+    expect(host.querySelector('[data-native-cli-transition-error]')?.textContent).toContain('Codex session failed')
+    expect(failures.getSnapshot('session-a')?.detail).toBe('close confirmation failed')
+    await act(async () => {
+      store.set(view('session-a', choices['a-claude'])); await tick(20)
+    })
+    expect(host.querySelector('[data-native-cli-transition-error]')?.textContent).toContain('原生 CLI 未能确认旧终端回收')
+    await act(async () => {
+      failures.clear('session-a'); await tick(20)
+    })
+    expect(host.querySelector('[data-native-cli-transition-error]')).toBeNull()
+    expect(host.querySelector('[data-native-cli-native-surface="true"]')).not.toBeNull()
+    expect(failures.getSnapshot('session-b')?.detail).toBe('other detail')
     await act(async () => root.unmount())
   })
 

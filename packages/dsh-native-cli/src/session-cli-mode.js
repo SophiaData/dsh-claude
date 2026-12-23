@@ -59,8 +59,7 @@ export function createNativeCliVisibility({ sessions, inventory, layout, failure
     }
     if (!sessionId) return
     const preset = nativePresetOfSession(sessions.list.getSnapshot(), sessionId)
-    const lastFailure = failures?.getSnapshot()
-    const failure = lastFailure?.sessionId === sessionId ? lastFailure : null
+    const failure = failures?.getSnapshot(sessionId) ?? null
     if (!preset) {
       pending.delete(sessionId)
       const failedRelease = failure?.preset === null

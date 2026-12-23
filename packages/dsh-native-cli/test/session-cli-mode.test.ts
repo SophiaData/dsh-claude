@@ -268,6 +268,15 @@ describe('native CLI session visibility', () => {
     expect(view.panelInfo.getSnapshot().activePanelId).toBe(NATIVE_MAIN_PANEL_ID)
     failures.clear('session-new')
     expect(view.panelInfo.getSnapshot().activePanelId).toBeNull()
+    // Another preview or another Session cannot make this one appear failed.
+    failures.report({ sessionId: 'session-new', preset: 'codex', message: '别的预览失败', detail: 'x' })
+    expect(view.panelInfo.getSnapshot().activePanelId).toBeNull()
+    failures.report({ sessionId: 'session-other', preset: 'claude', message: '别的会话失败', detail: 'x' })
+    expect(view.panelInfo.getSnapshot().activePanelId).toBeNull()
+    expect(failures.getSnapshot('session-new')).toMatchObject({ preset: 'codex', detail: 'x' })
+    failures.clear('session-other')
+    expect(failures.getSnapshot('session-new')).toMatchObject({ preset: 'codex', detail: 'x' })
+    failures.clear('session-new')
     // A failed release while changing to a plain preset is also not hidden:
     // the unconfirmed runtime still belongs to this preview until handled.
     sessions.set(sessionList('session-new', ['session-new'], { 'session-new': 'standard' }))

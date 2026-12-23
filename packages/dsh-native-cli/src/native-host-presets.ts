@@ -1,3 +1,5 @@
+import { inheritedEnv, presets, resolveExecutable, type LaunchConfig } from './presets.ts'
+
 /**
  * Official registry entries for the experimental terminal preview.
  *
@@ -39,6 +41,18 @@ export function availablePreviewPresetIds(executables: Readonly<Record<string, s
     const executable = executables[definition.id.slice('native-cli-'.length)]
     return typeof executable === 'string' && executable.trim().length > 0
   }).map(definition => definition.id))
+}
+
+/** The roster and the launch path must resolve the same merged environment. */
+export function resolvedPreviewPresetIds(config: LaunchConfig, sourceEnv: NodeJS.ProcessEnv = process.env): Set<string> {
+  const env = inheritedEnv(sourceEnv, config.env)
+  const cli = presets(config, env)
+  const resolved: Partial<Record<'claude' | 'codex' | 'agy', string>> = {}
+  for (const id of ['claude', 'codex', 'agy'] as const) {
+    const executable = resolveExecutable(cli[id].command, env, process.platform)
+    if (executable !== undefined) resolved[id] = executable
+  }
+  return availablePreviewPresetIds(resolved)
 }
 
 /**

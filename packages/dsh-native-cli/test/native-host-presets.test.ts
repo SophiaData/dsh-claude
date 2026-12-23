@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
+import { chmodSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import {
-  NATIVE_TERMINAL_PRESETS, availablePreviewPresetIds, mountNativePresetRoster, registerNativeTerminalPresets, type NativePresetRegistrar,
+  NATIVE_TERMINAL_PRESETS, availablePreviewPresetIds, mountNativePresetRoster, registerNativeTerminalPresets,
+  resolvedPreviewPresetIds, type NativePresetRegistrar,
 } from '../src/native-host-presets.ts'
 import { nativePresetOfSession } from '../src/native-preset.js'
 
@@ -66,6 +70,26 @@ describe('official terminal preview preset registrations', () => {
     await disposeNone()
     expect(none.definitions).toEqual([])
     expect(none.released).toEqual([])
+  })
+
+  it('resolves PATH with the same inherited environment as a real launch', () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-native-roster-'))
+    try {
+      const bin = join(root, 'bin')
+      mkdirSync(bin)
+      const executable = join(bin, process.platform === 'win32' ? 'claude.cmd' : 'claude')
+      writeFileSync(executable, 'fixture executable; never executed by this test')
+      if (process.platform !== 'win32') chmodSync(executable, 0o755)
+      const sourceEnv = { PATH: bin }
+      // Overriding only an unrelated variable must not discard the inherited PATH.
+      expect([...resolvedPreviewPresetIds({ env: { UNRELATED_SETTING: '1' } }, sourceEnv)]).toEqual(['native-cli-claude'])
+      // An explicit PATH override still wins over the inherited one.
+      expect([...resolvedPreviewPresetIds({ env: { PATH: join(root, 'missing') } }, sourceEnv)]).toEqual([])
+      // An explicit configured path also uses the same launch configuration.
+      expect([...resolvedPreviewPresetIds({ claudePath: executable }, { PATH: '' })]).toEqual(['native-cli-claude'])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 
   it('rolls back a partial registration when a later official definition conflicts', async () => {

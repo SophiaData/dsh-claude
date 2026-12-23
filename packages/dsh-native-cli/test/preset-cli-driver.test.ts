@@ -252,14 +252,14 @@ describe('native CLI follows the official Session preset', () => {
     f.choose({ 's-a': 'claude' })
     await vi.waitFor(() => expect(f.onError).toHaveBeenCalledTimes(1))
     expect(f.onError.mock.calls[0]).toEqual(['原生 CLI 未能由此会话的预设启动', 'CLI unavailable'])
-    expect(f.driver.failures.getSnapshot()).toEqual({
+    expect(f.driver.failures.getSnapshot('s-a')).toEqual({
       sessionId: 's-a', preset: 'claude', message: '原生 CLI 未能由此会话的预设启动', detail: 'CLI unavailable',
     })
     await f.inventory.refresh(); f.driver.reconcile(); await tick()
     expect(f.transport.launch).toHaveBeenCalledTimes(1)
     expect(f.launches).toHaveLength(0)
     f.choose({ 's-a': 'standard' }); await tick()
-    expect(f.driver.failures.getSnapshot()).toBeNull()
+    expect(f.driver.failures.getSnapshot('s-a')).toBeNull()
     f.choose({ 's-a': 'claude' })
     await vi.waitFor(() => expect(f.rows.size).toBe(1))
     expect(f.transport.launch).toHaveBeenCalledTimes(2)
@@ -272,13 +272,13 @@ describe('native CLI follows the official Session preset', () => {
     await tick()
     f.transport.launch.mockRejectedValueOnce(new Error('CLI unavailable'))
     f.choose({ 's-a': 'claude' })
-    await vi.waitFor(() => expect(f.driver.failures.getSnapshot()).not.toBeNull())
+    await vi.waitFor(() => expect(f.driver.failures.getSnapshot('s-a')).not.toBeNull())
     f.driver.reconcile(); await f.inventory.refresh(); await tick()
     expect(f.transport.launch).toHaveBeenCalledTimes(1)
     f.driver.retry()
     await vi.waitFor(() => expect(f.launches).toHaveLength(1))
     expect(f.transport.launch).toHaveBeenCalledTimes(2)
-    expect(f.driver.failures.getSnapshot()).toBeNull()
+    expect(f.driver.failures.getSnapshot('s-a')).toBeNull()
     expect(f.revealNative).toHaveBeenCalledWith('s-a')
     f.driver.dispose()
   })
@@ -289,7 +289,7 @@ describe('native CLI follows the official Session preset', () => {
     f.failClose()
     f.choose({ 's-a': 'codex' })
     await vi.waitFor(() => expect(f.onError).toHaveBeenCalledTimes(1))
-    expect(f.driver.failures.getSnapshot()).toMatchObject({ sessionId: 's-a', preset: 'codex', message: '原生 CLI 未能确认旧终端回收' })
+    expect(f.driver.failures.getSnapshot('s-a')).toMatchObject({ sessionId: 's-a', preset: 'codex', message: '原生 CLI 未能确认旧终端回收' })
     expect(f.transport.launch.mock.calls.map(call => call[0].preset)).toEqual(['claude'])
     expect([...f.rows.values()][0].preset).toBe('claude')
     await f.inventory.refresh(); f.driver.reconcile(); await tick()
@@ -297,8 +297,145 @@ describe('native CLI follows the official Session preset', () => {
     f.failClose(false)
     f.driver.retry()
     await vi.waitFor(() => expect([...f.rows.values()][0]?.preset === 'codex').toBe(true))
-    expect(f.driver.failures.getSnapshot()).toBeNull()
+    expect(f.driver.failures.getSnapshot('s-a')).toBeNull()
     expect(f.launches).toEqual([{ sessionId: 's-a', preset: 'claude' }, { sessionId: 's-a', preset: 'codex' }])
+    f.driver.dispose()
+  })
+
+  it('keeps the update failure fenced when the Host still records the same-preset terminal', async () => {
+    const f = createFixture({ 's-a': 'standard' })
+    await tick()
+    const launch = f.transport.launch.getMockImplementation()!
+    f.transport.launch.mockImplementationOnce(async (request: any) => {
+      await launch(request)
+      throw new Error('launch acknowledgement lost')
+    })
+    f.choose({ 's-a': 'claude' })
+    await vi.waitFor(() => expect(f.driver.failures.getSnapshot('s-a')).not.toBeNull())
+    expect(f.rows.size).toBe(1)
+    expect(f.revealNative).not.toHaveBeenCalled()
+    // Session/inventory refreshes must not turn this failed attempt into a
+    // healthy presentation merely because a Host row exists.
+    f.choose({ 's-a': 'claude' })
+    await f.inventory.refresh()
+    f.driver.reconcile(); await tick(); await tick()
+    expect(f.driver.failures.getSnapshot('s-a')).toMatchObject({ preset: 'claude', detail: 'launch acknowledgement lost' })
+    expect(f.transport.launch).toHaveBeenCalledTimes(1)
+    expect(f.revealNative).not.toHaveBeenCalled()
+    // Explicit retry can adopt that proven owner without launching a duplicate.
+    f.driver.retry()
+    await vi.waitFor(() => expect(f.driver.failures.getSnapshot('s-a')).toBeNull())
+    await vi.waitFor(() => expect(f.revealNative).toHaveBeenCalledWith('s-a'))
+    expect(f.rows.size).toBe(1)
+    expect(f.transport.launch).toHaveBeenCalledTimes(1)
+    f.driver.dispose()
+  })
+
+  it('keeps failures separate when both Sessions fail and retries only the current one', async () => {
+    const f = createFixture({ 's-a': 'standard', 's-b': 'standard' })
+    await tick()
+    let launchesBefore = f.transport.launch.mock.calls.length
+    f.transport.launch.mockRejectedValueOnce(new Error('Claude unavailable'))
+    f.choose({ 's-a': 'claude', 's-b': 'standard' })
+    await vi.waitFor(() => expect(f.driver.failures.getSnapshot('s-a')?.detail).toBe('Claude unavailable'))
+    f.choose({ 's-a': 'claude', 's-b': 'standard' }, 's-b')
+    await tick()
+    f.transport.launch.mockRejectedValueOnce(new Error('Codex unavailable'))
+    f.choose({ 's-a': 'claude', 's-b': 'codex' }, 's-b')
+    await vi.waitFor(() => expect(f.driver.failures.getSnapshot('s-b')?.detail).toBe('Codex unavailable'))
+    expect(f.driver.failures.getSnapshot('s-a')).toMatchObject({ sessionId: 's-a', preset: 'claude', detail: 'Claude unavailable' })
+    expect(f.driver.failures.getSnapshot('s-b')).toMatchObject({ sessionId: 's-b', preset: 'codex', detail: 'Codex unavailable' })
+    f.choose({ 's-a': 'claude', 's-b': 'codex' }, 's-a')
+    await tick(); await f.inventory.refresh(); await tick()
+    expect(f.transport.launch).toHaveBeenCalledTimes(launchesBefore + 2)
+    expect(f.driver.failures.getSnapshot('s-a')?.detail).toBe('Claude unavailable')
+    f.driver.retry()
+    await vi.waitFor(() => expect(f.driver.failures.getSnapshot('s-a')).toBeNull())
+    expect(f.driver.failures.getSnapshot('s-b')?.detail).toBe('Codex unavailable')
+    expect(f.transport.launch.mock.calls.slice(launchesBefore).map(call => call[0].sessionId)).toEqual(['s-a', 's-b', 's-a'])
+    f.driver.dispose()
+  })
+
+  it('fences and reports a createNative failure before any attempt record exists', async () => {
+    const f = createFixture({ 's-a': 'standard' })
+    await tick()
+    f.createNative.mockImplementationOnce(() => { throw new Error('create seam failed') })
+    f.choose({ 's-a': 'claude' })
+    await vi.waitFor(() => expect(f.driver.failures.getSnapshot('s-a')?.detail).toBe('create seam failed'))
+    const calls = f.createNative.mock.calls.length
+    await f.inventory.refresh(); f.driver.reconcile(); await tick()
+    expect(f.createNative).toHaveBeenCalledTimes(calls)
+    expect(f.transport.launch).not.toHaveBeenCalled()
+    f.driver.retry()
+    await vi.waitFor(() => expect(f.launches).toHaveLength(1))
+    expect(f.driver.failures.getSnapshot('s-a')).toBeNull()
+    f.driver.dispose()
+  })
+
+  it('fences and reports a view.refresh failure and retries only on request', async () => {
+    const f = createFixture({ 's-a': 'standard' })
+    await tick()
+    const base = f.createNative.getMockImplementation()!
+    f.createNative.mockImplementationOnce((id: string) => {
+      const view = base(id)
+      return { ...view, refresh: vi.fn(async () => { throw new Error('refresh seam failed') }) }
+    })
+    f.choose({ 's-a': 'claude' })
+    await vi.waitFor(() => expect(f.driver.failures.getSnapshot('s-a')?.detail).toBe('refresh seam failed'))
+    const calls = f.createNative.mock.calls.length
+    await f.inventory.refresh(); f.driver.reconcile(); await tick()
+    expect(f.createNative).toHaveBeenCalledTimes(calls)
+    expect(f.transport.launch).not.toHaveBeenCalled()
+    f.driver.retry()
+    await vi.waitFor(() => expect(f.launches).toHaveLength(1))
+    expect(f.driver.failures.getSnapshot('s-a')).toBeNull()
+    f.driver.dispose()
+  })
+
+  it('fences a close seam exception during replacement and retries the full confirmed sequence', async () => {
+    const f = createFixture()
+    await vi.waitFor(() => expect(f.rows.size).toBe(1))
+    const base = f.createNative.getMockImplementation()!
+    f.createNative.mockImplementationOnce((id: string) => {
+      const view = base(id)
+      return { ...view, close: vi.fn(async () => { throw new Error('close seam failed') }) }
+    })
+    f.choose({ 's-a': 'codex' })
+    await vi.waitFor(() => expect(f.driver.failures.getSnapshot('s-a')).toMatchObject({ preset: 'codex', detail: 'close seam failed' }))
+    expect([...f.rows.values()][0].preset).toBe('claude')
+    expect(f.transport.close).not.toHaveBeenCalled()
+    const calls = f.createNative.mock.calls.length
+    await f.inventory.refresh(); f.driver.reconcile(); await tick()
+    expect(f.createNative).toHaveBeenCalledTimes(calls)
+    expect(f.transport.launch.mock.calls.map(call => call[0].preset)).toEqual(['claude'])
+    f.driver.retry()
+    await vi.waitFor(() => expect([...f.rows.values()][0]?.preset === 'codex').toBe(true))
+    expect(f.transport.close).toHaveBeenCalledTimes(1)
+    expect(f.launches).toEqual([{ sessionId: 's-a', preset: 'claude' }, { sessionId: 's-a', preset: 'codex' }])
+    expect(f.driver.failures.getSnapshot('s-a')).toBeNull()
+    f.driver.dispose()
+  })
+
+  it('keeps a failed plain-preset release visible until an explicit successful retry', async () => {
+    const f = createFixture()
+    await vi.waitFor(() => expect(f.rows.size).toBe(1))
+    const base = f.createNative.getMockImplementation()!
+    f.createNative.mockImplementationOnce((id: string) => {
+      const view = base(id)
+      return { ...view, close: vi.fn(async () => { throw new Error('release seam failed') }) }
+    })
+    f.choose({ 's-a': 'standard' })
+    await vi.waitFor(() => expect(f.driver.failures.getSnapshot('s-a')).toMatchObject({ preset: null, detail: 'release seam failed' }))
+    expect([...f.rows.values()][0].preset).toBe('claude')
+    const calls = f.createNative.mock.calls.length
+    await f.inventory.refresh(); f.driver.reconcile(); await tick()
+    expect(f.createNative).toHaveBeenCalledTimes(calls)
+    expect(f.transport.close).not.toHaveBeenCalled()
+    f.driver.retry()
+    await vi.waitFor(() => expect(f.rows.size).toBe(0))
+    expect(f.driver.failures.getSnapshot('s-a')).toBeNull()
+    expect(f.launches).toEqual([{ sessionId: 's-a', preset: 'claude' }])
+    expect(f.revealNative).toHaveBeenCalledTimes(1)
     f.driver.dispose()
   })
 

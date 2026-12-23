@@ -3,6 +3,7 @@ import React from 'react'
 import { NativeCliDock } from './panel.js'
 import { mainWorkspaceCss } from './main-workspace-style.js'
 import { NATIVE_MAIN_PANEL_ID, mainViewSessionId } from './session-cli-mode.js'
+import { nativePresetOfSession } from './native-preset.js'
 
 const h = React.createElement
 export { NATIVE_MAIN_PANEL_ID }
@@ -33,8 +34,8 @@ export function NativeMainWorkspace({ useSessions, createNative, inventory, fail
   const failure = React.useSyncExternalStore(
     listener => failures ? failures.subscribe(listener) : () => {},
     () => {
-      const current = failures?.getSnapshot()
-      return current && current.sessionId === sessionId ? current : null
+      const current = failures?.getSnapshot(sessionId)
+      return current && current.preset === nativePresetOfSession(sessions, sessionId) ? current : null
     },
   )
   if (!sessionId) return null

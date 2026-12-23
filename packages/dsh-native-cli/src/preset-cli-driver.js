@@ -6,14 +6,15 @@ export { nativePresetOfSession } from './native-preset.js'
 
 const messageOf = error => error instanceof Error ? error.message : String(error)
 const acceptedPhases = new Set(['running', 'starting', 'unknown'])
+const presentablePhases = new Set([...acceptedPhases, 'exited', 'closed'])
 
 /** Small observable for a failed transition that still needs user attention. */
 export function createNativePresetFailures() {
-  let snapshot = null
+  const entries = new Map()
   const listeners = new Set()
   const emit = () => { for (const listener of [...listeners]) listener() }
   return {
-    getSnapshot: () => snapshot,
+    getSnapshot: sessionId => entries.get(sessionId) ?? null,
     subscribe(listener) {
       if (typeof listener !== 'function') return () => {}
       listeners.add(listener)
@@ -22,14 +23,19 @@ export function createNativePresetFailures() {
     report(failure) {
       const next = { sessionId: failure.sessionId, preset: failure.preset ?? null,
         message: String(failure.message), detail: String(failure.detail ?? '') }
-      if (snapshot && snapshot.sessionId === next.sessionId && snapshot.preset === next.preset
-        && snapshot.message === next.message && snapshot.detail === next.detail) return
-      snapshot = next
+      const previous = entries.get(next.sessionId)
+      if (previous && previous.preset === next.preset
+        && previous.message === next.message && previous.detail === next.detail) return
+      entries.set(next.sessionId, next)
       emit()
     },
     clear(sessionId) {
-      if (snapshot === null || (sessionId !== undefined && snapshot.sessionId !== sessionId)) return
-      snapshot = null
+      if (sessionId === undefined) {
+        if (entries.size === 0) return
+        entries.clear()
+      } else {
+        if (!entries.delete(sessionId)) return
+      }
       emit()
     },
   }
@@ -94,6 +100,7 @@ export function createNativePresetDriver({ sessions, inventory, createNative, re
     const target = current()
     if (!target?.sessionId) return
     const { sessionId, preset } = target
+    if (attempts.get(sessionId)?.preset === preset && attempts.get(sessionId)?.status === 'failed') return
     let view
     try {
       view = createNative(sessionId)
@@ -111,6 +118,13 @@ export function createNativePresetDriver({ sessions, inventory, createNative, re
 
       if (observed !== null) {
         if (preset !== null && observed === preset) {
+          if (state?.error || !presentablePhases.has(state?.phase)) {
+            attempts.set(sessionId, { preset, status: 'failed' })
+            const detail = state?.error || `终端处于不可预览状态 (${String(state?.phase)})`
+            onError('原生 CLI 未能由此会话的预设进入可交互状态', detail)
+            fail(sessionId, preset, '原生 CLI 未能由此会话的预设进入可交互状态', detail)
+            return
+          }
           // Host has the selected real preset. A terminal that exited under
           // that same still-selected preset stays visible; it is never looped.
           const alreadyPresented = previous?.preset === preset && previous.status === 'launched'
@@ -171,9 +185,10 @@ export function createNativePresetDriver({ sessions, inventory, createNative, re
       revealNative(sessionId)
       failures.clear(sessionId)
     } catch (error) {
-      const record = attempts.get(sessionId)
-      if (record?.status === 'launching') record.status = 'failed'
-      if (!disposed && stillWanted(sessionId, preset)) {
+      const releasing = preset === null && attempts.has(sessionId)
+      const relevant = !disposed && stillCurrent(sessionId, preset) && (stillWanted(sessionId, preset) || releasing)
+      if (relevant) {
+        attempts.set(sessionId, { preset, status: 'failed' })
         onError('原生 CLI 未能由此会话的预设同步', messageOf(error))
         failures.report({ sessionId, preset, message: '原生 CLI 未能由此会话的预设同步', detail: messageOf(error) })
       }
@@ -209,9 +224,12 @@ export function createNativePresetDriver({ sessions, inventory, createNative, re
     failures,
     retry() {
       if (disposed) return chain
-      const failed = failures.getSnapshot()
-      if (!failed || !stillCurrent(failed.sessionId, failed.preset)) return chain
-      attempts.delete(failed.sessionId)
+      const target = current()
+      if (!target?.sessionId) return chain
+      const failed = failures.getSnapshot(target.sessionId)
+      if (!failed || failed.preset !== target.preset || !stillCurrent(target.sessionId, target.preset)) return chain
+      if (target.preset !== null && !stillWanted(target.sessionId, target.preset)) return chain
+      attempts.delete(target.sessionId)
       return reconcile()
     },
     dispose() {
