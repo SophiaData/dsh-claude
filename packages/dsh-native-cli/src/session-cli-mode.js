@@ -19,12 +19,15 @@ const hasTerminal = (inventory, sessionId, preset) =>
  * A CLI launched from the New Session choice stays visible for that exact
  * session until its Host terminal is gone; other panels are never displaced.
  */
-export function createNativeCliVisibility({ sessions, inventory, layout }) {
+export function createNativeCliVisibility({ sessions, inventory, layout, failures }) {
   if (typeof sessions?.list?.getSnapshot !== 'function' || typeof sessions.list.subscribe !== 'function'
     || typeof inventory?.getSnapshot !== 'function' || typeof inventory.subscribe !== 'function'
     || typeof inventory.refresh !== 'function' || typeof layout?.panelInfo?.getSnapshot !== 'function'
     || typeof layout.panelInfo.subscribe !== 'function' || typeof layout.selectPanel !== 'function') {
     throw new TypeError('原生 CLI 会话界面缺少公开的会话、终端清单或布局服务')
+  }
+  if (failures !== undefined && (typeof failures?.getSnapshot !== 'function' || typeof failures?.subscribe !== 'function')) {
+    throw new TypeError('原生 CLI 失败状态缺少公开的读取或订阅接口')
   }
   // Optimistic ownership bridges the Host launch response and the next
   // successful inventory read. It never asserts ownership for another session.
@@ -56,22 +59,27 @@ export function createNativeCliVisibility({ sessions, inventory, layout }) {
     }
     if (!sessionId) return
     const preset = nativePresetOfSession(sessions.list.getSnapshot(), sessionId)
+    const lastFailure = failures?.getSnapshot()
+    const failure = lastFailure?.sessionId === sessionId ? lastFailure : null
     if (!preset) {
       pending.delete(sessionId)
-      if (panel === NATIVE_MAIN_PANEL_ID) choosePanel(null, '原生 CLI 未能返回会话界面')
+      const failedRelease = failure?.preset === null
+      if (panel === NATIVE_MAIN_PANEL_ID && !failedRelease) choosePanel(null, '原生 CLI 未能返回会话界面')
+      else if (panel === null && failedRelease) choosePanel(NATIVE_MAIN_PANEL_ID, '原生 CLI 未能返回会话界面')
       if (switched) refresh()
       return
     }
     if (pending.has(sessionId) && pending.get(sessionId)?.preset !== preset) pending.delete(sessionId)
     const snapshot = inventory.getSnapshot()
     const ownsCli = hasTerminal(snapshot, sessionId, preset) || pending.get(sessionId)?.preset === preset
+    const failedTransition = failure?.preset === preset
     // On a real session switch, stale or failing inventory cannot make the
     // previous session's native panel own the new (possibly plain) session.
     // The same-session initial mount waits for the first successful read so a
     // live terminal is not hidden just because that read has not settled yet.
-    if (panel === NATIVE_MAIN_PANEL_ID && !ownsCli) {
+    if (panel === NATIVE_MAIN_PANEL_ID && !ownsCli && !failedTransition) {
       if (switched || settledInventory()) choosePanel(null, '原生 CLI 未能返回会话界面')
-    } else if (panel === null && ownsCli) {
+    } else if (panel === null && (ownsCli || failedTransition)) {
       choosePanel(NATIVE_MAIN_PANEL_ID, '原生 CLI 未能打开此会话的终端')
     }
     // A terminal may have been launched from another DSH view. Refresh the
@@ -93,6 +101,7 @@ export function createNativeCliVisibility({ sessions, inventory, layout }) {
   const offInventory = inventory.subscribe(onChange)
   const offSessions = sessions.list.subscribe(reconcile)
   const offLayout = layout.panelInfo.subscribe(reconcile)
+  const offFailures = failures?.subscribe(reconcile) ?? (() => {})
 
   const refresh = () => {
     if (disposed) return
@@ -125,6 +134,7 @@ export function createNativeCliVisibility({ sessions, inventory, layout }) {
       offLayout()
       offSessions()
       offInventory()
+      offFailures()
     },
   }
 }

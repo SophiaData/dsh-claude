@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { NativeMainWorkspace, NATIVE_MAIN_PANEL_ID } from '../src/main-workspace.js'
 import { apply as applyPanel } from '../src/panel-mount.js'
 import { mainWorkspaceCss } from '../src/main-workspace-style.js'
+import { createNativePresetFailures } from '../src/preset-cli-driver.js'
 
 const tick = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms))
 let host: HTMLDivElement | undefined
@@ -148,6 +149,48 @@ describe('main-canvas terminal', () => {
     })
     expect(host.innerHTML).toBe('')
     expect(createNative).not.toHaveBeenCalled()
+    await act(async () => root.unmount())
+  })
+
+  it('replaces the terminal with a visible retry alert only while its transition failure is active', async () => {
+    const store = sessionStore('session-a')
+    const failures = createNativePresetFailures()
+    const retryTransition = vi.fn()
+    const createNative = vi.fn(() => idleView())
+    host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    await act(async () => {
+      root.render(React.createElement(NativeMainWorkspace, {
+        useSessions: useStore(store), createNative, failures, retryTransition,
+      }))
+      await tick(25)
+    })
+    expect(host.querySelector('[data-native-cli-transition-error]')).toBeNull()
+    expect(host.querySelector('[data-native-cli-native-surface="true"]')).not.toBeNull()
+    await act(async () => {
+      failures.report({ sessionId: 'session-a', preset: 'native-cli-claude', message: '原生 CLI 未能确认旧终端回收', detail: 'close confirmation failed' })
+      await tick(20)
+    })
+    const alert = host.querySelector('[role="alert"][data-native-cli-transition-error]')
+    expect(alert?.textContent).toContain('原生 CLI 未能确认旧终端回收')
+    expect(alert?.textContent).toContain('close confirmation failed')
+    expect(alert?.textContent).toContain('旧终端不会被新进程覆盖')
+    expect(host.querySelector('[data-native-cli-native-surface]')).toBeNull()
+    expect(host.querySelector('[data-native-cli-retry-transition]')).not.toBeNull()
+    await act(async () => {
+      (host!.querySelector('[data-native-cli-retry-transition]') as HTMLButtonElement).click()
+      await tick(20)
+    })
+    expect(retryTransition).toHaveBeenCalledTimes(1)
+    // A failure belonging to another Session never covers this Session.
+    await act(async () => {
+      failures.report({ sessionId: 'session-b', preset: 'claude', message: 'other session', detail: 'x' })
+      await tick(20)
+    })
+    expect(host.querySelector('[data-native-cli-transition-error]')).toBeNull()
+    expect(host.querySelector('[data-native-cli-native-surface="true"]')).not.toBeNull()
     await act(async () => root.unmount())
   })
 

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createNativeCliVisibility, mainViewSessionId, NATIVE_MAIN_PANEL_ID } from '../src/session-cli-mode.js'
+import { createNativePresetFailures } from '../src/preset-cli-driver.js'
 
 function observable<T>(value: T) {
   const listeners = new Set<() => void>()
@@ -250,6 +251,29 @@ describe('native CLI session visibility', () => {
     // Even a stale terminal row with the same CLI name cannot assert ownership
     // when the official preset does not use this package's specific name.
     terminals.set({ ...terminals.getSnapshot(), revision: 2, rows: [row('session-new', 'claude')] })
+    expect(view.panelInfo.getSnapshot().activePanelId).toBeNull()
+    visibility.dispose()
+  })
+
+  it('keeps a failed native transition visible, including failed release when returning to Conversation, until cleared', () => {
+    const sessions = observable(sessionList('session-new', ['session-new']))
+    const terminals = inventory()
+    const view = layout()
+    const failures = createNativePresetFailures()
+    const visibility = createNativeCliVisibility({ sessions: { list: sessions }, inventory: terminals, layout: view, failures })
+    expect(view.panelInfo.getSnapshot().activePanelId).toBeNull()
+    // A failed launch on the still-selected native preview remains visible so
+    // the failure and retry affordance cannot be hidden behind Conversation.
+    failures.report({ sessionId: 'session-new', preset: 'claude', message: '启动失败', detail: 'missing' })
+    expect(view.panelInfo.getSnapshot().activePanelId).toBe(NATIVE_MAIN_PANEL_ID)
+    failures.clear('session-new')
+    expect(view.panelInfo.getSnapshot().activePanelId).toBeNull()
+    // A failed release while changing to a plain preset is also not hidden:
+    // the unconfirmed runtime still belongs to this preview until handled.
+    sessions.set(sessionList('session-new', ['session-new']))
+    failures.report({ sessionId: 'session-new', preset: null, message: '旧终端回收未确认', detail: 'busy' })
+    expect(view.panelInfo.getSnapshot().activePanelId).toBe(NATIVE_MAIN_PANEL_ID)
+    failures.clear('session-new')
     expect(view.panelInfo.getSnapshot().activePanelId).toBeNull()
     visibility.dispose()
   })

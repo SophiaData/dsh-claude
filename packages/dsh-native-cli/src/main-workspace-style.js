@@ -60,4 +60,18 @@ export const mainWorkspaceCss = `
   font: 12px/1.5 Consolas, "Cascadia Mono", monospace;
   white-space: normal;
 }
+.dsh-nm [data-native-cli-transition-error] {
+  margin: auto;
+  padding: 20px 24px;
+  max-width: 560px;
+  color: #ffd6d1;
+  font: 14px/1.65 system-ui, sans-serif;
+}
+.dsh-nm [data-native-cli-transition-error] strong { font-size: 16px; }
+.dsh-nm [data-native-cli-transition-error] p { margin: 8px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.dsh-nm [data-native-cli-retry-transition] {
+  margin-top: 6px;
+  padding: 6px 14px;
+  cursor: pointer;
+}
 `

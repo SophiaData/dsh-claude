@@ -5,7 +5,7 @@ import { NativeMainWorkspace } from './main-workspace.js'
 import { nativeClientContribution, nativePanelTransport } from './client-remote.js'
 import { nativeInventoryState } from './inventory-core.js'
 import { NATIVE_MAIN_PANEL_ID, createNativeCliVisibility } from './session-cli-mode.js'
-import { createNativePresetDriver } from './preset-cli-driver.js'
+import { createNativePresetDriver, createNativePresetFailures } from './preset-cli-driver.js'
 
 // Injected by the official Client Cordis composition. browser-entry.js only
 // defines the loopback transport for an authenticated disposable preview.
@@ -84,6 +84,7 @@ export async function apply(ctx) {
     } })
   }
   let stopMount
+  let presetDriver
   try {
     // $mount is async and resolves to the exact disposer for this mount.
     // Do not register controls until the namespace and its transport exist.
@@ -93,6 +94,7 @@ export async function apply(ctx) {
     transport = nativePanelTransport(service)
     const inventory = nativeInventoryState({ list: request => transport.list(request) })
     disposers.push(ctx.effect(() => () => inventory.dispose(), 'native-cli: release inventory'))
+    const failures = createNativePresetFailures()
     let visibility
     const revealNativeSession = sessionId => visibility ? visibility.admit(sessionId) : false
     // Only the session's own content is contributed. Selection belongs to
@@ -103,12 +105,14 @@ export async function apply(ctx) {
       useSessions: props.useSessions,
       createNative,
       inventory,
+      failures,
+      retryTransition: () => { presetDriver?.retry() },
     }))))
     const sessions = ctx.sessions ?? ctx.get?.('sessions')
     const layout = ctx.get('layout')
-    visibility = createNativeCliVisibility({ sessions, inventory, layout })
+    visibility = createNativeCliVisibility({ sessions, inventory, layout, failures })
     disposers.push(ctx.effect(() => () => visibility.dispose(), 'native-cli: follow the owning session'))
-    const presetDriver = createNativePresetDriver({ sessions, inventory, createNative, revealNative: revealNativeSession })
+    presetDriver = createNativePresetDriver({ sessions, inventory, createNative, revealNative: revealNativeSession, failures })
     disposers.push(ctx.effect(() => () => presetDriver.dispose(), 'native-cli: follow the official preset'))
     // Unmount detaches observations and revokes this mount's leases. Do not
     // detach the shared state controller while another panel still owns it.

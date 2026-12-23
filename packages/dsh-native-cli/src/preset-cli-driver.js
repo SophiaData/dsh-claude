@@ -7,13 +7,42 @@ export { nativePresetOfSession } from './native-preset.js'
 const messageOf = error => error instanceof Error ? error.message : String(error)
 const acceptedPhases = new Set(['running', 'starting', 'unknown'])
 
+/** Small observable for a failed transition that still needs user attention. */
+export function createNativePresetFailures() {
+  let snapshot = null
+  const listeners = new Set()
+  const emit = () => { for (const listener of [...listeners]) listener() }
+  return {
+    getSnapshot: () => snapshot,
+    subscribe(listener) {
+      if (typeof listener !== 'function') return () => {}
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    report(failure) {
+      const next = { sessionId: failure.sessionId, preset: failure.preset ?? null,
+        message: String(failure.message), detail: String(failure.detail ?? '') }
+      if (snapshot && snapshot.sessionId === next.sessionId && snapshot.preset === next.preset
+        && snapshot.message === next.message && snapshot.detail === next.detail) return
+      snapshot = next
+      emit()
+    },
+    clear(sessionId) {
+      if (snapshot === null || (sessionId !== undefined && snapshot.sessionId !== sessionId)) return
+      snapshot = null
+      emit()
+    },
+  }
+}
+
 /**
  * All operations for the current mainView are serialized. Changing the official
  * preset or leaving the Session while a launch is in flight never launches a
  * second PTY against the same source. A completed launch that is no longer
  * wanted is explicitly closed and its Host release confirmed before continuing.
  */
-export function createNativePresetDriver({ sessions, inventory, createNative, revealNative, onError = console.error }) {
+export function createNativePresetDriver({ sessions, inventory, createNative, revealNative, onError = console.error,
+  failures = createNativePresetFailures() }) {
   if (typeof sessions?.list?.getSnapshot !== 'function' || typeof sessions.list.subscribe !== 'function'
     || typeof inventory?.getSnapshot !== 'function' || typeof inventory.subscribe !== 'function'
     || typeof inventory.refresh !== 'function'
@@ -26,6 +55,9 @@ export function createNativePresetDriver({ sessions, inventory, createNative, re
   let again = false
   let chain = Promise.resolve()
   let actionView
+  const fail = (sessionId, preset, message, detail) => {
+    if (!disposed && stillCurrent(sessionId, preset)) failures.report({ sessionId, preset, message, detail })
+  }
 
   const current = () => {
     const snapshot = sessions.list.getSnapshot()
@@ -83,6 +115,7 @@ export function createNativePresetDriver({ sessions, inventory, createNative, re
           // that same still-selected preset stays visible; it is never looped.
           const alreadyPresented = previous?.preset === preset && previous.status === 'launched'
           attempts.set(sessionId, { preset, status: 'launched' })
+          failures.clear(sessionId)
           if (!alreadyPresented && stillCurrent(sessionId, preset)) revealNative(sessionId)
           return
         }
@@ -92,10 +125,14 @@ export function createNativePresetDriver({ sessions, inventory, createNative, re
         const closed = await closeAndConfirm(view)
         if (!closed.ok) {
           attempts.set(sessionId, { preset, status: 'failed' })
-          if (stillWanted(sessionId, preset) || (!disposed && preset === null)) onError('原生 CLI 未能确认旧终端回收', closed.error)
+          if (stillWanted(sessionId, preset) || (!disposed && preset === null)) {
+            onError('原生 CLI 未能确认旧终端回收', closed.error)
+            fail(sessionId, preset, '原生 CLI 未能确认旧终端回收', closed.error)
+          }
           return
         }
         attempts.delete(sessionId)
+        failures.clear(sessionId)
         await refreshInventory()
         if (!disposed) again = true
         return
@@ -103,6 +140,7 @@ export function createNativePresetDriver({ sessions, inventory, createNative, re
 
       if (preset === null) {
         attempts.delete(sessionId)
+        failures.clear(sessionId)
         return
       }
       if (previous?.preset === preset) return
@@ -126,14 +164,19 @@ export function createNativePresetDriver({ sessions, inventory, createNative, re
       if (state?.error || state?.preset !== preset || !acceptedPhases.has(state?.phase)) {
         record.status = 'failed'
         onError('原生 CLI 未能由此会话的预设启动', state?.error || '终端未以所选预设进入可交互状态')
+        fail(sessionId, preset, '原生 CLI 未能由此会话的预设启动', state?.error || '终端未以所选预设进入可交互状态')
         return
       }
       record.status = 'launched'
       revealNative(sessionId)
+      failures.clear(sessionId)
     } catch (error) {
       const record = attempts.get(sessionId)
       if (record?.status === 'launching') record.status = 'failed'
-      if (!disposed && stillWanted(sessionId, preset)) onError('原生 CLI 未能由此会话的预设同步', messageOf(error))
+      if (!disposed && stillWanted(sessionId, preset)) {
+        onError('原生 CLI 未能由此会话的预设同步', messageOf(error))
+        failures.report({ sessionId, preset, message: '原生 CLI 未能由此会话的预设同步', detail: messageOf(error) })
+      }
     } finally {
       if (actionView === view) actionView = undefined
       try { view?.dispose() } catch { /* Host owns the process; this lease is detached */ }
@@ -163,12 +206,20 @@ export function createNativePresetDriver({ sessions, inventory, createNative, re
   void reconcile()
   return {
     reconcile,
+    retry() {
+      if (disposed) return chain
+      const failed = failures.getSnapshot()
+      if (!failed || !stillCurrent(failed.sessionId, failed.preset)) return chain
+      attempts.delete(failed.sessionId)
+      return reconcile()
+    },
     dispose() {
       if (disposed) return
       disposed = true
       offSessions()
       offInventory()
       attempts.clear()
+      failures.clear()
       // If a launch RPC is still in flight, releasing the lease tells the real
       // state controller to close the Host's newly created terminal on reply.
       try { actionView?.dispose() } catch { /* the pending launch owns its cleanup */ }
