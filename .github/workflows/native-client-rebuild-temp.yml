@@ -28,7 +28,7 @@ jobs:
           pnpm exec vitest run test/native-host-presets.test.ts --reporter=verbose
           pnpm exec vitest run test/preset-cli-driver.test.ts --reporter=verbose
           pnpm exec vitest run test/session-cli-mode.test.ts --reporter=verbose
-      - name: Build both generated bundles and parse them with Node
+      - name: Build both bundles with decorator lowering and verify syntax
         working-directory: packages/dsh-native-cli
         shell: bash
         run: |
