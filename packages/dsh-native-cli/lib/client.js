@@ -14497,13 +14497,13 @@ const mainWorkspaceCss = `
 }
 `;
 
-/** Read native-CLI preset ids from DSH's official Session projection. */
-const nativeIds = new Set(presets.map((item) => item.id));
+/** Read terminal-owner preset ids from DSH's official Session projection. */
+const presetIds = new Map(presets.map((item) => [`native-cli-${item.id}`, item.id]));
 /** The official projection is authoritative; legacy summaries may carry the field directly. */
 function nativePresetOfSession(sessions, sessionId) {
 	const row = sessions?.byId?.[sessionId];
 	const id = row?.projectionValues?.agentPreset ?? row?.agentPreset;
-	return typeof id === "string" && nativeIds.has(id) ? id : null;
+	return typeof id === "string" ? presetIds.get(id) ?? null : null;
 }
 
 /** Session-owned presentation for native CLIs. No user-facing session selector. */
