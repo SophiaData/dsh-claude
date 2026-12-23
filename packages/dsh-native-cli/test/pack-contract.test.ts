@@ -56,8 +56,16 @@ describe('native package allowlist contract', () => {
       '{"exports":{"./client":"./lib/client.js","./client":"./lib/rogue.js"}}',
       '{"exports":{"./client":"./lib/client.js","./cl\\u0069ent":"./lib/rogue.js"}}',
       '{"exports":{"./client":"./lib/client.js",".\\u002fclient":"./lib/rogue.js"}}',
-    ]) expect(() => parseManifestJson(raw)).toThrow(/Duplicate JSON object key at /)
+    ]) expect(() => parseManifestJson(raw)).toThrow(/Duplicate JSON object key: /)
     expect(() => parseManifestJson('[]')).toThrow('package manifest must be a JSON object')
     expect(() => parseManifestJson('{"main":}')).toThrow(SyntaxError)
+  })
+
+  it('accepts deeply nested unique-key metadata and still finds a deep escaped duplicate', () => {
+    const depth = 20_000
+    const unique = `{"meta":${'['.repeat(depth)}0${']'.repeat(depth)}}`
+    expect(() => parseManifestJson(unique)).not.toThrow()
+    const duplicate = `{"meta":${'{"k":'.repeat(depth)}{"x":1,"\\u0078":2}${'}'.repeat(depth)}}`
+    expect(() => parseManifestJson(duplicate)).toThrow(/Duplicate JSON object key: "x"/)
   })
 })

@@ -10,11 +10,13 @@ export const EXPECTED_EXPORTS = Object.freeze({
 export const RUNTIME_BUNDLES = Object.freeze(['lib/index.mjs', 'lib/client.js'])
 
 /**
- * Validate raw JSON and reject object keys that decode to the same property.
- * JSON.parse silently keeps only the last duplicate; package-config readers can
- * observe raw keys instead, so a decoded manifest alone is not a safe allowlist.
+ * Scan raw JSON with an explicit stack to reject object keys that decode to
+ * the same property before JSON.parse can silently keep only the last one.
+ * Package-config readers can observe raw keys, so a decoded manifest alone is
+ * not a safe allowlist. Scalar syntax is validated by parseManifestJson's
+ * JSON.parse after this duplicate-key scan.
  */
-export function assertUniqueJsonKeys(source) {
+function assertUniqueJsonKeys(source) {
   if (typeof source !== 'string') throw new TypeError('JSON source must be a string')
   const whitespace = character => character === ' ' || character === '\t' || character === '\n' || character === '\r'
   const skipWhitespace = index => {
@@ -36,61 +38,104 @@ export function assertUniqueJsonKeys(source) {
     }
     throw new SyntaxError(`Unterminated JSON string at offset ${start}`)
   }
-  const readValue = (index, path) => {
+  const stack = [{ type: 'root', state: 'value' }]
+  const complete = frame => {
+    frame.state = frame.type === 'root' ? 'done' : 'commaOrEnd'
+  }
+  const scanValue = (index, parent) => {
     index = skipWhitespace(index)
     const character = source[index]
-    if (character === '{') return readObject(index + 1, path)
-    if (character === '[') return readArray(index + 1, path)
-    if (character === '"') return readString(index).end
-    if (character === undefined || !/[0-9tfn-]/u.test(character)) {
-      throw new SyntaxError(`Expected JSON value at offset ${index}`)
+    if (character === '{') {
+      complete(parent)
+      stack.push({ type: 'object', state: 'keyOrEnd', keys: new Set() })
+      return index + 1
     }
-    const start = index
-    while (index < source.length && !whitespace(source[index]) && !',]}'.includes(source[index])) index++
-    if (index === start) throw new SyntaxError(`Expected JSON value at offset ${index}`)
-    return index
+    if (character === '[') {
+      complete(parent)
+      stack.push({ type: 'array', state: 'valueOrEnd' })
+      return index + 1
+    }
+    if (character === '"') {
+      index = readString(index).end
+      complete(parent)
+      return index
+    }
+    if (character === '-' || (character >= '0' && character <= '9') || character === 't' || character === 'f' || character === 'n') {
+      const start = index
+      while (index < source.length && !whitespace(source[index]) && !',]}'.includes(source[index])) index++
+      if (index === start) throw new SyntaxError(`Expected JSON value at offset ${index}`)
+      complete(parent)
+      return index
+    }
+    throw new SyntaxError(`Expected JSON value at offset ${index}`)
   }
-  const readObject = (index, path) => {
-    const keys = new Set()
+
+  let index = 0
+  while (stack.length > 0) {
+    const frame = stack[stack.length - 1]
+    if (frame.type === 'root') {
+      if (frame.state === 'done') break
+      index = scanValue(index, frame)
+      continue
+    }
+    if (frame.state === 'value') {
+      index = scanValue(index, frame)
+      continue
+    }
     index = skipWhitespace(index)
-    if (source[index] === '}') return index + 1
-    for (;;) {
-      index = skipWhitespace(index)
-      if (source[index] !== '"') throw new SyntaxError(`Expected JSON object key at offset ${index}`)
-      const token = readString(index)
-      if (keys.has(token.value)) {
-        throw new SyntaxError(`Duplicate JSON object key at ${path}: ${JSON.stringify(token.value)}`)
+    if (frame.type === 'object') {
+      if (frame.state === 'keyOrEnd' || frame.state === 'key') {
+        if (frame.state === 'keyOrEnd' && source[index] === '}') {
+          index++
+          stack.pop()
+          continue
+        }
+        if (source[index] !== '"') throw new SyntaxError(`Expected JSON object key at offset ${index}`)
+        const token = readString(index)
+        if (frame.keys.has(token.value)) {
+          throw new SyntaxError(`Duplicate JSON object key: ${JSON.stringify(token.value)}`)
+        }
+        frame.keys.add(token.value)
+        index = skipWhitespace(token.end)
+        if (source[index] !== ':') throw new SyntaxError(`Expected ':' after JSON object key at offset ${index}`)
+        index++
+        frame.state = 'value'
+        continue
       }
-      keys.add(token.value)
-      index = skipWhitespace(token.end)
-      if (source[index] !== ':') throw new SyntaxError(`Expected ':' after JSON object key at offset ${index}`)
-      index = skipWhitespace(readValue(index + 1, `${path}[${JSON.stringify(token.value)}]`))
       if (source[index] === ',') {
         index++
-      } else if (source[index] === '}') {
-        return index + 1
-      } else {
-        throw new SyntaxError(`Expected ',' or '}' at offset ${index}`)
+        frame.state = 'key'
+        continue
       }
-    }
-  }
-  const readArray = (index, path) => {
-    index = skipWhitespace(index)
-    if (source[index] === ']') return index + 1
-    for (let item = 0; ; item++) {
-      index = skipWhitespace(readValue(index, `${path}[${item}]`))
-      if (source[index] === ',') {
+      if (source[index] === '}') {
         index++
-      } else if (source[index] === ']') {
-        return index + 1
-      } else {
-        throw new SyntaxError(`Expected ',' or ']' at offset ${index}`)
+        stack.pop()
+        continue
       }
+      throw new SyntaxError(`Expected ',' or '}' at offset ${index}`)
     }
+    if (frame.state === 'valueOrEnd') {
+      if (source[index] === ']') {
+        index++
+        stack.pop()
+        continue
+      }
+      frame.state = 'value'
+      continue
+    }
+    if (source[index] === ',') {
+      index++
+      frame.state = 'value'
+      continue
+    }
+    if (source[index] === ']') {
+      index++
+      stack.pop()
+      continue
+    }
+    throw new SyntaxError(`Expected ',' or ']' at offset ${index}`)
   }
-  let index = skipWhitespace(0)
-  if (index >= source.length) throw new SyntaxError('Unexpected end of JSON')
-  index = skipWhitespace(readValue(index, '$'))
+  index = skipWhitespace(index)
   if (index !== source.length) throw new SyntaxError(`Unexpected token after JSON value at offset ${index}`)
 }
 
