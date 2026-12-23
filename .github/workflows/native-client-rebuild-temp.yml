@@ -19,7 +19,7 @@ jobs:
           node-version: 22
       - name: Install locked native package dependencies
         run: pnpm install --dir packages/dsh-native-cli --frozen-lockfile --ignore-scripts --config.minimumReleaseAge=0 --reporter=append-only
-      - name: Verify visible transition failures, explicit retry and availability gating
+      - name: Verify failed-release visibility, explicit retry and availability gating
         working-directory: packages/dsh-native-cli
         shell: bash
         run: |

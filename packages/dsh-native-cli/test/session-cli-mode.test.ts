@@ -270,7 +270,7 @@ describe('native CLI session visibility', () => {
     expect(view.panelInfo.getSnapshot().activePanelId).toBeNull()
     // A failed release while changing to a plain preset is also not hidden:
     // the unconfirmed runtime still belongs to this preview until handled.
-    sessions.set(sessionList('session-new', ['session-new']))
+    sessions.set(sessionList('session-new', ['session-new'], { 'session-new': 'standard' }))
     failures.report({ sessionId: 'session-new', preset: null, message: '旧终端回收未确认', detail: 'busy' })
     expect(view.panelInfo.getSnapshot().activePanelId).toBe(NATIVE_MAIN_PANEL_ID)
     failures.clear('session-new')
