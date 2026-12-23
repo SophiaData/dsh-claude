@@ -206,6 +206,7 @@ export function createNativePresetDriver({ sessions, inventory, createNative, re
   void reconcile()
   return {
     reconcile,
+    failures,
     retry() {
       if (disposed) return chain
       const failed = failures.getSnapshot()
