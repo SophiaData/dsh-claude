@@ -13795,7 +13795,7 @@ function useTerminalView(view) {
 	return react.default.useSyncExternalStore(view ? view.subscribe : noSubscribe, view ? view.getSnapshot : noSnapshot);
 }
 /** Mounting the panel is opt-in; it never runs a CLI on conversation open. */
-function NativeCliDock({ sessionId, createNative, parentView, initialOpen = false, inventory, openRelatedSession, observeTerminal, controlTerminal, allowLaunch = true, showInventory = true, sessionOwned = false }) {
+function NativeCliDock({ sessionId, createNative, parentView, initialOpen = false, inventory, openRelatedSession, observeTerminal, controlTerminal, allowLaunch = true, showInventory = true, sessionOwned = false, nativeSurface = false }) {
 	const [open, setOpen] = react.default.useState(initialOpen);
 	const [ownedView, setOwnedView] = react.default.useState(null);
 	const [draft, setDraft] = react.default.useState("");
@@ -13862,6 +13862,44 @@ function NativeCliDock({ sessionId, createNative, parentView, initialOpen = fals
 		if (!proposed || !Number.isInteger(proposed.cols) || !Number.isInteger(proposed.rows) || proposed.cols < 2 || proposed.cols > 1e3 || proposed.rows < 1 || proposed.rows > 500) return;
 		view.resize(proposed.cols, proposed.rows).catch(() => {});
 	};
+	react.default.useEffect(() => {
+		if (!nativeSurface || !open || state?.phase !== "running" || typeof window === "undefined") return;
+		const node = outputRef.current;
+		if (!node) return;
+		let frame = 0;
+		const schedule = () => {
+			window.cancelAnimationFrame(frame);
+			frame = window.requestAnimationFrame(fitTerminal);
+		};
+		const observer = typeof ResizeObserver === "function" ? new ResizeObserver(schedule) : null;
+		observer?.observe(node);
+		window.addEventListener("resize", schedule);
+		schedule();
+		return () => {
+			window.cancelAnimationFrame(frame);
+			observer?.disconnect();
+			window.removeEventListener("resize", schedule);
+		};
+	}, [
+		nativeSurface,
+		open,
+		state?.phase,
+		view,
+		sessionId
+	]);
+	if (nativeSurface) return h$2("section", {
+		"data-native-cli-panel": true,
+		"data-native-cli-session-owned": sessionOwned ? "true" : "false",
+		"data-native-cli-native-surface": true,
+		"aria-label": "此会话的原生 CLI 终端"
+	}, h$2(NativeOutput, {
+		state,
+		outputRef,
+		screenApiRef,
+		view,
+		identity: sessionId ?? "",
+		interactive: true
+	}));
 	return h$2("section", {
 		"data-native-cli-panel": true,
 		"data-native-cli-session-owned": sessionOwned ? "true" : "false",
@@ -13995,10 +14033,12 @@ function installXtermStyle() {
 	document.head.appendChild(style);
 	xtermStyleInstalled = true;
 }
-/** Output is parsed by a read-only emulator. No onData subscription exists:
-*  mouse/TUI replies and terminal keystrokes never become Host writes. */
-function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef, onNotice }) {
+/** Read-only observation by default. The explicit native-surface path forwards
+*  the emulator's own keyboard data to this session's PTY. */
+function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef, onNotice, interactive = false, onInput }) {
 	const hostRef = react.default.useRef(null);
+	const inputRef = react.default.useRef(null);
+	inputRef.current = interactive ? onInput : null;
 	const dimsRef = react.default.useRef({
 		cols,
 		rows
@@ -14024,9 +14064,9 @@ function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef, onNotic
 			const terminal = new import_xterm.Terminal({
 				cols: Number.isInteger(initialCols) ? initialCols : 80,
 				rows: Number.isInteger(initialRows) ? initialRows : 24,
-				disableStdin: true,
+				disableStdin: !interactive,
 				convertEol: false,
-				cursorBlink: false,
+				cursorBlink: interactive,
 				allowProposedApi: false,
 				fontFamily: "Consolas, \"Cascadia Mono\", monospace",
 				fontSize: 13,
@@ -14042,9 +14082,11 @@ function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef, onNotic
 			});
 			const fit = new import_addon_fit.FitAddon();
 			terminal.loadAddon(fit);
-			terminal.attachCustomKeyEventHandler(() => false);
+			if (!interactive) terminal.attachCustomKeyEventHandler(() => false);
+			else terminal.onData((data) => inputRef.current?.(data));
 			terminal.open(host);
-			if (terminal.textarea) terminal.textarea.tabIndex = -1;
+			if (terminal.textarea) terminal.textarea.tabIndex = interactive ? 0 : -1;
+			if (interactive) terminal.focus();
 			const target = {
 				terminal,
 				fit,
@@ -14092,7 +14134,8 @@ function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef, onNotic
 		view,
 		epoch,
 		screenApiRef,
-		onNotice
+		onNotice,
+		interactive
 	]);
 	react.default.useEffect(() => {
 		const api = screenApiRef.current;
@@ -14115,7 +14158,7 @@ function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef, onNotic
 	]);
 	return h$2("div", {
 		ref: hostRef,
-		"aria-label": "只读终端画面",
+		"aria-label": interactive ? "原生 CLI 交互终端" : "只读终端画面",
 		role: "group",
 		style: {
 			minHeight: "100%",
@@ -14327,9 +14370,12 @@ function NativeRemoteInput({ view, state }) {
 		}
 	}, resuming ? "正在向宿主核验终端状态…" : "确认同一终端仍在运行，恢复接管输入")));
 }
-function NativeOutput({ state, outputRef, screenApiRef, view, identity }) {
+function NativeOutput({ state, outputRef, screenApiRef, view, identity, interactive = false }) {
 	const [notice, setNotice] = react.default.useState("");
 	if (!state) return null;
+	const sendTypedKeys = interactive && state.phase === "running" && !state.inputPaused ? (data) => {
+		Promise.resolve(view?.input(data)).catch(() => {});
+	} : null;
 	const phaseText = {
 		idle: "未启动",
 		starting: "正在启动",
@@ -14342,7 +14388,8 @@ function NativeOutput({ state, outputRef, screenApiRef, view, identity }) {
 	const showsScreen = !(!state.text && ["idle", "starting"].includes(state.phase));
 	return h$2("div", {
 		"data-native-cli-surface": true,
-		"data-native-cli-phase": state.phase
+		"data-native-cli-phase": state.phase,
+		"data-native-cli-input-paused": interactive && state.phase === "running" && state.inputPaused ? "true" : void 0
 	}, h$2("p", { role: "status" }, state.error ?? (state.phase === "running" && state.inputPaused ? `输入已暂停：${state.inputError ?? "终端写入未确认"}` : phaseText)), h$2("div", {
 		ref: outputRef,
 		"data-native-cli-output": true,
@@ -14363,7 +14410,9 @@ function NativeOutput({ state, outputRef, screenApiRef, view, identity }) {
 		cols: state.cols,
 		rows: state.rows,
 		screenApiRef,
-		onNotice: setNotice
+		onNotice: setNotice,
+		interactive,
+		onInput: sendTypedKeys
 	})), showsScreen && notice && h$2("p", {
 		"data-native-cli-render-notice": true,
 		role: "note",
@@ -14375,299 +14424,70 @@ function NativeOutput({ state, outputRef, screenApiRef, view, identity }) {
 	}, notice));
 }
 
-/** Full-width main-canvas terminal. Colors inherit the host theme; xterm keeps its dark screen. */
+/** Native TUI fills the session's content area. Only the terminal and error/status text are rendered. */
 const mainWorkspaceCss = `
 .dsh-nm {
-  --nm-base: var(--dsw-alias-bg-base, #f5f7fb);
-  --nm-layer: var(--dsw-alias-bg-layer-1, #ffffff);
-  --nm-layer2: var(--dsw-alias-bg-layer-2, #f2f6fc);
-  --nm-border: var(--dsw-alias-border-l1, #dce5ef);
-  --nm-border2: var(--dsw-alias-border-l2, #cbd8e8);
-  --nm-text: var(--dsw-alias-label-primary, #14213d);
-  --nm-muted: var(--dsw-alias-label-secondary, #687992);
-  --nm-accent: var(--dsw-alias-brand-primary, #2563eb);
-  --nm-success: var(--dsw-alias-state-success-primary, #059669);
-  --nm-warn: var(--dsw-alias-state-warn-primary, #b45309);
-  --nm-error: var(--dsw-alias-state-error-primary, #dc2626);
-  --nm-idle: var(--dsw-alias-state-idle-primary, #94a3b8);
   box-sizing: border-box;
   width: 100%;
   height: 100%;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  /* The main canvas is a viewport-sized workbench. The shell and surface own
-     a fixed frame; in a short viewport the terminal output below scrolls. */
-  overflow: hidden;
-  padding: 0 24px 10px;
-  color: var(--nm-text);
-  background:
-    radial-gradient(900px 330px at 0% 0%, color-mix(in srgb, var(--nm-accent) 7%, transparent), transparent 72%),
-    var(--nm-base);
-  font-family: "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
-  font-size: 13px;
-  line-height: 1.5;
-}
-.dsh-nm *, .dsh-nm *::before, .dsh-nm *::after { box-sizing: border-box; }
-.dsh-nm button, .dsh-nm input, .dsh-nm select { font: inherit; }
-.dsh-nm-header {
-  flex: 0 0 72px;
-  display: flex;
-  align-items: center;
-  gap: 12px;
   min-width: 0;
+  min-height: 0;
+  margin: 0;
+  display: flex;
+  overflow: hidden;
+  background: #15171c;
 }
-.dsh-nm-brand { display: flex; align-items: center; gap: 13px; min-width: 0; }
-.dsh-nm-logo {
-  flex: 0 0 42px;
-  width: 42px;
-  height: 42px;
-  display: grid;
-  place-items: center;
-  border-radius: 13px;
-  color: #ffffff;
-  background: linear-gradient(145deg, color-mix(in srgb, var(--nm-accent) 80%, #7bc8ff) 0%, var(--nm-accent) 68%, color-mix(in srgb, var(--nm-accent) 65%, #6546d9) 100%);
-  box-shadow: 0 7px 20px color-mix(in srgb, var(--nm-accent) 23%, transparent), inset 0 1px 0 rgba(255, 255, 255, .26);
-  font: 700 13px/1 Consolas, "Cascadia Mono", monospace;
-  letter-spacing: -1px;
-}
-.dsh-nm-eyebrow { color: var(--nm-accent); font-size: 9px; font-weight: 720; letter-spacing: .14em; line-height: 1.35; }
-.dsh-nm-title { margin: 1px 0 1px; max-width: min(54vw, 720px); overflow: hidden; color: var(--nm-text); font-size: 20px; line-height: 1.25; font-weight: 700; letter-spacing: -.025em; text-overflow: ellipsis; white-space: nowrap; }
-.dsh-nm-sub { margin: 0; color: var(--nm-muted); font-size: 11.5px; line-height: 1.45; }
-.dsh-nm-meta { display: flex; align-items: center; justify-content: flex-end; gap: 12px; min-width: 0; margin-left: auto; }
-.dsh-nm-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
-  border: 1px solid var(--nm-border);
-  border-radius: 999px;
-  color: var(--nm-muted);
-  background: color-mix(in srgb, var(--nm-layer) 82%, transparent);
-  font-size: 10.5px;
-  font-weight: 560;
-  white-space: nowrap;
-}
-.dsh-nm-badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--nm-success); box-shadow: 0 0 0 3px color-mix(in srgb, var(--nm-success) 13%, transparent); }
-.dsh-nm-stage { flex: 1 1 auto; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
-.dsh-nm [data-native-cli-panel] { flex: 1 1 auto; width: 100%; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: transparent; color: var(--nm-text); }
-.dsh-nm [data-native-cli-panel] > button:first-child { display: none; }
-.dsh-nm [data-native-cli-session-owned="true"] > div { grid-template-rows: 38px auto minmax(0, 1fr); }
-.dsh-nm [data-native-cli-session-owned="true"] > div > [data-native-cli-keymode],
-.dsh-nm [data-native-cli-session-owned="true"] > div > input[aria-label="发送到原生 CLI"],
-.dsh-nm [data-native-cli-session-owned="true"] > div > button[data-native-cli-close],
-.dsh-nm [data-native-cli-session-owned="true"] > div > [data-native-cli-size-controls] { grid-row: 1; }
-.dsh-nm [data-native-cli-session-owned="true"] > div > [data-native-cli-keyhint],
-.dsh-nm [data-native-cli-session-owned="true"] > div > [data-native-cli-modehint],
-.dsh-nm [data-native-cli-session-owned="true"] > div > [data-native-cli-resize-error],
-.dsh-nm [data-native-cli-session-owned="true"] > div > [role="alert"] { grid-row: 2; }
-.dsh-nm [data-native-cli-session-owned="true"] > div > [data-native-cli-surface] { grid-row: 3; }
-.dsh-nm [data-native-cli-panel] > div {
+.dsh-nm [data-native-cli-panel],
+.dsh-nm [data-native-cli-native-surface],
+.dsh-nm [data-native-cli-surface] {
+  box-sizing: border-box;
   flex: 1 1 auto;
   width: 100%;
-  min-width: 0;
-  min-height: 0;
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  grid-template-rows: 58px 38px auto minmax(0, 1fr);
-  gap: 10px;
-}
-.dsh-nm [data-native-cli-preset] {
-  grid-row: 1;
-  grid-column: span 2;
-  width: 100%;
-  min-width: 0;
-  height: auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 9px;
-  border: 1px solid var(--nm-border);
-  border-radius: 15px;
-  color: var(--nm-text);
-  background: var(--nm-layer);
-  box-shadow: 0 2px 8px color-mix(in srgb, var(--nm-text) 4%, transparent), inset 0 1px 0 color-mix(in srgb, #ffffff 55%, transparent);
-  font-size: 13.5px;
-  font-weight: 660;
-  cursor: pointer;
-  transition: border-color .15s, background .15s, transform .15s, box-shadow .15s;
-}
-.dsh-nm [data-native-cli-preset]::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--nm-preset, var(--nm-muted)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--nm-preset, var(--nm-muted)) 14%, transparent); }
-.dsh-nm [data-native-cli-preset="claude"] { --nm-preset: #d97757; }
-.dsh-nm [data-native-cli-preset="codex"] { --nm-preset: #10a37f; }
-.dsh-nm [data-native-cli-preset="agy"] { --nm-preset: #657bf2; }
-.dsh-nm [data-native-cli-preset]:hover:not(:disabled) { border-color: color-mix(in srgb, var(--nm-accent) 46%, var(--nm-border)); background: color-mix(in srgb, var(--nm-layer) 94%, var(--nm-accent)); transform: translateY(-1px); box-shadow: 0 6px 16px color-mix(in srgb, var(--nm-accent) 12%, transparent); }
-.dsh-nm [data-native-cli-preset]:focus-visible, .dsh-nm button:focus-visible { outline: 2px solid color-mix(in srgb, var(--nm-accent) 70%, transparent); outline-offset: 2px; }
-.dsh-nm [data-native-cli-preset]:disabled { opacity: .48; cursor: not-allowed; }
-.dsh-nm [data-native-cli-keymode] {
-  grid-row: 2;
-  grid-column: 3 / span 1;
-  width: 100%;
-  height: 38px;
-  padding: 0 12px;
-  border: 1px solid var(--nm-border);
-  border-radius: 10px;
-  color: var(--nm-muted);
-  background: var(--nm-layer);
-  font-size: 11px;
-  font-weight: 600;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.dsh-nm [data-native-cli-keymode]::before { content: ""; display: inline-block; width: 5px; height: 5px; margin-right: 6px; border-radius: 50%; background: var(--nm-idle); vertical-align: 1px; }
-.dsh-nm [data-native-cli-keymode][aria-pressed="true"] { color: var(--nm-warn); border-color: color-mix(in srgb, var(--nm-warn) 42%, var(--nm-border)); background: color-mix(in srgb, var(--nm-warn) 9%, var(--nm-layer)); }
-.dsh-nm [data-native-cli-keymode][aria-pressed="true"]::before { background: var(--nm-warn); }
-.dsh-nm input[aria-label="发送到原生 CLI"] {
-  grid-row: 2;
-  grid-column: 1 / span 2;
-  width: 100%;
-  min-width: 0;
-  height: 38px;
-  padding: 0 12px;
-  border: 1px solid var(--nm-border);
-  border-radius: 10px;
-  outline: none;
-  color: var(--nm-text);
-  background: var(--nm-layer);
-  font-size: 12.5px;
-  transition: border-color .15s, box-shadow .15s;
-}
-.dsh-nm input[aria-label="发送到原生 CLI"]::placeholder { color: color-mix(in srgb, var(--nm-muted) 72%, transparent); }
-.dsh-nm input[aria-label="发送到原生 CLI"]:focus { border-color: color-mix(in srgb, var(--nm-accent) 72%, var(--nm-border)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--nm-accent) 11%, transparent); }
-.dsh-nm input[aria-label="发送到原生 CLI"][readonly] { color: var(--nm-warn); border-color: color-mix(in srgb, var(--nm-warn) 40%, var(--nm-border)); background: color-mix(in srgb, var(--nm-warn) 7%, var(--nm-layer)); }
-.dsh-nm button[data-native-cli-close] {
-  grid-row: 2;
-  grid-column: 6;
-  width: 100%;
-  height: 38px;
-  padding: 0 8px;
-  border: 1px solid color-mix(in srgb, var(--nm-error) 25%, var(--nm-border));
-  border-radius: 10px;
-  color: var(--nm-error);
-  background: color-mix(in srgb, var(--nm-error) 5%, var(--nm-layer));
-  font-size: 11.5px;
-  font-weight: 620;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.dsh-nm button[data-native-cli-close]:hover:not(:disabled) { border-color: color-mix(in srgb, var(--nm-error) 52%, var(--nm-border)); background: color-mix(in srgb, var(--nm-error) 10%, var(--nm-layer)); }
-.dsh-nm button[data-native-cli-close]:disabled { opacity: .43; cursor: not-allowed; }
-.dsh-nm [data-native-cli-size-controls] { grid-row: 2; grid-column: 4 / span 2; display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; }
-.dsh-nm [data-native-cli-size] { color: var(--nm-muted); font: 500 10.5px/1.4 Consolas, "Cascadia Mono", monospace; white-space: nowrap; }
-.dsh-nm button[data-native-cli-fit] {
-  height: 38px;
-  padding: 0 12px;
-  border: 1px solid var(--nm-border);
-  border-radius: 10px;
-  color: var(--nm-text);
-  background: var(--nm-layer);
-  font-size: 11.5px;
-  font-weight: 600;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.dsh-nm button[data-native-cli-fit]:hover { color: var(--nm-accent); border-color: color-mix(in srgb, var(--nm-accent) 47%, var(--nm-border)); background: color-mix(in srgb, var(--nm-accent) 6%, var(--nm-layer)); }
-.dsh-nm [data-native-cli-keyhint], .dsh-nm [data-native-cli-modehint], .dsh-nm [data-native-cli-resize-error] {
-  grid-row: 3;
-  grid-column: 1 / -1;
-  margin: 0;
-  padding: 8px 11px;
-  border: 1px solid color-mix(in srgb, var(--nm-warn) 25%, var(--nm-border));
-  border-radius: 10px;
-  color: var(--nm-warn);
-  background: color-mix(in srgb, var(--nm-warn) 7%, var(--nm-layer));
-  font-size: 11px;
-  line-height: 1.55;
-  white-space: normal;
-}
-.dsh-nm [data-native-cli-panel] > div > [role="alert"] {
-  grid-row: 3;
-  grid-column: 1 / -1;
-  margin: 0;
-  padding: 8px 11px;
-  border: 1px solid color-mix(in srgb, var(--nm-error) 32%, var(--nm-border));
-  border-radius: 10px;
-  color: var(--nm-error);
-  background: color-mix(in srgb, var(--nm-error) 6%, var(--nm-layer));
-  font-size: 11.5px;
-  line-height: 1.55;
-}
-.dsh-nm [data-native-cli-panel] > div > [role="alert"] button { margin-left: 7px; padding: 3px 8px; border: 1px solid currentColor; border-radius: 7px; color: inherit; background: var(--nm-layer); font-size: 11px; cursor: pointer; }
-.dsh-nm [data-native-cli-surface] {
-  grid-row: 4;
-  grid-column: 1 / -1;
-  width: 100%;
-  min-width: 0;
-  min-height: 0;
   height: 100%;
+  min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  /* This rounded surface clips only its own frame. The output child is the
-     single vertical/horizontal scrollport when its rows do not fit. */
   overflow: hidden;
-  padding: 10px 12px 12px;
-  border: 1px solid var(--nm-border);
-  border-radius: 18px;
-  background: var(--nm-layer);
-  box-shadow: 0 8px 28px color-mix(in srgb, var(--nm-text) 8%, transparent), 0 1px 2px color-mix(in srgb, var(--nm-text) 5%, transparent);
 }
 .dsh-nm [data-native-cli-surface] > [role="status"] {
   flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 21px;
-  margin: 0 0 8px;
-  color: var(--nm-text);
-  font-size: 12px;
-  line-height: 1.5;
-  font-weight: 650;
+  margin: 0;
+  padding: 8px 16px;
+  color: #c9d5e4;
+  background: #15171c;
+  font: 12px/1.5 Consolas, "Cascadia Mono", monospace;
   white-space: normal;
 }
-.dsh-nm [data-native-cli-surface] > [role="status"]::before { content: ""; flex: 0 0 7px; width: 7px; height: 7px; border-radius: 50%; background: var(--nm-idle); box-shadow: 0 0 0 3px color-mix(in srgb, var(--nm-idle) 14%, transparent); }
-.dsh-nm [data-native-cli-phase="running"] > [role="status"]::before { background: var(--nm-success); box-shadow: 0 0 0 3px color-mix(in srgb, var(--nm-success) 13%, transparent); }
-.dsh-nm [data-native-cli-phase="failed"] > [role="status"] { color: var(--nm-error); }
-.dsh-nm [data-native-cli-phase="failed"] > [role="status"]::before { background: var(--nm-error); box-shadow: 0 0 0 3px color-mix(in srgb, var(--nm-error) 13%, transparent); }
-.dsh-nm [data-native-cli-phase="closed"] > [role="status"]::before, .dsh-nm [data-native-cli-phase="exited"] > [role="status"]::before { background: var(--nm-idle); box-shadow: 0 0 0 3px color-mix(in srgb, var(--nm-idle) 13%, transparent); }
+.dsh-nm [data-native-cli-surface][data-native-cli-phase="running"]:not([data-native-cli-input-paused="true"]) > [role="status"] { display: none; }
+.dsh-nm [data-native-cli-surface][data-native-cli-phase="failed"] > [role="status"] { color: #ffaaa0; }
+.dsh-nm [data-native-cli-surface][data-native-cli-phase="running"][data-native-cli-input-paused="true"] > [role="status"] { color: #f5c276; }
 .dsh-nm [data-native-cli-output] {
   flex: 1 1 auto;
   width: 100%;
   min-width: 0;
-  /* Override the shared panel's inline 220px floor so a short main-canvas
-     row can shrink the box. At normal height all confirmed rows remain
-     visible; below that, scrolling happens inside this output only. */
+  height: auto !important;
   min-height: 0 !important;
-  overflow: auto !important;
+  overflow: hidden !important;
   box-sizing: border-box !important;
-  border-radius: 11px;
   padding: 12px 14px !important;
-  background: #0c1524 !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .04), 0 10px 26px rgba(3, 10, 22, .22) !important;
+  background: #15171c !important;
   scrollbar-width: thin;
   scrollbar-color: rgba(148, 163, 184, .34) transparent;
 }
-.dsh-nm [data-native-cli-output] .xterm { padding: 0; }
-.dsh-nm [data-native-cli-render-notice] { margin: 7px 0 0 !important; padding: 7px 10px; border: 1px solid color-mix(in srgb, var(--nm-warn) 25%, var(--nm-border)); border-radius: 9px; color: var(--nm-warn) !important; background: color-mix(in srgb, var(--nm-warn) 6%, var(--nm-layer)); font-size: 11px; line-height: 1.5; }
-.dsh-nm-empty { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; margin-bottom: 12px; padding: 28px; border: 1px dashed var(--nm-border2); border-radius: 18px; color: var(--nm-text); background: color-mix(in srgb, var(--nm-layer) 76%, transparent); text-align: center; }
-.dsh-nm-empty::before { content: ">_"; display: grid; place-items: center; width: 52px; height: 52px; margin-bottom: 5px; border-radius: 15px; color: var(--nm-accent); background: color-mix(in srgb, var(--nm-accent) 10%, transparent); font: 700 14px/1 Consolas, monospace; }
-.dsh-nm-empty strong { font-size: 16px; font-weight: 650; }
-.dsh-nm-empty p { max-width: 440px; margin: 0; color: var(--nm-muted); font-size: 12px; line-height: 1.65; }
-.dsh-nm-foot { flex: 0 0 24px; display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; padding: 0 4px; color: var(--nm-muted); font-size: 10.5px; line-height: 1.4; }
-.dsh-nm-foot span { white-space: nowrap; }
-.dsh-nm-foot kbd { font: 500 10px Consolas, "Cascadia Mono", monospace; color: var(--nm-text); }
+.dsh-nm [data-native-cli-output] .xterm { height: 100%; padding: 0; }
+.dsh-nm [data-native-cli-output] .xterm-viewport { scrollbar-width: thin; }
+.dsh-nm [data-native-cli-render-notice] {
+  flex: 0 0 auto;
+  margin: 0 !important;
+  padding: 8px 16px;
+  color: #f5c276 !important;
+  background: #15171c;
+  font: 12px/1.5 Consolas, "Cascadia Mono", monospace;
+  white-space: normal;
+}
 @media (max-width: 780px) {
-  .dsh-nm { padding: 0 12px 8px; }
-  .dsh-nm-header { flex-basis: 64px; }
-  .dsh-nm-logo { width: 36px; height: 36px; flex-basis: 36px; border-radius: 11px; font-size: 12px; }
-  .dsh-nm-title { font-size: 18px; }
-  .dsh-nm-sub, .dsh-nm-badge, .dsh-nm-session > span { display: none; }
-  .dsh-nm-session select { min-width: 120px; max-width: 190px; }
-  .dsh-nm [data-native-cli-preset] { height: 46px; font-size: 12px; }
-  .dsh-nm [data-native-cli-panel] > div { gap: 8px; }
-  .dsh-nm [data-native-cli-surface] { padding: 8px !important; border-radius: 14px; }
-  .dsh-nm [data-native-cli-output] { padding: 7px !important; }
-  .dsh-nm-foot .nm-hints { display: none; }
-  .dsh-nm-foot { justify-content: flex-end; }
+  .dsh-nm [data-native-cli-output] { padding: 8px 10px !important; }
 }
 `;
 
@@ -14766,24 +14586,23 @@ function createNativeCliVisibility({ sessions, inventory, layout }) {
 	};
 }
 
-/** Full-width terminal for the session that chose a CLI at creation. */
+/** Unadorned native TUI occupying the content area of the session whose preset selected it. */
 const h$1 = react.default.createElement;
-let installed$1 = false;
+let installed = false;
 function installMainWorkspaceStyle() {
-	if (installed$1 || typeof document === "undefined") return;
+	if (installed || typeof document === "undefined") return;
 	if (!document.getElementById("dsh-native-cli-main-style")) {
 		const style = document.createElement("style");
 		style.id = "dsh-native-cli-main-style";
 		style.textContent = mainWorkspaceCss;
 		document.head.appendChild(style);
 	}
-	installed$1 = true;
+	installed = true;
 }
 /**
-* The main slot is root-scoped, so bind presentation to the Workspace's real
-* main-view selection. There is no fallback to a list row and no session
-* selector here: only the plugin's visibility coordinator opens this panel
-* for a session that owns a native terminal, and the dock cannot launch one.
+* No heading, preset picker, footer, or launch controls: those are DSH's own
+* Conversation chrome and official preset control. This slot only displays the
+* real terminal owned by the Workspace's current session.
 */
 function NativeMainWorkspace({ useSessions, createNative, inventory }) {
 	react.default.useEffect(() => {
@@ -14798,10 +14617,7 @@ function NativeMainWorkspace({ useSessions, createNative, inventory }) {
 		"data-native-cli-main": true,
 		"data-native-cli-session": sessionId,
 		"aria-label": `${title} · 原生 CLI`
-	}, h$1("header", { className: "dsh-nm-header" }, h$1("div", { className: "dsh-nm-brand" }, h$1("span", {
-		className: "dsh-nm-logo",
-		"aria-hidden": true
-	}, ">_"), h$1("div", null, h$1("div", { className: "dsh-nm-eyebrow" }, "当前会话 · 原生 CLI"), h$1("h1", { className: "dsh-nm-title" }, title), h$1("p", { className: "dsh-nm-sub" }, "终端属于这个会话，新建会话时选择 Claude、Codex 或 Agy"))), h$1("div", { className: "dsh-nm-meta" }, h$1("span", { className: "dsh-nm-badge" }, "本机原生 PTY"))), h$1("div", { className: "dsh-nm-stage" }, h$1(NativeCliDock, {
+	}, h$1(NativeCliDock, {
 		key: sessionId,
 		sessionId,
 		createNative,
@@ -14809,250 +14625,9 @@ function NativeMainWorkspace({ useSessions, createNative, inventory }) {
 		initialOpen: true,
 		sessionOwned: true,
 		allowLaunch: false,
-		showInventory: false
-	})), h$1("footer", { className: "dsh-nm-foot" }, h$1("span", { className: "nm-hints" }, h$1("kbd", null, "Enter"), " 发送 · ", h$1("kbd", null, "Ctrl+Shift+Backspace"), " 退出直传"), h$1("span", null, "输入仅发送到此会话的原生终端 · 进程由宿主管理")));
-}
-
-/** Optional native CLI creation on the official blank New Session surface. */
-const h = react.default.createElement;
-const NATIVE_SESSION_CLI_OPTION_ID = "native-cli-new-session";
-const livePhases = /* @__PURE__ */ new Set([
-	"running",
-	"starting",
-	"unknown",
-	"clearing"
-]);
-let installed = false;
-const newSessionCliCss = `
-.dsh-nsi {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  height: 28px;
-  padding: 0 4px 0 8px;
-  border: none;
-  border-radius: var(--dsw-radius-sm, 8px);
-  color: var(--dsw-alias-label-secondary, #5b6575);
-  font-family: inherit;
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 20px;
-  white-space: nowrap;
-}
-.dsh-nsi:hover, .dsh-nsi:focus-within { background: var(--dsw-alias-interactive-bg-hover, rgba(15, 23, 42, .06)); }
-.dsh-nsi[data-pending="true"] { cursor: progress; }
-.dsh-nsi-label { color: var(--dsw-alias-label-secondary, #5b6575); }
-.dsh-nsi-select {
-  max-width: 112px;
-  height: 26px;
-  padding: 0 1px;
-  border: 0;
-  outline-offset: 2px;
-  background: transparent;
-  color: var(--dsw-alias-label-primary, #111827);
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-.dsh-nsi-select:disabled { opacity: .58; cursor: progress; }
-.dsh-nsi-open {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 28px;
-  padding: 0;
-  border: 0;
-  outline-offset: 2px;
-  border-radius: inherit;
-  color: inherit;
-  background: transparent;
-  font: inherit;
-  cursor: pointer;
-}
-.dsh-nsi-state { color: var(--dsw-alias-label-primary, #111827); }
-.dsh-nsi-arrow { color: var(--dsw-alias-label-tertiary, #87909e); font-size: 12px; }
-.dsh-nsi-error {
-  position: absolute;
-  top: calc(100% + 5px);
-  right: 0;
-  z-index: 30;
-  max-width: 280px;
-  padding: 5px 8px;
-  border: 1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary, #b42318) 30%, var(--dsw-alias-border-l1, #d5d9e0));
-  border-radius: 7px;
-  color: var(--dsw-alias-state-error-primary, #b42318);
-  background: var(--dsw-alias-bg-layer-1, #fff);
-  font-size: 11.5px;
-  line-height: 1.45;
-  white-space: normal;
-}
-`;
-function installNewSessionCliStyle() {
-	if (installed || typeof document === "undefined") return;
-	if (!document.getElementById("dsh-native-cli-new-session-style")) {
-		const style = document.createElement("style");
-		style.id = "dsh-native-cli-new-session-style";
-		style.textContent = newSessionCliCss;
-		document.head.appendChild(style);
-	}
-	installed = true;
-}
-const messageOf = (error) => error instanceof Error ? error.message : String(error || "");
-/**
-* Create only for the explicitly selected blank Session, then show the
-* terminal owned by that same Session. A live terminal is reused by NativeCliDock and
-* never launched a second time here. Releasing this short-lived client view
-* only detaches it; the Host owns process lifetime.
-*/
-async function createNativeCliForSession({ createNative, revealNative }, sessionId, preset) {
-	if (!sessionId || !presets.some((item) => item.id === preset)) return {
-		ok: false,
-		error: "请选择一个原生 CLI"
-	};
-	let view;
-	try {
-		view = createNative(sessionId);
-		await view.refresh();
-		let state = view.getSnapshot();
-		if (!livePhases.has(state?.phase)) {
-			await view.launch(preset);
-			state = view.getSnapshot();
-		}
-		if (state?.error) return {
-			ok: false,
-			error: state.error
-		};
-		if (![
-			"running",
-			"starting",
-			"unknown"
-		].includes(state?.phase)) return {
-			ok: false,
-			error: "原生 CLI 未能启动，请查看终端状态"
-		};
-		if (typeof revealNative !== "function" || revealNative(sessionId) === false) return {
-			ok: false,
-			error: "当前客户端无法打开此会话的原生 CLI 界面"
-		};
-		return { ok: true };
-	} catch (error) {
-		return {
-			ok: false,
-			error: messageOf(error) || "原生 CLI 启动请求失败"
-		};
-	} finally {
-		try {
-			view?.dispose();
-		} catch {}
-	}
-}
-const statusText = {
-	running: "运行中",
-	exited: "已退出",
-	cleaning: "清理中"
-};
-function NativeSessionCliOption({ sessionId, useSessions, inventory, launchNative, openNative }) {
-	react.default.useEffect(() => {
-		installNewSessionCliStyle();
-	}, []);
-	const blank = useSessions((snapshot) => sessionId !== void 0 && snapshot?.byId?.[sessionId]?.blank === true);
-	const inventorySnapshot = react.default.useSyncExternalStore(inventory.subscribe, inventory.getSnapshot);
-	const [choice, setChoice] = react.default.useState("");
-	const [pending, setPending] = react.default.useState(null);
-	const [error, setError] = react.default.useState("");
-	const sessionRef = react.default.useRef(sessionId);
-	const mountedRef = react.default.useRef(false);
-	const requestRef = react.default.useRef(0);
-	sessionRef.current = sessionId;
-	react.default.useEffect(() => {
-		mountedRef.current = true;
-		return () => {
-			mountedRef.current = false;
-			requestRef.current++;
-		};
-	}, []);
-	react.default.useEffect(() => {
-		requestRef.current++;
-		setChoice("");
-		setPending(null);
-		setError("");
-	}, [sessionId]);
-	react.default.useEffect(() => {
-		if (blank) inventory.refresh();
-	}, [
-		blank,
-		inventory,
-		sessionId
-	]);
-	if (!blank) return null;
-	const existing = inventorySnapshot.rows.find((row) => row.sessionId === sessionId && row.status !== "exited" && row.status !== "cleaning");
-	if (existing) {
-		const name = presets.find((item) => item.id === existing.preset)?.name ?? existing.preset;
-		const status = statusText[existing.status] ?? existing.status;
-		return h("span", {
-			className: "dsh-nsi",
-			"data-native-cli-new-session": "existing"
-		}, h("button", {
-			type: "button",
-			className: "dsh-nsi-open",
-			onClick: openNative,
-			"aria-label": `打开此会话的原生 CLI：${name}，${status}`
-		}, h("span", { className: "dsh-nsi-label" }, "原生 CLI"), h("span", { className: "dsh-nsi-state" }, `${name} · ${status}`), h("span", {
-			className: "dsh-nsi-arrow",
-			"aria-hidden": true
-		}, "→")));
-	}
-	const choose = async (event) => {
-		const chosenSession = sessionId;
-		const request = ++requestRef.current;
-		const preset = event.currentTarget.value;
-		setError("");
-		if (!preset) {
-			setChoice("");
-			return;
-		}
-		setChoice(preset);
-		setPending(preset);
-		let result;
-		try {
-			result = await launchNative(chosenSession, preset);
-		} catch (failure) {
-			result = {
-				ok: false,
-				error: messageOf(failure)
-			};
-		}
-		if (!mountedRef.current || sessionRef.current !== chosenSession || request !== requestRef.current) return;
-		if (!result?.ok) {
-			setChoice("");
-			setError(result?.error || "原生 CLI 未能启动");
-		}
-		setPending(null);
-	};
-	return h("span", {
-		className: "dsh-nsi",
-		"data-native-cli-new-session": "chooser",
-		"data-pending": pending === null ? "false" : "true"
-	}, h("span", {
-		className: "dsh-nsi-label",
-		"aria-hidden": true
-	}, "原生 CLI"), h("select", {
-		className: "dsh-nsi-select",
-		"aria-label": "是否为此新会话创建原生 CLI",
-		value: choice,
-		disabled: pending !== null,
-		"aria-busy": pending !== null,
-		title: "为这个新会话创建原生 CLI 终端；默认不创建。",
-		onChange: choose
-	}, h("option", { value: "" }, "不创建"), presets.map((item) => h("option", {
-		key: item.id,
-		value: item.id
-	}, item.name))), error && h("span", {
-		className: "dsh-nsi-error",
-		role: "alert",
-		title: error
-	}, error));
+		showInventory: false,
+		nativeSurface: true
+	}));
 }
 
 var _a$1;
@@ -29027,6 +28602,133 @@ function nativeInventoryState({ list }) {
 	};
 }
 
+/** Optional native CLI creation on the official blank New Session surface. */
+const h = react.default.createElement;
+const livePhases = /* @__PURE__ */ new Set([
+	"running",
+	"starting",
+	"unknown",
+	"clearing"
+]);
+const messageOf = (error) => error instanceof Error ? error.message : String(error || "");
+/**
+* Create only for the explicitly selected blank Session, then show the
+* terminal owned by that same Session. A live terminal is reused by NativeCliDock and
+* never launched a second time here. Releasing this short-lived client view
+* only detaches it; the Host owns process lifetime.
+*/
+async function createNativeCliForSession({ createNative, revealNative }, sessionId, preset) {
+	if (!sessionId || !presets.some((item) => item.id === preset)) return {
+		ok: false,
+		error: "请选择一个原生 CLI"
+	};
+	let view;
+	try {
+		view = createNative(sessionId);
+		await view.refresh();
+		let state = view.getSnapshot();
+		if (!livePhases.has(state?.phase)) {
+			await view.launch(preset);
+			state = view.getSnapshot();
+		}
+		if (state?.error) return {
+			ok: false,
+			error: state.error
+		};
+		if (![
+			"running",
+			"starting",
+			"unknown"
+		].includes(state?.phase)) return {
+			ok: false,
+			error: "原生 CLI 未能启动，请查看终端状态"
+		};
+		if (typeof revealNative !== "function" || revealNative(sessionId) === false) return {
+			ok: false,
+			error: "当前客户端无法打开此会话的原生 CLI 界面"
+		};
+		return { ok: true };
+	} catch (error) {
+		return {
+			ok: false,
+			error: messageOf(error) || "原生 CLI 启动请求失败"
+		};
+	} finally {
+		try {
+			view?.dispose();
+		} catch {}
+	}
+}
+
+/** Bridge from DSH's official Session preset to this session's native CLI. */
+const nativeIds = new Set(presets.map((item) => item.id));
+const liveRow = (row) => row && row.status !== "exited" && row.status !== "cleaning";
+/** Read the official projection first; older hosts may expose the summary field. */
+function nativePresetOfSession(sessions, sessionId) {
+	const row = sessions?.byId?.[sessionId];
+	const id = row?.projectionValues?.agentPreset ?? row?.agentPreset;
+	return typeof id === "string" && nativeIds.has(id) ? id : null;
+}
+/**
+* Start a native CLI only after the active, still-blank official Session records
+* one of the native presets. The plugin contributes no picker of its own.
+* A successful launch stays owned by that Session; terminal exits do not loop.
+*/
+function createNativePresetDriver({ sessions, inventory, createNative, revealNative, onError = console.error }) {
+	if (typeof sessions?.list?.getSnapshot !== "function" || typeof sessions.list.subscribe !== "function" || typeof inventory?.getSnapshot !== "function" || typeof inventory.subscribe !== "function" || typeof createNative !== "function" || typeof revealNative !== "function") throw new TypeError("原生 CLI 预设缺少公开的会话、终端或控制接口");
+	const attempts = /* @__PURE__ */ new Map();
+	let disposed = false;
+	const reconcile = () => {
+		if (disposed) return;
+		const snapshot = sessions.list.getSnapshot();
+		const sessionId = mainViewSessionId(snapshot);
+		if (!sessionId) return;
+		const preset = nativePresetOfSession(snapshot, sessionId);
+		const row = snapshot?.byId?.[sessionId];
+		if (!preset || row?.blank !== true) {
+			if (attempts.get(sessionId)?.status !== "launching") attempts.delete(sessionId);
+			return;
+		}
+		if ((inventory.getSnapshot()?.rows ?? []).some((entry) => entry.sessionId === sessionId && liveRow(entry))) return;
+		if (attempts.get(sessionId)?.preset === preset) return;
+		const record = {
+			preset,
+			status: "launching"
+		};
+		attempts.set(sessionId, record);
+		const stillChosen = () => !disposed && mainViewSessionId(sessions.list.getSnapshot()) === sessionId && nativePresetOfSession(sessions.list.getSnapshot(), sessionId) === preset;
+		Promise.resolve().then(() => createNativeCliForSession({
+			createNative,
+			revealNative: (id) => stillChosen() && revealNative(id)
+		}, sessionId, preset)).then((result) => {
+			if (disposed || attempts.get(sessionId) !== record) return;
+			if (!result?.ok) {
+				record.status = "failed";
+				onError("原生 CLI 未能由此会话的预设启动", result?.error);
+				return;
+			}
+			record.status = "launched";
+		}, (error) => {
+			if (disposed || attempts.get(sessionId) !== record) return;
+			record.status = "failed";
+			onError("原生 CLI 未能由此会话的预设启动", error);
+		});
+	};
+	const offSessions = sessions.list.subscribe(reconcile);
+	const offInventory = inventory.subscribe(reconcile);
+	reconcile();
+	return {
+		reconcile,
+		dispose() {
+			if (disposed) return;
+			disposed = true;
+			offSessions();
+			offInventory();
+			attempts.clear();
+		}
+	};
+}
+
 /** Client UI assembly. The terminal is owned by its session; no new shell or terminal API. */
 const inject = [
 	"slots",
@@ -29131,22 +28833,6 @@ async function apply(ctx) {
 		disposers.push(ctx.effect(() => () => inventory.dispose(), "native-cli: release inventory"));
 		let visibility;
 		const revealNativeSession = (sessionId) => visibility ? visibility.admit(sessionId) : false;
-		const launchFromNewSession = (sessionId, preset) => createNativeCliForSession({
-			createNative,
-			revealNative: revealNativeSession
-		}, sessionId, preset);
-		disposers.push(ctx.slots.inject("conversation.hero.options", () => ctx.slots.register({
-			name: "conversation.hero.options",
-			id: NATIVE_SESSION_CLI_OPTION_ID,
-			order: 30
-		}, (props) => react.default.createElement(NativeSessionCliOption, {
-			key: props.sessionId,
-			sessionId: props.sessionId,
-			useSessions: props.useSessions,
-			inventory,
-			launchNative: launchFromNewSession,
-			openNative: () => revealNativeSession(props.sessionId)
-		}))));
 		disposers.push(ctx.slots.inject("main", () => ctx.slots.register({
 			name: "main",
 			key: NATIVE_MAIN_PANEL_ID
@@ -29163,6 +28849,13 @@ async function apply(ctx) {
 			layout
 		});
 		disposers.push(ctx.effect(() => () => visibility.dispose(), "native-cli: follow the owning session"));
+		const presetDriver = createNativePresetDriver({
+			sessions,
+			inventory,
+			createNative,
+			revealNative: revealNativeSession
+		});
+		disposers.push(ctx.effect(() => () => presetDriver.dispose(), "native-cli: follow the official preset"));
 		disposers.push(ctx.effect(() => async () => {
 			mountRetired = true;
 			for (const item of keyedSessions.values()) item.dispose();
