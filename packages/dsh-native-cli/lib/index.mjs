@@ -1022,6 +1022,21 @@ function availablePreviewPresetIds(executables) {
 		return typeof executable === "string" && executable.trim().length > 0;
 	}).map((definition) => definition.id));
 }
+/** The roster and the launch path must resolve the same merged environment. */
+function resolvedPreviewPresetIds(config, sourceEnv = process.env) {
+	const env = inheritedEnv(sourceEnv, config.env);
+	const cli = presets(config, env);
+	const resolved = {};
+	for (const id of [
+		"claude",
+		"codex",
+		"agy"
+	]) {
+		const executable = resolveExecutable(cli[id].command, env, process.platform);
+		if (executable !== void 0) resolved[id] = executable;
+	}
+	return availablePreviewPresetIds(resolved);
+}
 /**
 * Register the roster as one all-or-nothing operation. On a partial failure,
 * already accepted definitions are disposed in reverse order. Unloading the
@@ -1114,18 +1129,7 @@ const inject = [
 ];
 async function apply(ctx, config = {}) {
 	const { backend, releaseExited, ...limits } = config;
-	const env = config.env ?? process.env;
-	const cli = presets(config, env);
-	const resolved = {};
-	for (const id of [
-		"claude",
-		"codex",
-		"agy"
-	]) {
-		const executable = resolveExecutable(cli[id].command, env, process.platform);
-		if (executable !== void 0) resolved[id] = executable;
-	}
-	const previewIds = availablePreviewPresetIds(resolved);
+	const previewIds = resolvedPreviewPresetIds(config);
 	const graceMs = limits.graceMs ?? 1500;
 	ctx.plugin(NativeTerminalService, {
 		...limits,

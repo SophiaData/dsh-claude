@@ -14569,8 +14569,7 @@ function createNativeCliVisibility({ sessions, inventory, layout, failures }) {
 		}
 		if (!sessionId) return;
 		const preset = nativePresetOfSession(sessions.list.getSnapshot(), sessionId);
-		const lastFailure = failures?.getSnapshot();
-		const failure = lastFailure?.sessionId === sessionId ? lastFailure : null;
+		const failure = failures?.getSnapshot(sessionId) ?? null;
 		if (!preset) {
 			pending.delete(sessionId);
 			const failedRelease = failure?.preset === null;
@@ -14661,8 +14660,8 @@ function NativeMainWorkspace({ useSessions, createNative, inventory, failures, r
 	const sessions = useSessions((snapshot) => snapshot);
 	const sessionId = mainViewSessionId(sessions);
 	const failure = react.default.useSyncExternalStore((listener) => failures ? failures.subscribe(listener) : () => {}, () => {
-		const current = failures?.getSnapshot();
-		return current && current.sessionId === sessionId ? current : null;
+		const current = failures?.getSnapshot(sessionId);
+		return current && current.preset === nativePresetOfSession(sessions, sessionId) ? current : null;
 	});
 	if (!sessionId) return null;
 	const title = sessions?.byId?.[sessionId]?.displayTitle || sessions?.byId?.[sessionId]?.title || "未命名会话";
@@ -28671,15 +28670,20 @@ const acceptedPhases = /* @__PURE__ */ new Set([
 	"starting",
 	"unknown"
 ]);
+const presentablePhases = /* @__PURE__ */ new Set([
+	...acceptedPhases,
+	"exited",
+	"closed"
+]);
 /** Small observable for a failed transition that still needs user attention. */
 function createNativePresetFailures() {
-	let snapshot = null;
+	const entries = /* @__PURE__ */ new Map();
 	const listeners = /* @__PURE__ */ new Set();
 	const emit = () => {
 		for (const listener of [...listeners]) listener();
 	};
 	return {
-		getSnapshot: () => snapshot,
+		getSnapshot: (sessionId) => entries.get(sessionId) ?? null,
 		subscribe(listener) {
 			if (typeof listener !== "function") return () => {};
 			listeners.add(listener);
@@ -28694,13 +28698,16 @@ function createNativePresetFailures() {
 				message: String(failure.message),
 				detail: String(failure.detail ?? "")
 			};
-			if (snapshot && snapshot.sessionId === next.sessionId && snapshot.preset === next.preset && snapshot.message === next.message && snapshot.detail === next.detail) return;
-			snapshot = next;
+			const previous = entries.get(next.sessionId);
+			if (previous && previous.preset === next.preset && previous.message === next.message && previous.detail === next.detail) return;
+			entries.set(next.sessionId, next);
 			emit();
 		},
 		clear(sessionId) {
-			if (snapshot === null || sessionId !== void 0 && snapshot.sessionId !== sessionId) return;
-			snapshot = null;
+			if (sessionId === void 0) {
+				if (entries.size === 0) return;
+				entries.clear();
+			} else if (!entries.delete(sessionId)) return;
 			emit();
 		}
 	};
@@ -28773,6 +28780,7 @@ function createNativePresetDriver({ sessions, inventory, createNative, revealNat
 		const target = current();
 		if (!target?.sessionId) return;
 		const { sessionId, preset } = target;
+		if (attempts.get(sessionId)?.preset === preset && attempts.get(sessionId)?.status === "failed") return;
 		let view;
 		try {
 			view = createNative(sessionId);
@@ -28789,6 +28797,16 @@ function createNativePresetDriver({ sessions, inventory, createNative, revealNat
 			const previous = attempts.get(sessionId);
 			if (observed !== null) {
 				if (preset !== null && observed === preset) {
+					if (state?.error || !presentablePhases.has(state?.phase)) {
+						attempts.set(sessionId, {
+							preset,
+							status: "failed"
+						});
+						const detail = state?.error || `终端处于不可预览状态 (${String(state?.phase)})`;
+						onError("原生 CLI 未能由此会话的预设进入可交互状态", detail);
+						fail(sessionId, preset, "原生 CLI 未能由此会话的预设进入可交互状态", detail);
+						return;
+					}
 					const alreadyPresented = previous?.preset === preset && previous.status === "launched";
 					attempts.set(sessionId, {
 						preset,
@@ -28853,9 +28871,12 @@ function createNativePresetDriver({ sessions, inventory, createNative, revealNat
 			revealNative(sessionId);
 			failures.clear(sessionId);
 		} catch (error) {
-			const record = attempts.get(sessionId);
-			if (record?.status === "launching") record.status = "failed";
-			if (!disposed && stillWanted(sessionId, preset)) {
+			const releasing = preset === null && attempts.has(sessionId);
+			if (!disposed && stillCurrent(sessionId, preset) && (stillWanted(sessionId, preset) || releasing)) {
+				attempts.set(sessionId, {
+					preset,
+					status: "failed"
+				});
 				onError("原生 CLI 未能由此会话的预设同步", messageOf(error));
 				failures.report({
 					sessionId,
@@ -28896,9 +28917,12 @@ function createNativePresetDriver({ sessions, inventory, createNative, revealNat
 		failures,
 		retry() {
 			if (disposed) return chain;
-			const failed = failures.getSnapshot();
-			if (!failed || !stillCurrent(failed.sessionId, failed.preset)) return chain;
-			attempts.delete(failed.sessionId);
+			const target = current();
+			if (!target?.sessionId) return chain;
+			const failed = failures.getSnapshot(target.sessionId);
+			if (!failed || failed.preset !== target.preset || !stillCurrent(target.sessionId, target.preset)) return chain;
+			if (target.preset !== null && !stillWanted(target.sessionId, target.preset)) return chain;
+			attempts.delete(target.sessionId);
 			return reconcile();
 		},
 		dispose() {
