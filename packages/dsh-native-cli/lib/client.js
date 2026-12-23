@@ -13975,38 +13975,6 @@ function NativeCliDock({ sessionId, createNative, parentView, initialOpen = fals
 		controlTerminal
 	})));
 }
-/** An independent right-side tab, not the existing shell terminal or Chat. */
-const NATIVE_PAGE_ID = "native-cli.terminal";
-function NativeTerminalTab({ sessionId, createNative, inventory, openRelatedSession, observeTerminal, controlTerminal }) {
-	const [owned, setOwned] = react.default.useState(null);
-	react.default.useEffect(() => {
-		if (!createNative || !sessionId) return;
-		const lease = createNative(sessionId);
-		setOwned({
-			lease,
-			sessionId,
-			createNative
-		});
-		lease.refresh();
-		return () => {
-			setOwned((current) => current?.lease === lease ? null : current);
-			lease.dispose();
-		};
-	}, [sessionId, createNative]);
-	const view = owned && owned.sessionId === sessionId && owned.createNative === createNative ? owned.lease : null;
-	return h$2("div", {
-		"data-native-cli-page": true,
-		style: { padding: 12 }
-	}, view && h$2(NativeCliDock, {
-		sessionId,
-		parentView: view,
-		initialOpen: true,
-		inventory,
-		openRelatedSession,
-		observeTerminal,
-		controlTerminal
-	}));
-}
 let xtermStyleInstalled = false;
 const screenViewKeys = /* @__PURE__ */ new WeakMap();
 let nextScreenViewKey = 0;
@@ -14728,35 +14696,33 @@ function createNativeCliVisibility({ sessions, inventory, layout }) {
 		const snapshot = inventory.getSnapshot();
 		return snapshot.loaded === true && snapshot.loading !== true && !snapshot.error;
 	};
+	const choosePanel = (panelId, message) => {
+		reconciling = true;
+		try {
+			layout.selectPanel(panelId);
+		} catch (error) {
+			console.error(message, error);
+		} finally {
+			reconciling = false;
+		}
+	};
 	const reconcile = () => {
 		if (disposed || reconciling) return;
 		const sessionId = mainViewSessionId(sessions.list.getSnapshot());
-		if (!sessionId) return;
 		const switched = sessionId !== lastSessionId;
 		lastSessionId = sessionId;
 		const panel = layout.panelInfo.getSnapshot()?.activePanelId ?? null;
+		if (panel === "native-cli" && !sessionId) {
+			choosePanel(null, "原生 CLI 未能返回会话界面");
+			if (switched) refresh();
+			return;
+		}
+		if (!sessionId) return;
 		const snapshot = inventory.getSnapshot();
 		const ownsCli = hasTerminal(snapshot, sessionId) || pending.has(sessionId);
 		if (panel === "native-cli" && !ownsCli) {
-			if (!settledInventory()) return;
-			reconciling = true;
-			try {
-				layout.selectPanel(null);
-			} catch (error) {
-				console.error("原生 CLI 未能返回会话界面", error);
-			} finally {
-				reconciling = false;
-			}
-		} else if (panel === null && ownsCli) {
-			reconciling = true;
-			try {
-				layout.selectPanel(NATIVE_MAIN_PANEL_ID);
-			} catch (error) {
-				console.error("原生 CLI 未能打开此会话的终端", error);
-			} finally {
-				reconciling = false;
-			}
-		}
+			if (switched || settledInventory()) choosePanel(null, "原生 CLI 未能返回会话界面");
+		} else if (panel === null && ownsCli) choosePanel(NATIVE_MAIN_PANEL_ID, "原生 CLI 未能打开此会话的终端");
 		if (switched) refresh();
 	};
 	const onChange = () => {
@@ -14819,7 +14785,7 @@ function installMainWorkspaceStyle() {
 * selector here: only the plugin's visibility coordinator opens this panel
 * for a session that owns a native terminal, and the dock cannot launch one.
 */
-function NativeMainWorkspace({ useSessions, createNative, inventory, openRelatedSession, observeTerminal, controlTerminal }) {
+function NativeMainWorkspace({ useSessions, createNative, inventory }) {
 	react.default.useEffect(() => {
 		installMainWorkspaceStyle();
 	}, []);
@@ -14840,9 +14806,6 @@ function NativeMainWorkspace({ useSessions, createNative, inventory, openRelated
 		sessionId,
 		createNative,
 		inventory,
-		openRelatedSession,
-		observeTerminal,
-		controlTerminal,
 		initialOpen: true,
 		sessionOwned: true,
 		allowLaunch: false,
@@ -29064,84 +29027,13 @@ function nativeInventoryState({ list }) {
 	};
 }
 
-/** A read-only subscription to one already-owned native terminal.
-* The normal panel controller is reused only for list/stream parsing and
-* replay offsets. Its launch/input/resize/close operations are never exposed
-* to either the UI or the transport adapter passed to it. */
-function nativeObserverState({ transport, row }) {
-	if (!transport || typeof transport.list !== "function" || typeof transport.stream !== "function") throw new TypeError("只读观察缺少清单或输出流能力");
-	if (!row || typeof row.sessionId !== "string" || !row.sessionId || typeof row.terminalId !== "string" || !row.terminalId || row.id !== row.terminalId) throw new TypeError("只读观察需要已归属的原始终端标识");
-	const source = nativePanelState({
-		transport: {
-			list: async (request) => {
-				const rows = await transport.list(request);
-				return Array.isArray(rows) ? rows.filter((candidate) => candidate?.sessionId === row.sessionId && candidate?.id === row.terminalId) : rows;
-			},
-			stream: (request, onItem, onFailure) => transport.stream(request, onItem, onFailure)
-		},
-		sessionId: row.sessionId
-	});
-	let disposed = false;
-	return Object.freeze({
-		getSnapshot: () => source.getSnapshot(),
-		subscribe: (listener) => disposed ? () => {} : source.subscribe(listener),
-		readOutput: (epoch, offset) => disposed ? void 0 : source.readOutput(epoch, offset),
-		refresh: () => disposed ? Promise.resolve() : source.refresh(),
-		dispose() {
-			if (disposed) return;
-			disposed = true;
-			source.dispose();
-		}
-	});
-}
-
-/** Explicit input control for one already-listed owner/session terminal.
-* Displays and writes through a private parser only via list/stream/input.
-* It never adopts a replacement terminal ID or exposes launch/resize/close. */
-function nativeInputControlState({ transport, row }) {
-	if (!transport || [
-		"list",
-		"stream",
-		"input"
-	].some((method) => typeof transport[method] !== "function")) throw new TypeError("接管输入缺少清单、输出流或输入能力");
-	if (!row || typeof row.sessionId !== "string" || !row.sessionId || typeof row.terminalId !== "string" || !row.terminalId || row.id !== row.terminalId) throw new TypeError("接管输入需要已归属的原始终端标识");
-	const source = nativePanelState({
-		transport: {
-			list: async (request) => {
-				const rows = await transport.list(request);
-				return Array.isArray(rows) ? rows.filter((candidate) => candidate?.sessionId === row.sessionId && candidate?.id === row.terminalId) : rows;
-			},
-			stream: (request, onItem, onFailure) => transport.stream(request, onItem, onFailure),
-			input: (request, ...rest) => transport.input(request, ...rest)
-		},
-		sessionId: row.sessionId
-	});
-	let disposed = false;
-	return Object.freeze({
-		getSnapshot: () => source.getSnapshot(),
-		subscribe: (listener) => disposed ? () => {} : source.subscribe(listener),
-		readOutput: (epoch, offset) => disposed ? void 0 : source.readOutput(epoch, offset),
-		refresh: () => disposed ? Promise.resolve() : source.refresh(),
-		input: (text) => disposed ? Promise.resolve() : source.input(text),
-		resumeInput: () => disposed ? Promise.resolve(false) : source.resumeInput(),
-		dispose() {
-			if (disposed) return;
-			disposed = true;
-			source.dispose();
-		}
-	});
-}
-
 /** Client UI assembly. The terminal is owned by its session; no new shell or terminal API. */
 const inject = [
 	"slots",
 	"sessions",
-	"remote",
-	"sidebarRightTabs"
+	"remote"
 ];
 async function apply(ctx) {
-	const pageId = NATIVE_PAGE_ID;
-	const kind = "native-cli-terminal";
 	const keyedSessions = /* @__PURE__ */ new Map();
 	let transport;
 	const createView = (sessionId) => {
@@ -29210,48 +29102,6 @@ async function apply(ctx) {
 	const disposers = [];
 	const idKey = (sessionId) => String(sessionId);
 	let mountRetired = false;
-	let revealTimer;
-	const cancelReveal = () => {
-		if (revealTimer !== void 0) clearTimeout(revealTimer);
-		revealTimer = void 0;
-	};
-	const revealNativeTerminal = (sessionId) => {
-		cancelReveal();
-		const sidebar = ctx.get("sidebarRight");
-		if (!sidebar || typeof sidebar.openTab !== "function" || typeof sidebar.mounted?.getSnapshot !== "function") return;
-		let attempts = 0;
-		const attempt = () => {
-			revealTimer = void 0;
-			if (mountRetired) return;
-			try {
-				if (sidebar.mounted.getSnapshot() !== sessionId) {
-					if (++attempts < 40) revealTimer = setTimeout(attempt, 50);
-					return;
-				}
-				sidebar.openTab(kind);
-			} catch {
-				if (++attempts < 40) revealTimer = setTimeout(attempt, 50);
-			}
-		};
-		attempt();
-	};
-	const openRelatedSession = (sessionId) => {
-		const workspace = ctx.get("uiWorkspace");
-		const failure = "无法打开所属会话，请先从 DSH 会话列表选择";
-		if (!workspace || typeof workspace.openSession !== "function") return "当前客户端不支持打开所属会话";
-		try {
-			const opened = workspace.openSession(sessionId);
-			if (opened && typeof opened.then === "function") return Promise.resolve(opened).then(() => {
-				if (mountRetired) return "";
-				revealNativeTerminal(sessionId);
-				return "";
-			}, () => failure);
-			revealNativeTerminal(sessionId);
-			return "";
-		} catch {
-			return failure;
-		}
-	};
 	const createNative = (sessionId) => {
 		if (!sessionId || typeof sessionId !== "string") throw new Error("尚未打开真实项目会话");
 		const key = idKey(sessionId);
@@ -29277,17 +29127,8 @@ async function apply(ctx) {
 		const service = ctx.get("remote.nativeTerminals");
 		if (!service) throw new Error("原生终端Remote命名空间不可用");
 		transport = nativePanelTransport(service);
-		const observeTerminal = (row) => nativeObserverState({
-			transport,
-			row
-		});
-		const controlTerminal = (row) => nativeInputControlState({
-			transport,
-			row
-		});
 		const inventory = nativeInventoryState({ list: (request) => transport.list(request) });
 		disposers.push(ctx.effect(() => () => inventory.dispose(), "native-cli: release inventory"));
-		disposers.push(ctx.effect(() => () => cancelReveal(), "native-cli: cancel pending terminal reveal"));
 		let visibility;
 		const revealNativeSession = (sessionId) => visibility ? visibility.admit(sessionId) : false;
 		const launchFromNewSession = (sessionId, preset) => createNativeCliForSession({
@@ -29312,38 +29153,8 @@ async function apply(ctx) {
 		}, (props) => react.default.createElement(NativeMainWorkspace, {
 			useSessions: props.useSessions,
 			createNative,
-			inventory,
-			openRelatedSession,
-			observeTerminal,
-			controlTerminal
+			inventory
 		}))));
-		disposers.push(ctx.slots.inject("sidebar.right.pane.tab", () => ctx.slots.register({
-			name: "sidebar.right.pane.tab",
-			key: pageId,
-			inject: (sessionId) => ({ nativeSessionId: sessionId })
-		}, (props) => react.default.createElement(NativeTerminalTab, {
-			...props,
-			sessionId: props.nativeSessionId,
-			createNative,
-			inventory,
-			openRelatedSession,
-			observeTerminal,
-			controlTerminal
-		}))));
-		disposers.push(ctx.slots.inject("sidebar.right.pane.tab.title", () => ctx.slots.register({
-			name: "sidebar.right.pane.tab.title",
-			key: pageId
-		}, () => "原生 CLI")));
-		disposers.push(ctx.sidebarRightTabs.register({
-			id: pageId,
-			kind,
-			title: () => "原生 CLI",
-			guide: [{
-				id: pageId,
-				title: () => "原生 CLI 终端",
-				description: () => "Claude、Codex、Agy；每会话单独终端。"
-			}]
-		}));
 		const sessions = ctx.sessions ?? ctx.get?.("sessions");
 		const layout = ctx.get("layout");
 		visibility = createNativeCliVisibility({
@@ -29354,7 +29165,6 @@ async function apply(ctx) {
 		disposers.push(ctx.effect(() => () => visibility.dispose(), "native-cli: follow the owning session"));
 		disposers.push(ctx.effect(() => async () => {
 			mountRetired = true;
-			cancelReveal();
 			for (const item of keyedSessions.values()) item.dispose();
 			keyedSessions.clear();
 			const stop = stopMount;
@@ -29363,7 +29173,6 @@ async function apply(ctx) {
 		}, "native-cli: drop view leases"));
 	} catch (error) {
 		mountRetired = true;
-		cancelReveal();
 		for (const dispose of disposers.splice(0).reverse()) try {
 			await dispose();
 		} catch (cleanupError) {
