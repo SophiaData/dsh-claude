@@ -44,12 +44,13 @@ export function availablePreviewPresetIds(executables: Readonly<Record<string, s
 }
 
 /** The roster and the launch path must resolve the same merged environment. */
-export function resolvedPreviewPresetIds(config: LaunchConfig, sourceEnv: NodeJS.ProcessEnv = process.env): Set<string> {
-  const env = inheritedEnv(sourceEnv, config.env)
+export function resolvedPreviewPresetIds(config: LaunchConfig, sourceEnv: NodeJS.ProcessEnv = process.env,
+  platform = process.platform): Set<string> {
+  const env = inheritedEnv(sourceEnv, config.env, platform)
   const cli = presets(config, env)
   const resolved: Partial<Record<'claude' | 'codex' | 'agy', string>> = {}
   for (const id of ['claude', 'codex', 'agy'] as const) {
-    const executable = resolveExecutable(cli[id].command, env, process.platform)
+    const executable = resolveExecutable(cli[id].command, env, platform)
     if (executable !== undefined) resolved[id] = executable
   }
   return availablePreviewPresetIds(resolved)

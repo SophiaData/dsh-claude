@@ -2,11 +2,14 @@ import { describe, expect, it, vi } from 'vitest'
 import { chmodSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { EventEmitter } from 'node:events'
 import {
   NATIVE_TERMINAL_PRESETS, availablePreviewPresetIds, mountNativePresetRoster, registerNativeTerminalPresets,
   resolvedPreviewPresetIds, type NativePresetRegistrar,
 } from '../src/native-host-presets.ts'
 import { nativePresetOfSession } from '../src/native-preset.js'
+import { inheritedEnv } from '../src/presets.ts'
+import { NativeTerminalManager } from '../src/terminal-manager.ts'
 
 const allIds = NATIVE_TERMINAL_PRESETS.map(item => item.id)
 
@@ -90,6 +93,55 @@ describe('official terminal preview preset registrations', () => {
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
+  })
+
+  it('replaces a differently-cased Windows PATH for both roster probes and the returned launch environment', () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-native-roster-win-'))
+    try {
+      const hostBin = join(root, 'host-bin')
+      const configuredBin = join(root, 'configured-bin')
+      mkdirSync(hostBin); mkdirSync(configuredBin)
+      writeFileSync(join(hostBin, 'claude.cmd'), 'fixture; never executed')
+      const source = { Path: hostBin, KEEP_HOST_VALUE: 'yes' }
+      const override = { PATH: configuredBin }
+      const env = inheritedEnv(source, override, 'win32')
+      expect(Object.keys(env).filter(key => key.toLowerCase() === 'path')).toEqual(['PATH'])
+      expect(env.PATH).toBe(configuredBin)
+      expect(env.Path).toBeUndefined()
+      expect(env.KEEP_HOST_VALUE).toBe('yes')
+      // The host still has claude.cmd, but an explicit empty/other PATH wins.
+      expect([...resolvedPreviewPresetIds({ env: override }, source, 'win32')]).toEqual([])
+      writeFileSync(join(configuredBin, 'codex.cmd'), 'fixture; never executed')
+      expect([...resolvedPreviewPresetIds({ env: override }, source, 'win32')]).toEqual(['native-cli-codex'])
+      // Undefined override removes all casing variants instead of inheriting one.
+      expect(Object.keys(inheritedEnv(source, { path: undefined }, 'win32'))
+        .filter(key => key.toLowerCase() === 'path')).toEqual([])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it.runIf(process.platform === 'win32')('passes only the overridden PATH value and casing to the real PTY spawn boundary', async () => {
+    const configured = join(tmpdir(), 'dsh-native-empty-path-override')
+    const pty = new EventEmitter() as any
+    Object.assign(pty, {
+      pid: 0, process: { pid: 0 }, write() {}, resize() {}, kill() {},
+      onData(fn: (...args: any[]) => void) { pty.on('data', fn) },
+      onExit(fn: (...args: any[]) => void) { pty.on('exit', fn); return { dispose() { pty.off('exit', fn) } } },
+    })
+    const captured: Array<Record<string, string>> = []
+    const adapter = {
+      spawn(_argv: string[], _cwd: string, env: Record<string, string>) { captured.push(env); return pty },
+      terminate: async () => {},
+    }
+    const manager = new NativeTerminalManager(adapter as any, {
+      env: { PATH: configured }, codexPath: process.execPath, graceMs: 10,
+    })
+    await manager.createSession({ preset: 'codex', cwd: process.cwd(), cols: 80, rows: 24 })
+    expect(captured).toHaveLength(1)
+    expect(captured[0]!.PATH).toBe(configured)
+    expect(Object.hasOwn(captured[0]!, 'Path')).toBe(false)
+    expect(Object.keys(captured[0]!).filter(key => key.toLowerCase() === 'path')).toEqual(['PATH'])
   })
 
   it('rolls back a partial registration when a later official definition conflicts', async () => {

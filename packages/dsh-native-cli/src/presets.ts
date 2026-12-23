@@ -15,10 +15,22 @@ export function presets(cfg:LaunchConfig={},env:NodeJS.ProcessEnv=process.env):R
  }
 }
 /** Pass the CLI environment, but not the host's Node-JS execution switch. */
-export function inheritedEnv(source:NodeJS.ProcessEnv=process.env,override:NodeJS.ProcessEnv={}):Record<string,string>{
+export function inheritedEnv(source:NodeJS.ProcessEnv=process.env,override:NodeJS.ProcessEnv={},platform=process.platform):Record<string,string>{
  const merged={...source,...override},result:Record<string,string>={}
-
- for(const entry of Object.entries(merged)){if(entry[1]!==undefined&&!/^ELECTRON_RUN_AS_NODE$/i.test(entry[0]))result[entry[0]]=entry[1]}
+ if(platform!=='win32'){for(const entry of Object.entries(merged)){if(entry[1]!==undefined&&!/^ELECTRON_RUN_AS_NODE$/i.test(entry[0]))result[entry[0]]=entry[1]}return result}
+ // Windows looks up environment names case-insensitively. A plain object
+ // spread would retain both `Path` and `PATH`; resolveExecutable takes the
+ // first, silently defeating an explicit override. Apply source then override
+ // with one canonical key per name so probing and the PTY get the same value.
+ const keys=new Map<string,string>()
+ const put=(key:string,value:string|undefined)=>{
+   const lower=key.toLowerCase(),previous=keys.get(lower)
+   if(previous!==undefined){delete result[previous];keys.delete(lower)}
+   if(value===undefined||lower==='electron_run_as_node')return
+   result[key]=value;keys.set(lower,key)
+ }
+ for(const entry of Object.entries(source))put(entry[0],entry[1])
+ for(const entry of Object.entries(override))put(entry[0],entry[1])
  return result
 }
 /** Resolve a real file. On Windows PATH launch requires an EXE/CMD/BAT,
