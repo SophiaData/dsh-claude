@@ -13795,7 +13795,7 @@ function useTerminalView(view) {
 	return react.default.useSyncExternalStore(view ? view.subscribe : noSubscribe, view ? view.getSnapshot : noSnapshot);
 }
 /** Mounting the panel is opt-in; it never runs a CLI on conversation open. */
-function NativeCliDock({ sessionId, createNative, parentView, initialOpen = false, inventory, openRelatedSession, observeTerminal, controlTerminal }) {
+function NativeCliDock({ sessionId, createNative, parentView, initialOpen = false, inventory, openRelatedSession, observeTerminal, controlTerminal, allowLaunch = true, showInventory = true, sessionOwned = false }) {
 	const [open, setOpen] = react.default.useState(initialOpen);
 	const [ownedView, setOwnedView] = react.default.useState(null);
 	const [draft, setDraft] = react.default.useState("");
@@ -13864,11 +13864,12 @@ function NativeCliDock({ sessionId, createNative, parentView, initialOpen = fals
 	};
 	return h$2("section", {
 		"data-native-cli-panel": true,
-		"aria-label": "原生 CLI 终端"
+		"data-native-cli-session-owned": sessionOwned ? "true" : "false",
+		"aria-label": "此会话的原生 CLI 终端"
 	}, h$2("button", {
 		type: "button",
 		onClick: () => setOpen((value) => !value)
-	}, open ? "收起终端" : "原生 CLI 终端"), open && h$2("div", null, !sessionId && h$2("p", null, "打开一个项目会话后可使用终端。"), presets.map((p) => h$2("button", {
+	}, open ? "收起终端" : "原生 CLI 终端"), open && h$2("div", null, !sessionId && h$2("p", null, "打开一个项目会话后可使用终端。"), allowLaunch && presets.map((p) => h$2("button", {
 		key: p.id,
 		type: "button",
 		"data-native-cli-preset": p.id,
@@ -13963,7 +13964,7 @@ function NativeCliDock({ sessionId, createNative, parentView, initialOpen = fals
 		screenApiRef,
 		view,
 		identity: sessionId ?? ""
-	}), inventory && h$2(NativeInventory, {
+	}), inventory && showInventory && h$2(NativeInventory, {
 		snapshot: inventoryState,
 		sessionId,
 		onRefresh: () => {
@@ -14003,7 +14004,8 @@ function NativeTerminalTab({ sessionId, createNative, inventory, openRelatedSess
 		inventory,
 		openRelatedSession,
 		observeTerminal,
-		controlTerminal
+		controlTerminal,
+		allowLaunch: false
 	}));
 }
 let xtermStyleInstalled = false;
@@ -14463,7 +14465,7 @@ const mainWorkspaceCss = `
   letter-spacing: -1px;
 }
 .dsh-nm-eyebrow { color: var(--nm-accent); font-size: 9px; font-weight: 720; letter-spacing: .14em; line-height: 1.35; }
-.dsh-nm-title { margin: 1px 0 1px; color: var(--nm-text); font-size: 20px; line-height: 1.25; font-weight: 700; letter-spacing: -.025em; }
+.dsh-nm-title { margin: 1px 0 1px; max-width: min(54vw, 720px); overflow: hidden; color: var(--nm-text); font-size: 20px; line-height: 1.25; font-weight: 700; letter-spacing: -.025em; text-overflow: ellipsis; white-space: nowrap; }
 .dsh-nm-sub { margin: 0; color: var(--nm-muted); font-size: 11.5px; line-height: 1.45; }
 .dsh-nm-meta { display: flex; align-items: center; justify-content: flex-end; gap: 12px; min-width: 0; margin-left: auto; }
 .dsh-nm-badge {
@@ -14480,24 +14482,19 @@ const mainWorkspaceCss = `
   white-space: nowrap;
 }
 .dsh-nm-badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--nm-success); box-shadow: 0 0 0 3px color-mix(in srgb, var(--nm-success) 13%, transparent); }
-.dsh-nm-session { display: inline-flex; align-items: center; gap: 8px; min-width: 0; color: var(--nm-muted); font-size: 10.5px; font-weight: 560; }
-.dsh-nm-session select {
-  height: 32px;
-  min-width: 150px;
-  max-width: 280px;
-  padding: 0 28px 0 10px;
-  border: 1px solid var(--nm-border);
-  border-radius: 9px;
-  outline: 0;
-  color: var(--nm-text);
-  background: var(--nm-layer);
-  font-size: 11.5px;
-  font-weight: 560;
-}
-.dsh-nm-session select:focus-visible { border-color: var(--nm-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--nm-accent) 12%, transparent); }
 .dsh-nm-stage { flex: 1 1 auto; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
 .dsh-nm [data-native-cli-panel] { flex: 1 1 auto; width: 100%; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: transparent; color: var(--nm-text); }
 .dsh-nm [data-native-cli-panel] > button:first-child { display: none; }
+.dsh-nm [data-native-cli-session-owned="true"] > div { grid-template-rows: 38px auto minmax(0, 1fr); }
+.dsh-nm [data-native-cli-session-owned="true"] > div > [data-native-cli-keymode],
+.dsh-nm [data-native-cli-session-owned="true"] > div > input[aria-label="发送到原生 CLI"],
+.dsh-nm [data-native-cli-session-owned="true"] > div > button[data-native-cli-close],
+.dsh-nm [data-native-cli-session-owned="true"] > div > [data-native-cli-size-controls] { grid-row: 1; }
+.dsh-nm [data-native-cli-session-owned="true"] > div > [data-native-cli-keyhint],
+.dsh-nm [data-native-cli-session-owned="true"] > div > [data-native-cli-modehint],
+.dsh-nm [data-native-cli-session-owned="true"] > div > [data-native-cli-resize-error],
+.dsh-nm [data-native-cli-session-owned="true"] > div > [role="alert"] { grid-row: 2; }
+.dsh-nm [data-native-cli-session-owned="true"] > div > [data-native-cli-surface] { grid-row: 3; }
 .dsh-nm [data-native-cli-panel] > div {
   flex: 1 1 auto;
   width: 100%;
@@ -14707,9 +14704,103 @@ const mainWorkspaceCss = `
 }
 `;
 
-/** Main-canvas workspace: official global `main` panel, not the sidebar terminal mock. */
-const h$1 = react.default.createElement;
+/** Session-owned presentation for native CLIs. No user-facing session selector. */
 const NATIVE_MAIN_PANEL_ID = "native-cli";
+/** The Workspace's real main-view selection; never guess another session from list order. */
+function mainViewSessionId(sessions) {
+	const ids = sessions?.ids;
+	if (!Array.isArray(ids)) return null;
+	return ids.find((id) => (sessions?.byId?.[id]?.retainedBy?.mainView ?? 0) > 0) ?? null;
+}
+const hasTerminal = (inventory, sessionId) => Array.isArray(inventory?.rows) && inventory.rows.some((row) => row?.sessionId === sessionId);
+/**
+* Keep the central native terminal attached to its owning session's view.
+* Only this plugin's main panel and the Conversation can be switched here.
+* A CLI launched from the New Session choice stays visible for that exact
+* session until its Host terminal is gone; other panels are never displaced.
+*/
+function createNativeCliVisibility({ sessions, inventory, layout }) {
+	if (typeof sessions?.list?.getSnapshot !== "function" || typeof sessions.list.subscribe !== "function" || typeof inventory?.getSnapshot !== "function" || typeof inventory.subscribe !== "function" || typeof inventory.refresh !== "function" || typeof layout?.panelInfo?.getSnapshot !== "function" || typeof layout.panelInfo.subscribe !== "function" || typeof layout.selectPanel !== "function") throw new TypeError("原生 CLI 会话界面缺少公开的会话、终端清单或布局服务");
+	const pending = /* @__PURE__ */ new Map();
+	let disposed = false;
+	let reconciling = false;
+	const settledInventory = () => {
+		const snapshot = inventory.getSnapshot();
+		return snapshot.loaded === true && snapshot.loading !== true && !snapshot.error;
+	};
+	const reconcile = () => {
+		if (disposed || reconciling) return;
+		const sessionId = mainViewSessionId(sessions.list.getSnapshot());
+		if (!sessionId) return;
+		const panel = layout.panelInfo.getSnapshot()?.activePanelId ?? null;
+		const snapshot = inventory.getSnapshot();
+		const ownsCli = hasTerminal(snapshot, sessionId) || pending.has(sessionId);
+		if (panel === "native-cli" && !ownsCli) {
+			if (!settledInventory()) return;
+			reconciling = true;
+			try {
+				layout.selectPanel(null);
+			} catch (error) {
+				console.error("原生 CLI 未能返回会话界面", error);
+			} finally {
+				reconciling = false;
+			}
+			return;
+		}
+		if (panel === null && ownsCli) {
+			reconciling = true;
+			try {
+				layout.selectPanel(NATIVE_MAIN_PANEL_ID);
+			} catch (error) {
+				console.error("原生 CLI 未能打开此会话的终端", error);
+			} finally {
+				reconciling = false;
+			}
+		}
+	};
+	const onChange = () => {
+		if (disposed) return;
+		const snapshot = inventory.getSnapshot();
+		if (settledInventory()) {
+			for (const [sessionId, revision] of pending) if (snapshot.revision > revision) pending.delete(sessionId);
+		}
+		reconcile();
+	};
+	const offInventory = inventory.subscribe(onChange);
+	const offSessions = sessions.list.subscribe(reconcile);
+	const offLayout = layout.panelInfo.subscribe(reconcile);
+	const refresh = () => {
+		if (disposed) return;
+		try {
+			Promise.resolve(inventory.refresh()).catch(() => {});
+		} catch {}
+	};
+	const admit = (sessionId) => {
+		if (disposed || typeof sessionId !== "string" || !sessionId) return false;
+		const snapshot = inventory.getSnapshot();
+		if (!hasTerminal(snapshot, sessionId)) pending.set(sessionId, snapshot.revision);
+		reconcile();
+		refresh();
+		return mainViewSessionId(sessions.list.getSnapshot()) === sessionId && layout.panelInfo.getSnapshot()?.activePanelId === "native-cli";
+	};
+	refresh();
+	reconcile();
+	return {
+		admit,
+		reconcile,
+		dispose() {
+			if (disposed) return;
+			disposed = true;
+			pending.clear();
+			offLayout();
+			offSessions();
+			offInventory();
+		}
+	};
+}
+
+/** Full-width terminal for the session that chose a CLI at creation. */
+const h$1 = react.default.createElement;
 let installed$1 = false;
 function installMainWorkspaceStyle() {
 	if (installed$1 || typeof document === "undefined") return;
@@ -14721,79 +14812,41 @@ function installMainWorkspaceStyle() {
 	}
 	installed$1 = true;
 }
-/** The sidebar owns navigation, label, selection and icon sizing. */
-function NativeMainWorkspaceIcon({ size = 16 }) {
-	const edge = Number.isFinite(size) ? size : 16;
-	return h$1("svg", {
-		width: edge,
-		height: edge,
-		viewBox: "0 0 20 20",
-		fill: "none",
-		"aria-hidden": true
-	}, h$1("rect", {
-		x: 2.25,
-		y: 3.25,
-		width: 15.5,
-		height: 13.5,
-		rx: 3.4,
-		stroke: "currentColor",
-		strokeWidth: 1.45
-	}), h$1("path", {
-		d: "M5.8 7.7l3 2.4-3 2.4",
-		stroke: "currentColor",
-		strokeWidth: 1.55,
-		strokeLinecap: "round",
-		strokeLinejoin: "round"
-	}), h$1("path", {
-		d: "M10.4 12.6h3.6",
-		stroke: "currentColor",
-		strokeWidth: 1.55,
-		strokeLinecap: "round"
-	}));
-}
 /**
-* Global main panels are root-scoped, so the host supplies no sessionId prop.
-* Bind to the Workspace's main-view session from the public session list;
-* the dropdown can override it without changing the host's conversation.
-* Only the bound session is refreshed and launched here; changing the binding
-* attaches its owner lease without touching any other session's terminal.
+* The main slot is root-scoped, so bind presentation to the Workspace's real
+* main-view selection. There is no fallback to a list row and no session
+* selector here: only the plugin's visibility coordinator opens this panel
+* for a session that owns a native terminal, and the dock cannot launch one.
 */
-function NativeMainWorkspace({ useSessions, createNative }) {
+function NativeMainWorkspace({ useSessions, createNative, inventory, openRelatedSession, observeTerminal, controlTerminal }) {
 	react.default.useEffect(() => {
 		installMainWorkspaceStyle();
 	}, []);
 	const sessions = useSessions((snapshot) => snapshot);
-	const ids = Array.isArray(sessions?.ids) ? sessions.ids : [];
-	const [chosen, setChosen] = react.default.useState(null);
-	react.default.useEffect(() => {
-		if (chosen !== null && !ids.includes(chosen)) setChosen(null);
-	}, [chosen, ids]);
-	const current = ids.find((id) => (sessions?.byId?.[id]?.retainedBy?.mainView ?? 0) > 0) ?? null;
-	const sessionId = chosen !== null && ids.includes(chosen) ? chosen : current ?? ids[0] ?? null;
-	const label = (id) => sessions?.byId?.[id]?.displayTitle || sessions?.byId?.[id]?.title || "未命名会话";
+	const sessionId = mainViewSessionId(sessions);
+	if (!sessionId) return null;
+	const title = sessions?.byId?.[sessionId]?.displayTitle || sessions?.byId?.[sessionId]?.title || "未命名会话";
 	return h$1("main", {
 		className: "dsh-nm",
 		"data-native-cli-main": true,
-		"aria-label": "原生 CLI 工作区"
+		"data-native-cli-session": sessionId,
+		"aria-label": `${title} · 原生 CLI`
 	}, h$1("header", { className: "dsh-nm-header" }, h$1("div", { className: "dsh-nm-brand" }, h$1("span", {
 		className: "dsh-nm-logo",
 		"aria-hidden": true
-	}, ">_"), h$1("div", null, h$1("div", { className: "dsh-nm-eyebrow" }, "LOCAL CLI WORKSPACE"), h$1("h1", { className: "dsh-nm-title" }, "原生 CLI 工作区"), h$1("p", { className: "dsh-nm-sub" }, "在主画布中直接运行与操作原生编码代理"))), h$1("div", { className: "dsh-nm-meta" }, ids.length > 0 && h$1("label", { className: "dsh-nm-session" }, h$1("span", null, "关联会话"), h$1("select", {
-		value: sessionId ?? "",
-		"aria-label": "选择终端关联的会话",
-		onChange: (event) => setChosen(event.target.value)
-	}, ids.map((id) => h$1("option", {
-		key: id,
-		value: id
-	}, label(id))))), h$1("span", { className: "dsh-nm-badge" }, "本机原生 PTY"))), h$1("div", { className: "dsh-nm-stage" }, sessionId ? h$1(NativeCliDock, {
+	}, ">_"), h$1("div", null, h$1("div", { className: "dsh-nm-eyebrow" }, "当前会话 · 原生 CLI"), h$1("h1", { className: "dsh-nm-title" }, title), h$1("p", { className: "dsh-nm-sub" }, "终端属于这个会话，新建会话时选择 Claude、Codex 或 Agy"))), h$1("div", { className: "dsh-nm-meta" }, h$1("span", { className: "dsh-nm-badge" }, "本机原生 PTY"))), h$1("div", { className: "dsh-nm-stage" }, h$1(NativeCliDock, {
 		key: sessionId,
 		sessionId,
 		createNative,
-		initialOpen: true
-	}) : h$1("div", {
-		className: "dsh-nm-empty",
-		role: "status"
-	}, h$1("strong", null, "先打开一个项目会话"), h$1("p", null, "原生终端需要关联到一个真实会话。请在左侧新建或打开会话，然后回到「原生 CLI」启动终端。"))), h$1("footer", { className: "dsh-nm-foot" }, h$1("span", { className: "nm-hints" }, h$1("kbd", null, "Enter"), " 发送 · ", h$1("kbd", null, "Ctrl+Shift+Backspace"), " 退出直传"), h$1("span", null, "输入仅发送到所选会话的原生终端 · 进程由宿主管理")));
+		inventory,
+		openRelatedSession,
+		observeTerminal,
+		controlTerminal,
+		initialOpen: true,
+		sessionOwned: true,
+		allowLaunch: false,
+		showInventory: false
+	})), h$1("footer", { className: "dsh-nm-foot" }, h$1("span", { className: "nm-hints" }, h$1("kbd", null, "Enter"), " 发送 · ", h$1("kbd", null, "Ctrl+Shift+Backspace"), " 退出直传"), h$1("span", null, "输入仅发送到此会话的原生终端 · 进程由宿主管理")));
 }
 
 /** Optional native CLI creation on the official blank New Session surface. */
@@ -14883,12 +14936,12 @@ function installNewSessionCliStyle() {
 }
 const messageOf = (error) => error instanceof Error ? error.message : String(error || "");
 /**
-* Create only for the explicitly selected blank Session, then reveal the
-* existing central workspace. A live terminal is reused by NativeCliDock and
+* Create only for the explicitly selected blank Session, then show the
+* terminal owned by that same Session. A live terminal is reused by NativeCliDock and
 * never launched a second time here. Releasing this short-lived client view
 * only detaches it; the Host owns process lifetime.
 */
-async function createNativeCliForSession({ createNative, refreshInventory, selectPanel }, sessionId, preset) {
+async function createNativeCliForSession({ createNative, revealNative }, sessionId, preset) {
 	if (!sessionId || !presets.some((item) => item.id === preset)) return {
 		ok: false,
 		error: "请选择一个原生 CLI"
@@ -14914,16 +14967,9 @@ async function createNativeCliForSession({ createNative, refreshInventory, selec
 			ok: false,
 			error: "原生 CLI 未能启动，请查看终端状态"
 		};
-		try {
-			Promise.resolve(refreshInventory()).catch(() => {});
-		} catch {}
-		if (typeof selectPanel !== "function") return {
+		if (typeof revealNative !== "function" || revealNative(sessionId) === false) return {
 			ok: false,
-			error: "当前客户端无法打开原生 CLI 主画布"
-		};
-		if (selectPanel("native-cli") === false) return {
-			ok: false,
-			error: "当前客户端无法打开原生 CLI 主画布"
+			error: "当前客户端无法打开此会话的原生 CLI 界面"
 		};
 		return { ok: true };
 	} catch (error) {
@@ -29085,9 +29131,10 @@ function nativeInputControlState({ transport, row }) {
 	});
 }
 
-/** Client UI assembly for the existing sidebar. No new shell or terminal API. */
+/** Client UI assembly. The terminal is owned by its session; no new shell or terminal API. */
 const inject = [
 	"slots",
+	"sessions",
 	"remote",
 	"sidebarRightTabs"
 ];
@@ -29240,15 +29287,11 @@ async function apply(ctx) {
 		const inventory = nativeInventoryState({ list: (request) => transport.list(request) });
 		disposers.push(ctx.effect(() => () => inventory.dispose(), "native-cli: release inventory"));
 		disposers.push(ctx.effect(() => () => cancelReveal(), "native-cli: cancel pending terminal reveal"));
-		const showNativeWorkspace = () => {
-			const layout = ctx.get("layout");
-			if (!layout || typeof layout.selectPanel !== "function") return false;
-			return layout.selectPanel(NATIVE_MAIN_PANEL_ID) !== false;
-		};
+		let visibility;
+		const revealNativeSession = (sessionId) => visibility ? visibility.admit(sessionId) : false;
 		const launchFromNewSession = (sessionId, preset) => createNativeCliForSession({
 			createNative,
-			refreshInventory: () => inventory.refresh(),
-			selectPanel: showNativeWorkspace
+			revealNative: revealNativeSession
 		}, sessionId, preset);
 		disposers.push(ctx.slots.inject("conversation.hero.options", () => ctx.slots.register({
 			name: "conversation.hero.options",
@@ -29260,21 +29303,19 @@ async function apply(ctx) {
 			useSessions: props.useSessions,
 			inventory,
 			launchNative: launchFromNewSession,
-			openNative: showNativeWorkspace
+			openNative: () => revealNativeSession(props.sessionId)
 		}))));
 		disposers.push(ctx.slots.inject("main", () => ctx.slots.register({
 			name: "main",
 			key: NATIVE_MAIN_PANEL_ID
 		}, (props) => react.default.createElement(NativeMainWorkspace, {
 			useSessions: props.useSessions,
-			createNative
+			createNative,
+			inventory,
+			openRelatedSession,
+			observeTerminal,
+			controlTerminal
 		}))));
-		disposers.push(ctx.slots.inject("sidebar.panellist", () => ctx.slots.register({
-			name: "sidebar.panellist",
-			id: NATIVE_MAIN_PANEL_ID,
-			order: 30,
-			label: "原生 CLI"
-		}, NativeMainWorkspaceIcon)));
 		disposers.push(ctx.slots.inject("sidebar.right.pane.tab", () => ctx.slots.register({
 			name: "sidebar.right.pane.tab",
 			key: pageId,
@@ -29302,6 +29343,14 @@ async function apply(ctx) {
 				description: () => "Claude、Codex、Agy；每会话单独终端。"
 			}]
 		}));
+		const sessions = ctx.sessions ?? ctx.get?.("sessions");
+		const layout = ctx.get("layout");
+		visibility = createNativeCliVisibility({
+			sessions,
+			inventory,
+			layout
+		});
+		disposers.push(ctx.effect(() => () => visibility.dispose(), "native-cli: follow the owning session"));
 		disposers.push(ctx.effect(() => async () => {
 			mountRetired = true;
 			cancelReveal();
