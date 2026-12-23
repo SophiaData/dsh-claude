@@ -97,7 +97,9 @@ jobs:
           $resolve = Join-Path $env:RUNNER_TEMP 'native-prebuild-resolution'
           if (Test-Path -LiteralPath $resolve) { Write-Error 'unexpected existing resolution directory'; exit 1 }
           New-Item -ItemType Directory -Path $resolve | Out-Null
-          Copy-Item -LiteralPath packages/dsh-native-cli/package.json -Destination (Join-Path $resolve 'package.json')
+          $manifest = Get-Content -Raw -LiteralPath packages/dsh-native-cli/package.json | ConvertFrom-Json -AsHashtable
+          $manifest.Remove('devDependencies')
+          $manifest | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath (Join-Path $resolve 'package.json') -Encoding utf8NoBOM
           Push-Location $resolve
           try {
             $env:CI = 'true'
