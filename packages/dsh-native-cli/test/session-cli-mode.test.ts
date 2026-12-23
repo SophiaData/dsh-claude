@@ -16,11 +16,12 @@ function observable<T>(value: T) {
   }
 }
 
+const officialPreset = (value: string) => value === 'standard' || value.startsWith('native-cli-') ? value : `native-cli-${value}`
 const sessionList = (mainId: string | null, ids = mainId ? [mainId] : [], presets: Record<string, string> = {}) => ({
   ids,
   byId: Object.fromEntries(ids.map(id => [id, {
     id, displayTitle: id, blank: true, retainedBy: id === mainId ? { mainView: 1 } : {},
-    projectionValues: { agentPreset: presets[id] ?? 'claude' },
+    projectionValues: { agentPreset: officialPreset(presets[id] ?? 'claude') },
   }])),
 })
 
@@ -234,6 +235,22 @@ describe('native CLI session visibility', () => {
     expect(view.panelInfo.getSnapshot().activePanelId).toBeNull()
     terminals.set({ ...terminals.getSnapshot(), revision: 3, rows: [row('session-new', 'codex')] })
     expect(view.panelInfo.getSnapshot().activePanelId).toBe(NATIVE_MAIN_PANEL_ID)
+    visibility.dispose()
+  })
+
+  it('does not admit a generic Claude or other same-named runtime as this terminal package', () => {
+    const raw = sessionList('session-new', ['session-new'])
+    raw.byId['session-new'].projectionValues.agentPreset = 'claude'
+    const sessions = observable(raw)
+    const terminals = inventory()
+    const view = layout()
+    const visibility = createNativeCliVisibility({ sessions: { list: sessions }, inventory: terminals, layout: view })
+    expect(visibility.admit('session-new')).toBe(false)
+    expect(view.selectPanel).not.toHaveBeenCalled()
+    // Even a stale terminal row with the same CLI name cannot assert ownership
+    // when the official preset is not explicitly owned by this package.
+    terminals.set({ ...terminals.getSnapshot(), revision: 2, rows: [row('session-new', 'claude')] })
+    expect(view.panelInfo.getSnapshot().activePanelId).toBeNull()
     visibility.dispose()
   })
 

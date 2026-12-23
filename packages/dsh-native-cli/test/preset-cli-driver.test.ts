@@ -14,11 +14,15 @@ const tick = () => new Promise(resolve => setTimeout(resolve, 0))
 
 function sessionList(assignments: Record<string, string | null> = { 's-a': 'claude' }, mainId: string | null = 's-a') {
   const ids = Object.keys(assignments)
+  // Fixtures use the CLI name as shorthand; the official projection carries
+  // this package's explicitly owned preset ID.
+  const official = (value: string | null) => value === null || value === 'standard' || value.startsWith('native-cli-')
+    ? value : `native-cli-${value}`
   return {
     ids,
     byId: Object.fromEntries(ids.map(id => [id, {
       blank: true, retainedBy: id === mainId ? { mainView: 1 } : {},
-      projectionValues: { agentPreset: assignments[id] },
+      projectionValues: { agentPreset: official(assignments[id]) },
     }])),
   }
 }
@@ -106,10 +110,15 @@ function createFixture(assignments: Record<string, string | null> = { 's-a': 'cl
 
 describe('native CLI follows the official Session preset', () => {
   it('reads the official projection before the documented legacy summary field', () => {
-    const current = { byId: { s: { projectionValues: { agentPreset: 'codex' }, agentPreset: 'claude' } } }
+    const current = { byId: { s: { projectionValues: { agentPreset: 'native-cli-codex' }, agentPreset: 'native-cli-claude' } } }
     expect(nativePresetOfSession(current as any, 's')).toBe('codex')
-    expect(nativePresetOfSession({ byId: { s: { agentPreset: 'agy' } } } as any, 's')).toBe('agy')
+    expect(nativePresetOfSession({ byId: { s: { agentPreset: 'native-cli-agy' } } } as any, 's')).toBe('agy')
     expect(nativePresetOfSession({ byId: { s: { projectionValues: { agentPreset: 'standard' } } } } as any, 's')).toBeNull()
+    // Generic runtime names belong to other compositions and must never be
+    // claimed as this terminal package's marker.
+    for (const generic of ['claude', 'codex', 'agy', 'native-cli-claude-other', ' ']) {
+      expect(nativePresetOfSession({ byId: { s: { projectionValues: { agentPreset: generic } } } } as any, 's')).toBeNull()
+    }
   })
 
   it('launches a genuine terminal for the exact blank active Session, then presents the running preset once', async () => {
@@ -120,6 +129,24 @@ describe('native CLI follows the official Session preset', () => {
     expect(f.launches).toEqual([{ sessionId: 's-a', preset: 'claude' }])
     expect(f.rows.get('terminal-1')).toMatchObject({ sessionId: 's-a', preset: 'claude', status: 'running' })
     expect(f.revealNative).toHaveBeenCalledWith('s-a')
+    expect(f.onError).not.toHaveBeenCalled()
+    f.driver.dispose()
+  })
+
+  it('never launches from another composition that merely uses a generic claude, codex or agy name', async () => {
+    const f = createFixture({ 's-a': 'standard' })
+    const original = f.sessionStore.getSnapshot()
+    for (const generic of ['claude', 'codex', 'agy']) {
+      f.sessionStore.set({ ...original, byId: { 's-a': { ...original.byId['s-a'], projectionValues: { agentPreset: generic } } } })
+      f.driver.reconcile(); await tick()
+      expect(f.launches).toEqual([])
+      expect(f.revealNative).not.toHaveBeenCalled()
+    }
+    // Selecting a preset explicitly owned by this package is the only path
+    // that starts its terminal.
+    f.choose({ 's-a': 'claude' })
+    await vi.waitFor(() => expect(f.launches).toHaveLength(1))
+    expect(f.launches).toEqual([{ sessionId: 's-a', preset: 'claude' }])
     expect(f.onError).not.toHaveBeenCalled()
     f.driver.dispose()
   })

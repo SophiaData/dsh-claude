@@ -6,8 +6,8 @@
 
 | 宿主公开面 | 实际契约 | 本包如何使用 |
 | --- | --- | --- |
-| `agent-preset-registry` / `@deepseek-ai/dsh-agent-preset` | 官方预设是普通 Cordis 行声明的 Agent 组合。预设选择与当前 Agent 的 `agentPreset` 由 DSH 持有。 | 本包**不注册**预设控件、下拉或标签。官方预设决定 Session 的 `agentPreset`；`preset-cli-driver.js` 只读取它。预设名册本身由部署方提供：仓内现有 `@sophiadata-ai/dsh-claude` 提供 `claude`；本包不新增 Host 预设声明，也不把缺失的 `codex`/`agy` 名册说成已具备。 |
-| `sessions.list` / `useSessions` | 客户端公开快照含 `retainedBy.mainView`、`blank`、`projectionValues.agentPreset`；少数旧 Host 用该行上的 `agentPreset`。 | 只对当前 `mainView` 中仍为空白且记录了 `claude`/`codex`/`agy` 的精确 Session 自动请求其真实原生 CLI。已有非空白会话、普通预设和其他会话不触发；同预设终端（含已退出）直接显示，不重复启动，退出也不自动重开。改选另一原生预设或非原生预设时，驱动串行关闭旧终端并等确认释放后再启动新预设或归还 Conversation；启动在途改变选择/切换会话，在响应后回收不需要的终端。错误只到控制台，尚无独立 DSH 通知 UI。 |
+| `agent-preset-registry` / `@deepseek-ai/dsh-agent-preset` | 官方预设是普通 Cordis 行声明的 Agent 组合。预设选择与当前 Agent 的 `agentPreset` 由 DSH 持有。 | 本包**不注册**预设控件、下拉或标签。`preset-cli-driver.js` 只读取官方投影，而且只认本包显式保留的 ID：`native-cli-claude` / `native-cli-codex` / `native-cli-agy`。通用 `claude` 属于仓内另一条官方 SDK 桥接预设，**绝不会**被此终端接管。本包仍不声明这些保留 ID 的官方预设行；部署尚未提供它们时，终端不会自动出现。 |
+| `sessions.list` / `useSessions` | 客户端公开快照含 `retainedBy.mainView`、`blank`、`projectionValues.agentPreset`；少数旧 Host 用该行上的 `agentPreset`。 | 仅当当前 `mainView` 的官方投影是上述专用 ID，且该 Session 仍为空白时，才用普通 CLI 名（`claude`/`codex`/`agy`）请求真实 PTY。已有非空白会话、通用 `claude`/`codex`/`agy` 预设和其他会话不触发；同终端预设（含已退出）直接显示，不重复启动，退出也不自动重开。改选另一个专用预设或非专用预设时，驱动串行关闭旧终端并等确认释放后再启动新终端或归还 Conversation；启动在途改变选择/切换会话，在响应后回收不需要的终端。错误只到控制台，尚无独立 DSH 通知 UI。 |
 | `ctx.slots.register('main', { key: 'native-cli' })` + `ctx.layout` | 官方全局面板槽可替换中央内容，左侧会话导航仍由 DSH 自身渲染。它不携带 sessionId，也不把 Conversation 转成原生 CLI。 | 仅当当前会话的官方预设为原生 CLI，且 Host 行属于该精确会话并与该预设一致，或本驱动刚为该预设成功请求显示时，`session-cli-mode.js` 才打开此主面板；失去 `mainView`、非原生或更换预设时归还 DSH Conversation。不注册 `sidebar.panellist`、右栏标签、`conversation.hero.options` 或任何自建预设选择。 |
 | `conversation.hero.options` 等 Conversation 扩展 | DSH 原生输入与头部属于 DSH Conversation。 | 本包不再向它们贡献任何 UI；原 `new-session-cli.js`/`NativeSessionCliOption` 仅保留旧模块与隔离测试，不由 `panel-mount.js` 注册。因此新建会话的预设必须由安装的 DSH 原生名册/控件提供，本包不保证该名册包含哪些条目。 |
 
