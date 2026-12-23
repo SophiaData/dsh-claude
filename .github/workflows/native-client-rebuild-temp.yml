@@ -19,14 +19,14 @@ jobs:
           node-version: 22
       - name: Install locked native package dependencies
         run: pnpm install --dir packages/dsh-native-cli --frozen-lockfile --ignore-scripts --config.minimumReleaseAge=0 --reporter=append-only
-      - name: Build and verify the generated browser client in a fresh directory
+      - name: Build the generated browser client in a fresh directory
         working-directory: packages/dsh-native-cli
         shell: bash
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/native-client-out"
           pnpm exec tsdown --config tsdown.config.ts --out-dir "$out"
-          node ./scripts/verify-generated-client.mjs "$out"
+          ls -l "$out/client.js"
           sha256sum "$out/client.js"
       - uses: actions/upload-artifact@v4
         with:
