@@ -1,0 +1,35 @@
+name: Temporary native client rebuild
+on:
+  push:
+    paths:
+      - .github/workflows/native-client-rebuild-temp.yml
+permissions:
+  contents: read
+jobs:
+  rebuild:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 11.28.5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Install locked native package dependencies
+        run: pnpm install --dir packages/dsh-native-cli --frozen-lockfile --ignore-scripts --config.minimumReleaseAge=0 --reporter=append-only
+      - name: Build and verify the generated browser client in a fresh directory
+        working-directory: packages/dsh-native-cli
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/native-client-out"
+          pnpm exec tsdown --config tsdown.config.ts --out-dir "$out"
+          node ./scripts/verify-generated-client.mjs "$out"
+          sha256sum "$out/client.js"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-client-rebuilt
+          path: ${{ runner.temp }}/native-client-out/client.js
+          if-no-files-found: error
