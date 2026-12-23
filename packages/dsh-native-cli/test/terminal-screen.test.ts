@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
 import { afterEach, expect, it, vi } from 'vitest'
 import { NativeCliDock, NativeTerminalTab } from '../src/panel.js'
+import { apply as applyPanel } from '../src/panel-mount.js'
 import { nativeInventoryState } from '../src/inventory-core.js'
 
 const tick = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms))
@@ -186,17 +187,33 @@ it('keeps a real lease subscribed through StrictMode and collapse during a pendi
     input: vi.fn(async () => ({ ok: false, error: { message: 'write rejected by Host' } })), resize: vi.fn(async () => ({ ok: true, value: undefined })),
     close: vi.fn(async () => ({ ok: true, value: { exitCode: 0 } })), stream: vi.fn(() => handle),
   }
-  let mountedSession = 'session-real-lease'
-  let snapshotThrowsOnce = true
-  const sidebarRight = { mounted: { getSnapshot: () => {
-    if (snapshotThrowsOnce) { snapshotThrowsOnce = false; throw new Error('seat transitioning') }
-    return mountedSession
-  } },
-    openTab: vi.fn().mockImplementationOnce(() => { throw new Error('target seat not ready') }) }
-  const uiWorkspace = { openSession: vi.fn((target: string) => { mountedSession = target }) }
-  // NativeTerminalTab is an internal reusable dock component, not a registered
-  // entry point. Exercise its StrictMode lease and collapse behavior directly.
-  const TabComponent = NativeTerminalTab
+  // Exercise the reusable dock's StrictMode lease and collapse behavior with
+  // the real controller factory from the main-canvas registration. This wrapper
+  // is test-only: no right-dock slot/guide is registered by the plugin.
+  const registrations: Array<{ options: any; component: any }> = []
+  let activePanelId: string | null = null
+  const layout = {
+    panelInfo: { getSnapshot: () => ({ activePanelId }), subscribe: () => () => {} },
+    selectPanel: vi.fn((panelId: string | null) => { activePanelId = panelId }),
+  }
+  const ctx = {
+    remote: { $mount: vi.fn(async () => vi.fn()) },
+    sessions: { list: { getSnapshot: () => ({
+      ids: ['session-real-lease'], byId: { 'session-real-lease': { retainedBy: { mainView: 1 } } },
+    }), subscribe: () => () => {} } },
+    get: (key: string) => key === 'remote.nativeTerminals' ? service : key === 'layout' ? layout : undefined,
+    slots: {
+      register: (options: any, component: any) => { registrations.push({ options, component }); return component },
+      inject: (_name: string, factory: () => any) => { factory(); return vi.fn() },
+    },
+    effect: () => vi.fn(),
+  }
+  await applyPanel(ctx as any)
+  const mainProps = registrations.find(entry => entry.options.name === 'main')!.component({}).props
+  expect(registrations.filter(entry => entry.options.name !== 'main')).toHaveLength(1)
+  const TabComponent = (props: any) => React.createElement(NativeTerminalTab, {
+    ...mainProps, sessionId: props.nativeSessionId,
+  })
   host = document.createElement('div')
   document.body.appendChild(host)
   const root = createRoot(host)
@@ -206,7 +223,7 @@ it('keeps a real lease subscribed through StrictMode and collapse during a pendi
   })) })
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ measureText: (value: string) => ({ width: value.length * 7 }) } as any)
   await act(async () => {
-    root.render(React.createElement(React.StrictMode, null, React.createElement(TabComponent, { sessionId: 'session-real-lease' })))
+    root.render(React.createElement(React.StrictMode, null, React.createElement(TabComponent, { nativeSessionId: 'session-real-lease' })))
     await tick(20)
   })
   // Effect replay must leave the panel subscribed through its new real lease.
@@ -217,13 +234,8 @@ it('keeps a real lease subscribed through StrictMode and collapse during a pendi
   await vi.waitFor(() => expect(host!.querySelector('[data-native-cli-inventory-row="terminal-other"]')?.textContent)
     .toContain('Codex · PID 4200 · 运行中 · 100 × 28 · 其他已归属会话'), { timeout: 2500 })
   expect(host.querySelector('[data-native-cli-inventory-current="true"]')).toBeNull()
-  const openOther = host.querySelector('[data-native-cli-inventory-open="terminal-other"]') as HTMLButtonElement
-  expect(openOther?.textContent).toBe('转到所属会话')
-  await act(async () => { openOther.click(); await tick(20) })
-  expect(uiWorkspace.openSession.mock.calls).toEqual([['session-other']])
-  await vi.waitFor(() => expect(sidebarRight.openTab).toHaveBeenCalledTimes(2), { timeout: 2500 })
-  expect(sidebarRight.openTab).toHaveBeenCalledWith('native-cli-terminal')
-  expect(host.querySelector('[data-native-cli-inventory-navigation-error]')).toBeNull()
+  // The internal dock is not registered with a host navigation service here.
+  expect(host.querySelector('[data-native-cli-inventory-open]')).toBeNull()
   expect(service.input).not.toHaveBeenCalled()
   expect(service.close).not.toHaveBeenCalled()
   // Collapsing only hides the body. It must not dispose the controller while
