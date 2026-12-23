@@ -4,6 +4,6 @@
     "noEmit": true, "allowImportingTsExtensions": true, "skipLibCheck": true,
     "esModuleInterop": true, "types": ["node"]
   },
-  "include": ["src/ring.ts", "src/protocol.ts", "src/frames.ts", "src/index.ts", "src/terminal.ts", "src/session-lifecycle.ts", "src/native-management-proto.ts", "src/terminal-manager.ts", "src/presets.ts", "src/terminal-service.ts", "src/host-entry.ts"],
+  "include": ["src/ring.ts", "src/protocol.ts", "src/frames.ts", "src/index.ts", "src/terminal.ts", "src/session-lifecycle.ts", "src/native-management-proto.ts", "src/terminal-manager.ts", "src/presets.ts", "src/terminal-service.ts", "src/native-host-presets.ts", "src/host-entry.ts"],
   "exclude": ["src/socket.ts"]
 }

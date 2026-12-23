@@ -2,8 +2,9 @@
 import { presets } from './panel-core.js'
 
 // Generic names such as `claude` belong to other runtime compositions (the
-// repository's official Claude preset is an Agent SDK bridge). This is only a
-// naming convention: the official registry does not reserve these ids for us.
+// repository's official Claude preset is an Agent SDK bridge). The Host entry
+// registers these three empty preview presets; the client only matches their
+// projection and never infers ownership from a generic CLI name.
 const presetIds = new Map(presets.map(item => [`native-cli-${item.id}`, item.id]))
 
 /** The official projection is authoritative; legacy summaries may carry the field directly. */

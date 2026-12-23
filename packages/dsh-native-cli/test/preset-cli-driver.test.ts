@@ -15,7 +15,7 @@ const tick = () => new Promise(resolve => setTimeout(resolve, 0))
 function sessionList(assignments: Record<string, string | null> = { 's-a': 'claude' }, mainId: string | null = 's-a') {
   const ids = Object.keys(assignments)
   // Fixtures use the CLI name as shorthand; the official projection carries
-  // this package's specific trigger name (a naming convention, not registration).
+  // this package's specific trigger name, registered by the Host preview entry.
   const official = (value: string | null) => value === null || value === 'standard' || value.startsWith('native-cli-')
     ? value : `native-cli-${value}`
   return {

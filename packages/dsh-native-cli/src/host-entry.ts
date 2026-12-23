@@ -3,6 +3,7 @@ import { createRequire } from 'node:module'
 import { NativeTerminalService } from './terminal-service.ts'
 import { trackedProcessIds, waitProcessesAbsent } from './session-lifecycle.ts'
 import type { LaunchConfig } from './presets.ts'
+import { registerNativeTerminalPresets, type NativePresetRegistrar } from './native-host-presets.ts'
 
 type ServiceConfig = NonNullable<ConstructorParameters<typeof NativeTerminalService>[1]>
 
@@ -51,8 +52,8 @@ export function loadNativeAdapter(): NonNullable<ServiceConfig['backend']> {
   }
 }
 
-export const inject = ['agents', 'typert']
-export function apply(ctx: any, config: NativeDeploymentConfig = {}) {
+export const inject = ['agents', 'agentPresets', 'typert']
+export async function apply(ctx: any, config: NativeDeploymentConfig = {}) {
   const { backend, releaseExited, ...limits } = config
   const graceMs = limits.graceMs ?? 1500
   ctx.plugin(NativeTerminalService, {
@@ -65,4 +66,9 @@ export function apply(ctx: any, config: NativeDeploymentConfig = {}) {
       await waitNativeProcessesAbsent(pty, pid, graceMs)
     }),
   })
+  // The official roster entries are owned by this plugin's lifetime. They are
+  // deliberately empty compositions: selecting one advertises the real native
+  // terminal preview, not DSH Agent tools, routing or approvals.
+  await ctx.effect(() => registerNativeTerminalPresets(ctx.agentPresets as NativePresetRegistrar),
+    'native-cli: experimental official terminal preview presets')
 }
