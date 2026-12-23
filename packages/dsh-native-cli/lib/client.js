@@ -14495,6 +14495,20 @@ const mainWorkspaceCss = `
   font: 12px/1.5 Consolas, "Cascadia Mono", monospace;
   white-space: normal;
 }
+.dsh-nm [data-native-cli-transition-error] {
+  margin: auto;
+  padding: 20px 24px;
+  max-width: 560px;
+  color: #ffd6d1;
+  font: 14px/1.65 system-ui, sans-serif;
+}
+.dsh-nm [data-native-cli-transition-error] strong { font-size: 16px; }
+.dsh-nm [data-native-cli-transition-error] p { margin: 8px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.dsh-nm [data-native-cli-retry-transition] {
+  margin-top: 6px;
+  padding: 6px 14px;
+  cursor: pointer;
+}
 `;
 
 /** Read this terminal's package-specific trigger names from DSH's official Session projection. */
@@ -14521,8 +14535,9 @@ const hasTerminal = (inventory, sessionId, preset) => Array.isArray(inventory?.r
 * A CLI launched from the New Session choice stays visible for that exact
 * session until its Host terminal is gone; other panels are never displaced.
 */
-function createNativeCliVisibility({ sessions, inventory, layout }) {
+function createNativeCliVisibility({ sessions, inventory, layout, failures }) {
 	if (typeof sessions?.list?.getSnapshot !== "function" || typeof sessions.list.subscribe !== "function" || typeof inventory?.getSnapshot !== "function" || typeof inventory.subscribe !== "function" || typeof inventory.refresh !== "function" || typeof layout?.panelInfo?.getSnapshot !== "function" || typeof layout.panelInfo.subscribe !== "function" || typeof layout.selectPanel !== "function") throw new TypeError("原生 CLI 会话界面缺少公开的会话、终端清单或布局服务");
+	if (failures !== void 0 && (typeof failures?.getSnapshot !== "function" || typeof failures?.subscribe !== "function")) throw new TypeError("原生 CLI 失败状态缺少公开的读取或订阅接口");
 	const pending = /* @__PURE__ */ new Map();
 	let disposed = false;
 	let reconciling = false;
@@ -14554,18 +14569,23 @@ function createNativeCliVisibility({ sessions, inventory, layout }) {
 		}
 		if (!sessionId) return;
 		const preset = nativePresetOfSession(sessions.list.getSnapshot(), sessionId);
+		const lastFailure = failures?.getSnapshot();
+		const failure = lastFailure?.sessionId === sessionId ? lastFailure : null;
 		if (!preset) {
 			pending.delete(sessionId);
-			if (panel === "native-cli") choosePanel(null, "原生 CLI 未能返回会话界面");
+			const failedRelease = failure?.preset === null;
+			if (panel === "native-cli" && !failedRelease) choosePanel(null, "原生 CLI 未能返回会话界面");
+			else if (panel === null && failedRelease) choosePanel(NATIVE_MAIN_PANEL_ID, "原生 CLI 未能返回会话界面");
 			if (switched) refresh();
 			return;
 		}
 		if (pending.has(sessionId) && pending.get(sessionId)?.preset !== preset) pending.delete(sessionId);
 		const snapshot = inventory.getSnapshot();
 		const ownsCli = hasTerminal(snapshot, sessionId, preset) || pending.get(sessionId)?.preset === preset;
-		if (panel === "native-cli" && !ownsCli) {
+		const failedTransition = failure?.preset === preset;
+		if (panel === "native-cli" && !ownsCli && !failedTransition) {
 			if (switched || settledInventory()) choosePanel(null, "原生 CLI 未能返回会话界面");
-		} else if (panel === null && ownsCli) choosePanel(NATIVE_MAIN_PANEL_ID, "原生 CLI 未能打开此会话的终端");
+		} else if (panel === null && (ownsCli || failedTransition)) choosePanel(NATIVE_MAIN_PANEL_ID, "原生 CLI 未能打开此会话的终端");
 		if (switched) refresh();
 	};
 	const onChange = () => {
@@ -14579,6 +14599,7 @@ function createNativeCliVisibility({ sessions, inventory, layout }) {
 	const offInventory = inventory.subscribe(onChange);
 	const offSessions = sessions.list.subscribe(reconcile);
 	const offLayout = layout.panelInfo.subscribe(reconcile);
+	const offFailures = failures?.subscribe(reconcile) ?? (() => {});
 	const refresh = () => {
 		if (disposed) return;
 		try {
@@ -14610,6 +14631,7 @@ function createNativeCliVisibility({ sessions, inventory, layout }) {
 			offLayout();
 			offSessions();
 			offInventory();
+			offFailures();
 		}
 	};
 }
@@ -14632,20 +14654,32 @@ function installMainWorkspaceStyle() {
 * Conversation chrome and official preset control. This slot only displays the
 * real terminal owned by the Workspace's current session.
 */
-function NativeMainWorkspace({ useSessions, createNative, inventory }) {
+function NativeMainWorkspace({ useSessions, createNative, inventory, failures, retryTransition }) {
 	react.default.useEffect(() => {
 		installMainWorkspaceStyle();
 	}, []);
 	const sessions = useSessions((snapshot) => snapshot);
 	const sessionId = mainViewSessionId(sessions);
+	const failure = react.default.useSyncExternalStore((listener) => failures ? failures.subscribe(listener) : () => {}, () => {
+		const current = failures?.getSnapshot();
+		return current && current.sessionId === sessionId ? current : null;
+	});
 	if (!sessionId) return null;
 	const title = sessions?.byId?.[sessionId]?.displayTitle || sessions?.byId?.[sessionId]?.title || "未命名会话";
 	return h("main", {
 		className: "dsh-nm",
 		"data-native-cli-main": true,
 		"data-native-cli-session": sessionId,
-		"aria-label": `${title} · 原生 CLI`
-	}, h(NativeCliDock, {
+		"aria-label": failure ? `${title} · 原生终端预览需要处理` : `${title} · 原生 CLI`
+	}, failure ? h("section", {
+		role: "alert",
+		className: "dsh-native-cli-transition-error",
+		"data-native-cli-transition-error": true
+	}, h("strong", null, failure.message), failure.detail && h("p", null, failure.detail), h("p", null, "所选预设尚未完成接管。未确认回收的旧终端不会被新进程覆盖。"), h("button", {
+		type: "button",
+		"data-native-cli-retry-transition": true,
+		onClick: () => retryTransition?.()
+	}, "重试")) : h(NativeCliDock, {
 		key: sessionId,
 		sessionId,
 		createNative,
@@ -28637,13 +28671,47 @@ const acceptedPhases = /* @__PURE__ */ new Set([
 	"starting",
 	"unknown"
 ]);
+/** Small observable for a failed transition that still needs user attention. */
+function createNativePresetFailures() {
+	let snapshot = null;
+	const listeners = /* @__PURE__ */ new Set();
+	const emit = () => {
+		for (const listener of [...listeners]) listener();
+	};
+	return {
+		getSnapshot: () => snapshot,
+		subscribe(listener) {
+			if (typeof listener !== "function") return () => {};
+			listeners.add(listener);
+			return () => {
+				listeners.delete(listener);
+			};
+		},
+		report(failure) {
+			const next = {
+				sessionId: failure.sessionId,
+				preset: failure.preset ?? null,
+				message: String(failure.message),
+				detail: String(failure.detail ?? "")
+			};
+			if (snapshot && snapshot.sessionId === next.sessionId && snapshot.preset === next.preset && snapshot.message === next.message && snapshot.detail === next.detail) return;
+			snapshot = next;
+			emit();
+		},
+		clear(sessionId) {
+			if (snapshot === null || sessionId !== void 0 && snapshot.sessionId !== sessionId) return;
+			snapshot = null;
+			emit();
+		}
+	};
+}
 /**
 * All operations for the current mainView are serialized. Changing the official
 * preset or leaving the Session while a launch is in flight never launches a
 * second PTY against the same source. A completed launch that is no longer
 * wanted is explicitly closed and its Host release confirmed before continuing.
 */
-function createNativePresetDriver({ sessions, inventory, createNative, revealNative, onError = console.error }) {
+function createNativePresetDriver({ sessions, inventory, createNative, revealNative, onError = console.error, failures = createNativePresetFailures() }) {
 	if (typeof sessions?.list?.getSnapshot !== "function" || typeof sessions.list.subscribe !== "function" || typeof inventory?.getSnapshot !== "function" || typeof inventory.subscribe !== "function" || typeof inventory.refresh !== "function" || typeof createNative !== "function" || typeof revealNative !== "function") throw new TypeError("原生 CLI 预设缺少公开的会话、终端或控制接口");
 	const attempts = /* @__PURE__ */ new Map();
 	let disposed = false;
@@ -28651,6 +28719,14 @@ function createNativePresetDriver({ sessions, inventory, createNative, revealNat
 	let again = false;
 	let chain = Promise.resolve();
 	let actionView;
+	const fail = (sessionId, preset, message, detail) => {
+		if (!disposed && stillCurrent(sessionId, preset)) failures.report({
+			sessionId,
+			preset,
+			message,
+			detail
+		});
+	};
 	const current = () => {
 		const snapshot = sessions.list.getSnapshot();
 		const sessionId = mainViewSessionId(snapshot);
@@ -28718,6 +28794,7 @@ function createNativePresetDriver({ sessions, inventory, createNative, revealNat
 						preset,
 						status: "launched"
 					});
+					failures.clear(sessionId);
 					if (!alreadyPresented && stillCurrent(sessionId, preset)) revealNative(sessionId);
 					return;
 				}
@@ -28728,16 +28805,21 @@ function createNativePresetDriver({ sessions, inventory, createNative, revealNat
 						preset,
 						status: "failed"
 					});
-					if (stillWanted(sessionId, preset) || !disposed && preset === null) onError("原生 CLI 未能确认旧终端回收", closed.error);
+					if (stillWanted(sessionId, preset) || !disposed && preset === null) {
+						onError("原生 CLI 未能确认旧终端回收", closed.error);
+						fail(sessionId, preset, "原生 CLI 未能确认旧终端回收", closed.error);
+					}
 					return;
 				}
 				attempts.delete(sessionId);
+				failures.clear(sessionId);
 				await refreshInventory();
 				if (!disposed) again = true;
 				return;
 			}
 			if (preset === null) {
 				attempts.delete(sessionId);
+				failures.clear(sessionId);
 				return;
 			}
 			if (previous?.preset === preset) return;
@@ -28764,14 +28846,24 @@ function createNativePresetDriver({ sessions, inventory, createNative, revealNat
 			if (state?.error || state?.preset !== preset || !acceptedPhases.has(state?.phase)) {
 				record.status = "failed";
 				onError("原生 CLI 未能由此会话的预设启动", state?.error || "终端未以所选预设进入可交互状态");
+				fail(sessionId, preset, "原生 CLI 未能由此会话的预设启动", state?.error || "终端未以所选预设进入可交互状态");
 				return;
 			}
 			record.status = "launched";
 			revealNative(sessionId);
+			failures.clear(sessionId);
 		} catch (error) {
 			const record = attempts.get(sessionId);
 			if (record?.status === "launching") record.status = "failed";
-			if (!disposed && stillWanted(sessionId, preset)) onError("原生 CLI 未能由此会话的预设同步", messageOf(error));
+			if (!disposed && stillWanted(sessionId, preset)) {
+				onError("原生 CLI 未能由此会话的预设同步", messageOf(error));
+				failures.report({
+					sessionId,
+					preset,
+					message: "原生 CLI 未能由此会话的预设同步",
+					detail: messageOf(error)
+				});
+			}
 		} finally {
 			if (actionView === view) actionView = void 0;
 			try {
@@ -28801,12 +28893,21 @@ function createNativePresetDriver({ sessions, inventory, createNative, revealNat
 	reconcile();
 	return {
 		reconcile,
+		failures,
+		retry() {
+			if (disposed) return chain;
+			const failed = failures.getSnapshot();
+			if (!failed || !stillCurrent(failed.sessionId, failed.preset)) return chain;
+			attempts.delete(failed.sessionId);
+			return reconcile();
+		},
 		dispose() {
 			if (disposed) return;
 			disposed = true;
 			offSessions();
 			offInventory();
 			attempts.clear();
+			failures.clear();
 			try {
 				actionView?.dispose();
 			} catch {}
@@ -28909,6 +29010,7 @@ async function apply(ctx) {
 		} });
 	};
 	let stopMount;
+	let presetDriver;
 	try {
 		stopMount = await ctx.remote.$mount(nativeClientContribution());
 		const service = ctx.get("remote.nativeTerminals");
@@ -28916,6 +29018,7 @@ async function apply(ctx) {
 		transport = nativePanelTransport(service);
 		const inventory = nativeInventoryState({ list: (request) => transport.list(request) });
 		disposers.push(ctx.effect(() => () => inventory.dispose(), "native-cli: release inventory"));
+		const failures = createNativePresetFailures();
 		let visibility;
 		const revealNativeSession = (sessionId) => visibility ? visibility.admit(sessionId) : false;
 		disposers.push(ctx.slots.inject("main", () => ctx.slots.register({
@@ -28924,21 +29027,27 @@ async function apply(ctx) {
 		}, (props) => react.default.createElement(NativeMainWorkspace, {
 			useSessions: props.useSessions,
 			createNative,
-			inventory
+			inventory,
+			failures,
+			retryTransition: () => {
+				presetDriver?.retry();
+			}
 		}))));
 		const sessions = ctx.sessions ?? ctx.get?.("sessions");
 		const layout = ctx.get("layout");
 		visibility = createNativeCliVisibility({
 			sessions,
 			inventory,
-			layout
+			layout,
+			failures
 		});
 		disposers.push(ctx.effect(() => () => visibility.dispose(), "native-cli: follow the owning session"));
-		const presetDriver = createNativePresetDriver({
+		presetDriver = createNativePresetDriver({
 			sessions,
 			inventory,
 			createNative,
-			revealNative: revealNativeSession
+			revealNative: revealNativeSession,
+			failures
 		});
 		disposers.push(ctx.effect(() => () => presetDriver.dispose(), "native-cli: follow the official preset"));
 		disposers.push(ctx.effect(() => async () => {
