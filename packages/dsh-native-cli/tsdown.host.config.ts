@@ -6,12 +6,15 @@ export default defineConfig({
   outDir: 'lib',
   format: 'esm',
   platform: 'node',
-  target: 'es2022',
-  dts: false,
+  // The Host uses standard TypeScript decorators for Gateway remotes. Use the
+  // repository's TypeScript program so tsdown lowers them (the package-only
+  // compiler program does not emit the required helpers).
+  tsconfig: '../../tsconfig.json',
+  dts: true,
   sourcemap: false,
   clean: false,
   minify: false,
   hash: false,
   inputOptions: { experimental: { attachDebugInfo: 'none' } },
-  deps: { neverBundle: [/^@deepseek-ai\//, /^node:/] },
+  deps: { neverBundle: [/^@deepseek-ai\//] },
 })
