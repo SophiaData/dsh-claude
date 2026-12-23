@@ -15,7 +15,7 @@ const tick = () => new Promise(resolve => setTimeout(resolve, 0))
 function sessionList(assignments: Record<string, string | null> = { 's-a': 'claude' }, mainId: string | null = 's-a') {
   const ids = Object.keys(assignments)
   // Fixtures use the CLI name as shorthand; the official projection carries
-  // this package's explicitly owned preset ID.
+  // this package's specific trigger name (a naming convention, not registration).
   const official = (value: string | null) => value === null || value === 'standard' || value.startsWith('native-cli-')
     ? value : `native-cli-${value}`
   return {
@@ -142,7 +142,7 @@ describe('native CLI follows the official Session preset', () => {
       expect(f.launches).toEqual([])
       expect(f.revealNative).not.toHaveBeenCalled()
     }
-    // Selecting a preset explicitly owned by this package is the only path
+    // Selecting a preset with this package's specific name is the only path
     // that starts its terminal.
     f.choose({ 's-a': 'claude' })
     await vi.waitFor(() => expect(f.launches).toHaveLength(1))

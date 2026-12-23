@@ -1,9 +1,9 @@
-/** Read terminal-owner preset ids from DSH's official Session projection. */
+/** Read this terminal's package-specific trigger names from DSH's official Session projection. */
 import { presets } from './panel-core.js'
 
 // Generic names such as `claude` belong to other runtime compositions (the
-// repository's official Claude preset is an Agent SDK bridge). A terminal may
-// only claim a preset that is explicitly owned by this package.
+// repository's official Claude preset is an Agent SDK bridge). This is only a
+// naming convention: the official registry does not reserve these ids for us.
 const presetIds = new Map(presets.map(item => [`native-cli-${item.id}`, item.id]))
 
 /** The official projection is authoritative; legacy summaries may carry the field directly. */

@@ -248,7 +248,7 @@ describe('native CLI session visibility', () => {
     expect(visibility.admit('session-new')).toBe(false)
     expect(view.selectPanel).not.toHaveBeenCalled()
     // Even a stale terminal row with the same CLI name cannot assert ownership
-    // when the official preset is not explicitly owned by this package.
+    // when the official preset does not use this package's specific name.
     terminals.set({ ...terminals.getSnapshot(), revision: 2, rows: [row('session-new', 'claude')] })
     expect(view.panelInfo.getSnapshot().activePanelId).toBeNull()
     visibility.dispose()

@@ -25,7 +25,7 @@
       ]
     }
   },
-  "description": "Experimental Windows native CLI TUI for DSH Web. Only explicitly owned native-cli-claude, native-cli-codex or native-cli-agy presets may claim the main content area; no Agent runtime replacement is implemented",
+  "description": "Experimental Windows native CLI TUI for DSH Web. Only the package-specific native-cli-claude, native-cli-codex or native-cli-agy preset names trigger the terminal; deployments must declare those presets. No Agent runtime replacement is implemented",
   "scripts": {
     "client:build": "tsdown --config tsdown.config.ts",
     "test": "vitest run",

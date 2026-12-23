@@ -4,7 +4,7 @@
 
 ## 当前行为
 
-- **专用官方预设驱动，无自建选择器**：`preset-cli-driver.js` 订阅公开的 `sessions.list` 与终端清单。只有当前 `mainView` 会话仍空白、其官方 `projectionValues.agentPreset`（兼容 summary `agentPreset`）是**本包显式保留的** `native-cli-claude` / `native-cli-codex` / `native-cli-agy` 时，才为该精确 Session 请求对应普通 CLI 名 `claude` / `codex` / `agy` 的真实本机进程。通用 `claude` 等名称属于其他运行组合，绝不算本终端的标记；仓内官方 Claude SDK bridge 不会因此额外启动第二套 CLI。`panel-mount.js` 只注册 `main`，不注册 `conversation.hero.options`、侧栏或右栏控件。本插件仍不声明或生成官方预设名册；部署未声明这些专用 ID 时不会自动出现终端功能。
+- **按专用名称匹配的官方投影驱动，无自建选择器**：`preset-cli-driver.js` 订阅公开的 `sessions.list` 与终端清单。只有当前 `mainView` 会话仍空白、其官方 `projectionValues.agentPreset`（兼容 summary `agentPreset`）是本包约定的 `native-cli-claude` / `native-cli-codex` / `native-cli-agy` 时，才为该精确 Session 请求对应普通 CLI 名 `claude` / `codex` / `agy` 的真实本机进程。该前缀只是命名约定：官方注册表并未为本包保留这些 ID，不能证明运行时归属，也不阻止其他实现声明同名预设。通用 `claude` 等名称属于其他运行组合，绝不算本终端的标记；仓内官方 Claude SDK bridge 不会因此额外启动第二套 CLI。`panel-mount.js` 只注册 `main`，不注册 `conversation.hero.options`、侧栏或右栏控件。本插件仍不声明或生成官方预设名册；部署未声明这些专用 ID 时不会自动出现终端功能。
 - **只显示该会话的原生终端**：原生 PTY 属于真实 Session。`main-workspace.js` 没有自定义标题、说明、品牌、按钮、页脚或选择控件；选中该会话且终端归属成立时直接渲染实际输出。会话切换、失去 `mainView` 或终端消失时归还 DSH Conversation，不把终端借给别的会话。
 - **原生 TUI 交互**：仅本原生表面把 xterm 自身产生的按键数据通过该 Session 的 `view.input` 发到真实 PTY；只读观察入口不转发按键。显示由同一个 Session 的输出环回放；尺寸适配使用确认的 Host 回执。没有自绘提示符、回显、模型回复或模拟终端。
 - **生命周期与切换**：驱动串行执行当前 `mainView` 的启动、替换与清理。已有同一预设的终端（包括已退出但 Host 仍保留的终端）时直接显示，不重复启动；同一预设退出后不因清单刷新自动重开。官方预设改成另一个原生 CLI、改成非原生预设，或失去当前会话时，会关闭不需要的旧终端并等待 Host 确认释放；替换仅在确认释放后启动新预设，非原生预设归还 DSH Conversation。启动在途时改变选择或切到别的会话不会并发启动第二个 PTY；响应到达后会回收不再需要的终端，并继续当前最新选择。关闭未确认时保留原终端、报告错误且不启动替代进程；启动错误只报告一次，不自动重试。错误目前写到控制台，没有新增 DSH 通知界面。
