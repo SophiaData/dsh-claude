@@ -1015,13 +1015,21 @@ const NATIVE_TERMINAL_PRESETS = Object.freeze([
 		description: "终端预览，不是 DSH Agent 后端：在会话主区显示本机 Agy CLI 的真实终端。不提供 DSH 工具、模型路由、共享历史或审批审计。"
 	}
 ]);
+/** Build registration choices from executables resolved by the Host, never from a guessed name. */
+function availablePreviewPresetIds(executables) {
+	return new Set(NATIVE_TERMINAL_PRESETS.filter((definition) => {
+		const executable = executables[definition.id.slice(11)];
+		return typeof executable === "string" && executable.trim().length > 0;
+	}).map((definition) => definition.id));
+}
 /**
 * Register the roster as one all-or-nothing operation. On a partial failure,
 * already accepted definitions are disposed in reverse order. Unloading the
 * returned disposer likewise withdraws all of this package's declarations.
 */
-async function registerNativeTerminalPresets(registry) {
+async function registerNativeTerminalPresets(registry, availableIds) {
 	if (typeof registry?.register !== "function") throw new TypeError("官方 Agent 预设注册接口不可用");
+	const available = new Set(availableIds);
 	const releases = [];
 	const releaseAll = async () => {
 		const failures = [];
@@ -1034,7 +1042,7 @@ async function registerNativeTerminalPresets(registry) {
 		if (failures.length > 0) throw new AggregateError(failures, "原生终端预览预设未能全部注销");
 	};
 	try {
-		for (const definition of NATIVE_TERMINAL_PRESETS) {
+		for (const definition of NATIVE_TERMINAL_PRESETS.filter((item) => available.has(item.id))) {
 			const release = await registry.register({
 				id: definition.id,
 				name: definition.name,
@@ -1061,8 +1069,8 @@ async function registerNativeTerminalPresets(registry) {
 	};
 }
 /** Bind the roster to the plugin's cleanup effect, without importing the PTY service. */
-async function mountNativePresetRoster(ctx) {
-	await ctx.effect(() => registerNativeTerminalPresets(ctx.agentPresets), "native-cli: experimental official terminal preview presets");
+async function mountNativePresetRoster(ctx, availableIds) {
+	await ctx.effect(() => registerNativeTerminalPresets(ctx.agentPresets, availableIds), "native-cli: experimental official terminal preview presets");
 }
 
 /** Experimental bundle entry. Native terminals are opt-in and do not replace the Chat route. */
@@ -1106,6 +1114,18 @@ const inject = [
 ];
 async function apply(ctx, config = {}) {
 	const { backend, releaseExited, ...limits } = config;
+	const env = config.env ?? process.env;
+	const cli = presets(config, env);
+	const resolved = {};
+	for (const id of [
+		"claude",
+		"codex",
+		"agy"
+	]) {
+		const executable = resolveExecutable(cli[id].command, env, process.platform);
+		if (executable !== void 0) resolved[id] = executable;
+	}
+	const previewIds = availablePreviewPresetIds(resolved);
 	const graceMs = limits.graceMs ?? 1500;
 	ctx.plugin(NativeTerminalService, {
 		...limits,
@@ -1115,7 +1135,7 @@ async function apply(ctx, config = {}) {
 			await waitNativeProcessesAbsent(pty, pid, graceMs);
 		})
 	});
-	await mountNativePresetRoster(ctx);
+	await mountNativePresetRoster(ctx, previewIds);
 }
 
 export { apply, inject, loadNativeAdapter, waitNativeProcessesAbsent };
