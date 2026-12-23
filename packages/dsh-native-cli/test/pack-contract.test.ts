@@ -1,10 +1,13 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
   EXPECTED_EXPORTS,
   EXPECTED_PACKED_FILES,
+  PACKAGE_NAME,
   exportsMatchContract,
   isAllowedPackedFile,
   normalizePackedPath,
+  parseManifestJson,
   requiredPackedFiles,
 } from '../scripts/native-pack-policy.mjs'
 
@@ -36,5 +39,25 @@ describe('native package allowlist contract', () => {
       null,
       [EXPECTED_EXPORTS],
     ]) expect(exportsMatchContract({ exports })).toBe(false)
+  })
+
+  it('parses the real manifest and distinct keys in separate objects', () => {
+    const manifest = parseManifestJson(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+    expect(manifest.name).toBe(PACKAGE_NAME)
+    expect(exportsMatchContract(manifest)).toBe(true)
+    expect(parseManifestJson('{"items":[{"key":1},{"key":2}],"text":"\\\"][}{\\\\","nested":{"key":3}}'))
+      .toEqual({ items: [{ key: 1 }, { key: 2 }], text: '"][}{\\', nested: { key: 3 } })
+  })
+
+  it('rejects raw duplicate keys and escape-spelled keys that decode to the same name', () => {
+    for (const raw of [
+      '{"main":"./lib/index.mjs","main":"./lib/other.mjs"}',
+      '{"main":"./lib/index.mjs","\\u006dain":"./lib/other.mjs"}',
+      '{"exports":{"./client":"./lib/client.js","./client":"./lib/rogue.js"}}',
+      '{"exports":{"./client":"./lib/client.js","./cl\\u0069ent":"./lib/rogue.js"}}',
+      '{"exports":{"./client":"./lib/client.js",".\\u002fclient":"./lib/rogue.js"}}',
+    ]) expect(() => parseManifestJson(raw)).toThrow(/Duplicate JSON object key at /)
+    expect(() => parseManifestJson('[]')).toThrow('package manifest must be a JSON object')
+    expect(() => parseManifestJson('{"main":}')).toThrow(SyntaxError)
   })
 })

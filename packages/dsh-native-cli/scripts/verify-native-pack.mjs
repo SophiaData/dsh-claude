@@ -15,15 +15,23 @@ import {
   RUNTIME_BUNDLES,
   exportsMatchContract,
   isAllowedPackedFile,
+  parseManifestJson,
   requiredPackedFiles,
 } from './native-pack-policy.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const manifest = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'))
+const manifestSource = readFileSync(resolve(root, 'package.json'), 'utf8')
 
 function fail(message) {
   console.error(`Native package verification failed: ${message}`)
   process.exit(1)
+}
+
+let manifest
+try {
+  manifest = parseManifestJson(manifestSource)
+} catch (error) {
+  fail(`package.json is not an unambiguous JSON object: ${error instanceof Error ? error.message : String(error)}`)
 }
 
 function run(command, args) {

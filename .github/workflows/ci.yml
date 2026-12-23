@@ -50,16 +50,10 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: ${{ matrix.node }}
-      - name: Reserve native package lockfile for the first platform install
-        shell: pwsh
-        run: |
-          if (Test-Path packages/dsh-native-cli/pnpm-lock.yaml) {
-            Move-Item -LiteralPath packages/dsh-native-cli/pnpm-lock.yaml -Destination (Join-Path $env:RUNNER_TEMP 'original-foundation-lock.yaml')
-          }
-      - name: Install native package dependencies and real SDKs
+      - name: Install locked native package dependencies and real SDKs
         id: native_install
         working-directory: ./
-        run: pnpm install --dir packages/dsh-native-cli --ignore-scripts --no-frozen-lockfile --config.minimumReleaseAge=0 --reporter=append-only
+        run: pnpm install --dir packages/dsh-native-cli --frozen-lockfile --ignore-scripts --config.minimumReleaseAge=0 --reporter=append-only
       - name: Typecheck the native transport candidate
         shell: pwsh
         run: pnpm exec tsc --noEmit --pretty false

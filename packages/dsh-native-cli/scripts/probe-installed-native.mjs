@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 /** Runs inside a consumer that installed only the packed native package. */
 import assert from 'node:assert/strict'
-import { realpathSync } from 'node:fs'
+import { readFileSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, sep } from 'node:path'
+import { parseManifestJson } from './native-pack-policy.mjs'
 
 const specifier = '@sophiadata-ai/dsh-native-cli'
 const require = createRequire(import.meta.url)
@@ -11,7 +12,7 @@ const manifestPath = require.resolve(`${specifier}/package.json`)
 const installedRoot = realpathSync(dirname(manifestPath))
 assert.ok(installedRoot.startsWith(realpathSync(process.cwd()) + sep), 'package must resolve inside the consumer')
 
-const manifest = require(`${specifier}/package.json`)
+const manifest = parseManifestJson(readFileSync(manifestPath, 'utf8'))
 assert.equal(manifest.name, specifier)
 assert.equal(manifest.private, true)
 assert.equal(manifest.main, './lib/index.mjs')

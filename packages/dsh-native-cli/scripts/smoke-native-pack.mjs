@@ -7,11 +7,11 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync,
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { EXPECTED_PACKED_FILES, PACKAGE_NAME } from './native-pack-policy.mjs'
+import { EXPECTED_PACKED_FILES, PACKAGE_NAME, parseManifestJson } from './native-pack-policy.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '..')
-const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+const manifest = parseManifestJson(readFileSync(join(root, 'package.json'), 'utf8'))
 let work
 
 class SmokeError extends Error {}
@@ -92,6 +92,7 @@ try {
     type: 'module',
   }, null, 2)}\n`)
   copyFileSync(join(here, 'probe-installed-native.mjs'), join(consumer, 'probe.mjs'))
+  copyFileSync(join(here, 'native-pack-policy.mjs'), join(consumer, 'native-pack-policy.mjs'))
 
   const installed = runNpm([
     'install', '--ignore-scripts', '--no-audit', '--no-fund',
