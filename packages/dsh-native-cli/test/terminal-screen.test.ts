@@ -3,8 +3,7 @@ import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
 import { afterEach, expect, it, vi } from 'vitest'
-import { NativeCliDock } from '../src/panel.js'
-import { apply as applyPanel } from '../src/panel-mount.js'
+import { NativeCliDock, NativeTerminalTab } from '../src/panel.js'
 import { nativeInventoryState } from '../src/inventory-core.js'
 
 const tick = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms))
@@ -160,7 +159,6 @@ it('rebuilds after a replay gap and keeps its visible warning outside the scroll
 })
 
 it('keeps a real lease subscribed through StrictMode and collapse during a pending launch', async () => {
-  let TabComponent: React.ComponentType<any> | undefined
   let resolveLaunch!: (result: unknown) => void
   const queue: unknown[] = []
   let wake: ((result: IteratorResult<unknown>) => void) | undefined
@@ -196,31 +194,9 @@ it('keeps a real lease subscribed through StrictMode and collapse during a pendi
   } },
     openTab: vi.fn().mockImplementationOnce(() => { throw new Error('target seat not ready') }) }
   const uiWorkspace = { openSession: vi.fn((target: string) => { mountedSession = target }) }
-  let activePanelId: string | null = null
-  const sessionList = { getSnapshot: () => ({
-    ids: ['session-real-lease'], byId: { 'session-real-lease': { retainedBy: { mainView: 1 } } },
-  }), subscribe: () => () => {} }
-  const layout = {
-    panelInfo: { getSnapshot: () => ({ activePanelId }), subscribe: () => () => {} },
-    selectPanel: vi.fn((panelId: string | null) => { activePanelId = panelId }),
-  }
-  const ctx = {
-    remote: { $mount: vi.fn(async () => vi.fn()) },
-    sessions: { list: sessionList },
-    get: (key: string) => key === 'remote.nativeTerminals' ? service : key === 'uiWorkspace' ? uiWorkspace : key === 'sidebarRight' ? sidebarRight : key === 'layout' ? layout : undefined,
-    slots: {
-      register: (_options: unknown, component: any) => component,
-      inject: (name: string, factory: () => any) => {
-        const registered = factory()
-        if (name === 'sidebar.right.pane.tab') TabComponent = registered
-        return vi.fn()
-      },
-    },
-    sidebarRightTabs: { register: () => vi.fn() },
-    effect: () => vi.fn(),
-  }
-  await applyPanel(ctx as any)
-  expect(TabComponent).toBeTypeOf('function')
+  // NativeTerminalTab is an internal reusable dock component, not a registered
+  // entry point. Exercise its StrictMode lease and collapse behavior directly.
+  const TabComponent = NativeTerminalTab
   host = document.createElement('div')
   document.body.appendChild(host)
   const root = createRoot(host)
@@ -230,7 +206,7 @@ it('keeps a real lease subscribed through StrictMode and collapse during a pendi
   })) })
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ measureText: (value: string) => ({ width: value.length * 7 }) } as any)
   await act(async () => {
-    root.render(React.createElement(React.StrictMode, null, React.createElement(TabComponent!, { nativeSessionId: 'session-real-lease' })))
+    root.render(React.createElement(React.StrictMode, null, React.createElement(TabComponent, { sessionId: 'session-real-lease' })))
     await tick(20)
   })
   // Effect replay must leave the panel subscribed through its new real lease.

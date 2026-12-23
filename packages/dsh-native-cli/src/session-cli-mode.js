@@ -36,23 +36,33 @@ export function createNativeCliVisibility({ sessions, inventory, layout }) {
     return snapshot.loaded === true && snapshot.loading !== true && !snapshot.error
   }
 
+  const choosePanel = (panelId, message) => {
+    reconciling = true
+    try { layout.selectPanel(panelId) } catch (error) { console.error(message, error) } finally { reconciling = false }
+  }
+
   const reconcile = () => {
     if (disposed || reconciling) return
     const sessionId = mainViewSessionId(sessions.list.getSnapshot())
-    if (!sessionId) return
     const switched = sessionId !== lastSessionId
     lastSessionId = sessionId
     const panel = layout.panelInfo.getSnapshot()?.activePanelId ?? null
+    if (panel === NATIVE_MAIN_PANEL_ID && !sessionId) {
+      choosePanel(null, '原生 CLI 未能返回会话界面')
+      if (switched) refresh()
+      return
+    }
+    if (!sessionId) return
     const snapshot = inventory.getSnapshot()
     const ownsCli = hasTerminal(snapshot, sessionId) || pending.has(sessionId)
-    // Do not infer that a native panel has no owner before inventory settles.
+    // On a real session switch, stale or failing inventory cannot make the
+    // previous session's native panel own the new (possibly plain) session.
+    // The same-session initial mount waits for the first successful read so a
+    // live terminal is not hidden just because that read has not settled yet.
     if (panel === NATIVE_MAIN_PANEL_ID && !ownsCli) {
-      if (!settledInventory()) return
-      reconciling = true
-      try { layout.selectPanel(null) } catch (error) { console.error('原生 CLI 未能返回会话界面', error) } finally { reconciling = false }
+      if (switched || settledInventory()) choosePanel(null, '原生 CLI 未能返回会话界面')
     } else if (panel === null && ownsCli) {
-      reconciling = true
-      try { layout.selectPanel(NATIVE_MAIN_PANEL_ID) } catch (error) { console.error('原生 CLI 未能打开此会话的终端', error) } finally { reconciling = false }
+      choosePanel(NATIVE_MAIN_PANEL_ID, '原生 CLI 未能打开此会话的终端')
     }
     // A terminal may have been launched from another DSH view. Refresh the
     // public Host inventory on a real session switch so stale rows cannot hide

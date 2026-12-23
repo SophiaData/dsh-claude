@@ -25,7 +25,7 @@ function installMainWorkspaceStyle() {
  * selector here: only the plugin's visibility coordinator opens this panel
  * for a session that owns a native terminal, and the dock cannot launch one.
  */
-export function NativeMainWorkspace({ useSessions, createNative, inventory, openRelatedSession, observeTerminal, controlTerminal }) {
+export function NativeMainWorkspace({ useSessions, createNative, inventory }) {
   React.useEffect(() => { installMainWorkspaceStyle() }, [])
   const sessions = useSessions(snapshot => snapshot)
   // The Workspace keeps mainView on the selected Session even while a global
@@ -45,7 +45,7 @@ export function NativeMainWorkspace({ useSessions, createNative, inventory, open
         h('span', { className: 'dsh-nm-badge' }, '本机原生 PTY'))),
     h('div', { className: 'dsh-nm-stage' },
       h(NativeCliDock, {
-        key: sessionId, sessionId, createNative, inventory, openRelatedSession, observeTerminal, controlTerminal,
+        key: sessionId, sessionId, createNative, inventory,
         initialOpen: true, sessionOwned: true, allowLaunch: false, showInventory: false,
       })),
     h('footer', { className: 'dsh-nm-foot' },

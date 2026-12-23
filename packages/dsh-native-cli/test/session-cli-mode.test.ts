@@ -105,6 +105,62 @@ describe('native CLI session visibility', () => {
     visibility.dispose()
   })
 
+  it('returns to Conversation on a real switch during a pending read, then opens the confirmed new owner', async () => {
+    const sessions = observable(sessionList('session-a', ['session-a', 'session-b']))
+    const terminals = inventory([row('session-a')])
+    const view = layout()
+    const visibility = createNativeCliVisibility({ sessions: { list: sessions }, inventory: terminals, layout: view })
+    expect(view.panelInfo.getSnapshot().activePanelId).toBe(NATIVE_MAIN_PANEL_ID)
+    const reads = terminals.refresh.mock.calls.length
+    terminals.set({ ...terminals.getSnapshot(), loading: true, revision: 2 })
+    sessions.set(sessionList('session-b', ['session-a', 'session-b']))
+    expect(view.panelInfo.getSnapshot().activePanelId).toBeNull()
+    expect(terminals.refresh.mock.calls.length).toBeGreaterThan(reads)
+    // B arrives in a settled read: it is now known to own a terminal.
+    terminals.set({ ...terminals.getSnapshot(), rows: [row('session-a'), row('session-b')], loading: false, loaded: true, revision: 3 })
+    expect(view.panelInfo.getSnapshot().activePanelId).toBe(NATIVE_MAIN_PANEL_ID)
+    visibility.dispose()
+  })
+
+  it('keeps the plain session visible when the read after a switch fails, and keeps refreshing on switches', async () => {
+    const sessions = observable(sessionList('session-a', ['session-a', 'session-b']))
+    const terminals = inventory([row('session-a')])
+    const view = layout()
+    let reads = 0
+    terminals.refresh.mockImplementation(async () => {
+      reads++
+      if (reads > 1) terminals.set({ ...terminals.getSnapshot(), loading: false, error: 'Host unavailable', revision: 2 + reads })
+      return reads === 1
+    })
+    const visibility = createNativeCliVisibility({ sessions: { list: sessions }, inventory: terminals, layout: view })
+    expect(view.panelInfo.getSnapshot().activePanelId).toBe(NATIVE_MAIN_PANEL_ID)
+    sessions.set(sessionList('session-b', ['session-a', 'session-b']))
+    await vi.waitFor(() => expect(terminals.getSnapshot().error).toBe('Host unavailable'))
+    expect(view.panelInfo.getSnapshot().activePanelId).toBeNull()
+    sessions.set(sessionList('session-a', ['session-a', 'session-b']))
+    expect(view.panelInfo.getSnapshot().activePanelId).toBe(NATIVE_MAIN_PANEL_ID)
+    sessions.set(sessionList('session-b', ['session-a', 'session-b']))
+    expect(view.panelInfo.getSnapshot().activePanelId).toBeNull()
+    expect(reads).toBeGreaterThanOrEqual(4)
+    visibility.dispose()
+  })
+
+  it('returns from a native panel when the Workspace no longer has a mainView session', () => {
+    const sessions = observable(sessionList('session-a', ['session-a']))
+    const terminals = inventory([row('session-a')])
+    const view = layout()
+    const visibility = createNativeCliVisibility({ sessions: { list: sessions }, inventory: terminals, layout: view })
+    expect(view.panelInfo.getSnapshot().activePanelId).toBe(NATIVE_MAIN_PANEL_ID)
+    const reads = terminals.refresh.mock.calls.length
+    sessions.set(sessionList(null, ['session-a']))
+    expect(view.panelInfo.getSnapshot().activePanelId).toBeNull()
+    expect(terminals.refresh.mock.calls.length).toBeGreaterThan(reads)
+    // Even a later successful inventory cannot reopen without a real mainView.
+    terminals.set({ ...terminals.getSnapshot(), revision: 3 })
+    expect(view.panelInfo.getSnapshot().activePanelId).toBeNull()
+    visibility.dispose()
+  })
+
   it('waits for inventory before deciding that a mounted native panel has no owner', () => {
     const sessions = observable(sessionList('session-cli', ['session-cli']))
     const terminals = inventory([], { loaded: false })

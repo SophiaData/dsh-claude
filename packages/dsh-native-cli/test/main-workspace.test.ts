@@ -67,6 +67,7 @@ describe('main-canvas terminal', () => {
     const remote = idleRemote()
     const session = sessionStore()
     const layout = panelLayout()
+    const sidebarRightTabs = { register: vi.fn() }
     const disposers: Array<() => unknown> = []
     const ctx = {
       remote: { $mount: vi.fn(async () => vi.fn()) },
@@ -78,7 +79,7 @@ describe('main-canvas terminal', () => {
         register: (options: any, component: any) => { registrations.push({ options, component }); return component },
         inject: (_name: string, factory: () => any) => { factory(); return vi.fn() },
       },
-      sidebarRightTabs: { register: vi.fn(() => vi.fn()) },
+      sidebarRightTabs,
       effect: (setup: () => unknown) => { const stop = setup(); if (typeof stop === 'function') disposers.push(stop as () => unknown); return vi.fn() },
     }
     await applyPanel(ctx as any)
@@ -90,8 +91,8 @@ describe('main-canvas terminal', () => {
       expect(heroOptions).toHaveLength(1)
       expect(heroOptions[0]!.options).toEqual({ name: 'conversation.hero.options', id: NATIVE_SESSION_CLI_OPTION_ID, order: 30 })
       expect(heroOptions[0]!.component).toBeTypeOf('function')
-      expect(registrations.filter(entry => entry.options.name === 'sidebar.panellist')).toHaveLength(0)
-      expect(registrations.filter(entry => entry.options.name === 'sidebar.right.pane.tab')).toHaveLength(1)
+      expect(registrations.map(entry => entry.options.name).sort()).toEqual(['conversation.hero.options', 'main'])
+      expect(sidebarRightTabs.register).not.toHaveBeenCalled()
       expect(main[0]!.component).toBeTypeOf('function')
       expect(NATIVE_MAIN_PANEL_ID).not.toBe('conversation')
       for (const action of [remote.launch, remote.input, remote.resize, remote.close, remote.stream]) expect(action).not.toHaveBeenCalled()
@@ -177,34 +178,24 @@ describe('main-canvas terminal', () => {
 })
 
 describe('native CLI slot wiring', () => {
-  it('opens only the exact new session’s terminal, keeps lease factories stable and reports navigation failures', async () => {
+  it('opens only the exact new session’s terminal from the New Session option', async () => {
     const registrations: Array<{ options: any; component: any }> = []
     const remote = idleRemote()
     const layout = panelLayout()
     const sessions = { list: sessionStore('session-a') }
-    const sidebarRight = { mounted: { getSnapshot: vi.fn(() => 'session-other') }, openTab: vi.fn() }
-    const uiWorkspace = { openSession: vi.fn(async () => { throw new Error('navigation rejected') }) }
     const ctx = {
       remote: { $mount: vi.fn(async () => vi.fn()) },
       sessions,
       get: (key: string) => ({
-        'remote.nativeTerminals': remote, layout, sidebarRight, uiWorkspace,
+        'remote.nativeTerminals': remote, layout,
       } as Record<string, any>)[key],
       slots: {
         register: (options: any, component: any) => { registrations.push({ options, component }); return component },
         inject: (_name: string, factory: () => any) => { factory(); return vi.fn() },
       },
-      sidebarRightTabs: { register: vi.fn(() => vi.fn()) },
       effect: () => vi.fn(),
     }
     await applyPanel(ctx as any)
-    const tab = registrations.find(entry => entry.options.name === 'sidebar.right.pane.tab')!.component
-    const first = tab({ nativeSessionId: 'session-a' })
-    const second = tab({ nativeSessionId: 'session-a' })
-    expect(first.props.observeTerminal).toBeTypeOf('function')
-    expect(first.props.controlTerminal).toBeTypeOf('function')
-    expect(first.props.observeTerminal).toBe(second.props.observeTerminal)
-    expect(first.props.controlTerminal).toBe(second.props.controlTerminal)
     const hero = registrations.find(entry => entry.options.name === 'conversation.hero.options')!.component
     const heroA = hero({ sessionId: 'session-a' })
     const heroB = hero({ sessionId: 'session-b' })
@@ -212,10 +203,7 @@ describe('native CLI slot wiring', () => {
     expect(heroB.key).toBe('session-b')
     expect(heroA.props.openNative()).toBe(true)
     expect(layout.selectPanel).toHaveBeenCalledWith(NATIVE_MAIN_PANEL_ID)
-    expect(await first.props.openRelatedSession('session-other')).toBe('无法打开所属会话，请先从 DSH 会话列表选择')
-    expect(uiWorkspace.openSession).toHaveBeenCalledWith('session-other')
-    expect(sidebarRight.mounted.getSnapshot).not.toHaveBeenCalled()
-    expect(sidebarRight.openTab).not.toHaveBeenCalled()
+    expect(registrations.filter(entry => entry.options.name.startsWith('sidebar.'))).toHaveLength(0)
   })
 
   it('returns a callable no-op unsubscribe from a retired mount proxy', async () => {
@@ -231,7 +219,6 @@ describe('native CLI slot wiring', () => {
         register: (options: any, component: any) => { registrations.push({ options, component }); return component },
         inject: (_name: string, factory: () => any) => { factory(); return vi.fn() },
       },
-      sidebarRightTabs: { register: vi.fn(() => vi.fn()) },
       effect: (setup: () => unknown, label?: string) => {
         disposers.set(label ?? '', setup() as () => unknown)
         return vi.fn()
