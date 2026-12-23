@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { apply, inject } from '../src/host-entry.ts'
 import {
-  NATIVE_TERMINAL_PRESETS, registerNativeTerminalPresets, type NativePresetRegistrar,
+  NATIVE_TERMINAL_PRESETS, mountNativePresetRoster, registerNativeTerminalPresets, type NativePresetRegistrar,
 } from '../src/native-host-presets.ts'
 import { nativePresetOfSession } from '../src/native-preset.js'
 
@@ -70,19 +69,17 @@ describe('official terminal preview preset registrations', () => {
     await expect(registerNativeTerminalPresets({} as any)).rejects.toThrow('注册接口不可用')
   })
 
-  it('the Host entry owns registration as a cleanup effect and still supplies the terminal service', async () => {
+  it('mounts registration as an owned cleanup effect without loading or replacing the Agent loop', async () => {
     const fake = registry()
     let cleanup: undefined | (() => Promise<void>)
     const ctx = {
       agentPresets: fake.registrar,
-      plugin: vi.fn(),
-      effect: vi.fn(async (body: () => Promise<() => Promise<void>>) => { cleanup = await body() }),
+      effect: vi.fn(async (body: () => Promise<() => Promise<void>>, _label?: string) => { cleanup = await body() }),
     }
-    expect(inject).toEqual(['agents', 'agentPresets', 'typert'])
-    await apply(ctx as any, { backend: {} as any, graceMs: 17 })
+    await mountNativePresetRoster(ctx as any)
     expect(fake.definitions).toHaveLength(3)
-    expect(ctx.plugin).toHaveBeenCalledTimes(1)
-    expect(ctx.plugin.mock.calls[0][1]).toMatchObject({ graceMs: 17, backend: {} })
+    expect(ctx.effect).toHaveBeenCalledTimes(1)
+    expect(ctx.effect.mock.calls[0][1]).toContain('terminal preview presets')
     expect(cleanup).toBeTypeOf('function')
     await cleanup!()
     expect(fake.released).toEqual(['native-cli-agy', 'native-cli-codex', 'native-cli-claude'])

@@ -69,3 +69,14 @@ export async function registerNativeTerminalPresets(registry: NativePresetRegist
     await releaseAll()
   }
 }
+
+export interface NativePresetOwner {
+  readonly agentPresets: NativePresetRegistrar
+  effect(execute: () => Promise<() => Promise<void>>, label?: string): unknown
+}
+
+/** Bind the roster to the plugin's cleanup effect, without importing the PTY service. */
+export async function mountNativePresetRoster(ctx: NativePresetOwner): Promise<void> {
+  await ctx.effect(() => registerNativeTerminalPresets(ctx.agentPresets),
+    'native-cli: experimental official terminal preview presets')
+}

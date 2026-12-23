@@ -3,7 +3,7 @@ import { createRequire } from 'node:module'
 import { NativeTerminalService } from './terminal-service.ts'
 import { trackedProcessIds, waitProcessesAbsent } from './session-lifecycle.ts'
 import type { LaunchConfig } from './presets.ts'
-import { registerNativeTerminalPresets, type NativePresetRegistrar } from './native-host-presets.ts'
+import { mountNativePresetRoster } from './native-host-presets.ts'
 
 type ServiceConfig = NonNullable<ConstructorParameters<typeof NativeTerminalService>[1]>
 
@@ -69,6 +69,5 @@ export async function apply(ctx: any, config: NativeDeploymentConfig = {}) {
   // The official roster entries are owned by this plugin's lifetime. They are
   // deliberately empty compositions: selecting one advertises the real native
   // terminal preview, not DSH Agent tools, routing or approvals.
-  await ctx.effect(() => registerNativeTerminalPresets(ctx.agentPresets as NativePresetRegistrar),
-    'native-cli: experimental official terminal preview presets')
+  await mountNativePresetRoster(ctx)
 }
