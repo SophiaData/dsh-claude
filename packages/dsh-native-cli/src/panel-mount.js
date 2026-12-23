@@ -8,7 +8,7 @@ import { nativeClientContribution, nativePanelTransport } from './client-remote.
 import { nativeInventoryState } from './inventory-core.js'
 import { nativeObserverState } from './observer-core.js'
 import { nativeInputControlState } from './input-control-core.js'
-import { createNativeCliVisibility } from './session-cli-mode.js'
+import { NATIVE_MAIN_PANEL_ID, createNativeCliVisibility } from './session-cli-mode.js'
 
 // Injected by the official Client Cordis composition. browser-entry.js only
 // defines the loopback transport for an authenticated disposable preview.
