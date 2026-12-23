@@ -97,7 +97,7 @@ describe('native CLI session visibility', () => {
     sessions.set(sessionList('session-cli', ['session-cli'], { 'session-cli': 'standard' }))
     expect(view.panelInfo.getSnapshot().activePanelId).toBeNull()
     sessions.set(sessionList('session-cli', ['session-cli'], { 'session-cli': 'codex' }))
-    expect(view.selectPanel).not.toHaveBeenCalledWith(NATIVE_MAIN_PANEL_ID)
+    expect(view.panelInfo.getSnapshot().activePanelId).toBeNull()
     // Once the replacement terminal is actually confirmed for Codex, it can open.
     terminals.set({ ...terminals.getSnapshot(), revision: 2, rows: [row('session-cli', 'codex')] })
     expect(view.panelInfo.getSnapshot().activePanelId).toBe(NATIVE_MAIN_PANEL_ID)

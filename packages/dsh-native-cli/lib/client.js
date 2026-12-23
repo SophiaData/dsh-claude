@@ -225,6 +225,7 @@ function nativePanelState({ transport, sessionId }) {
 	let finishAfterDispose;
 	const snapshot = {
 		phase: "idle",
+		preset: null,
 		text: "",
 		renderEpoch: 0,
 		outputRevision: 0,
@@ -287,6 +288,7 @@ function nativePanelState({ transport, sessionId }) {
 			stopObservation();
 			active = void 0;
 			snapshot.phase = "idle";
+			snapshot.preset = null;
 			snapshot.exitCode = null;
 			snapshot.error = null;
 			snapshot.text = "";
@@ -345,6 +347,7 @@ function nativePanelState({ transport, sessionId }) {
 		snapshot.resizeError = null;
 		snapshot.cols = Number.isInteger(row.cols) ? row.cols : null;
 		snapshot.rows = Number.isInteger(row.rows) ? row.rows : null;
+		snapshot.preset = typeof row.preset === "string" ? row.preset : null;
 		active = row;
 		if (!preserveError) snapshot.error = null;
 		snapshot.text = "";
@@ -565,6 +568,7 @@ function nativePanelState({ transport, sessionId }) {
 							id: row.id
 						}));
 						snapshot.exitCode = closed.exitCode;
+						snapshot.preset = null;
 						snapshot.phase = closed.exitCode === null ? "closed" : closed.exitCode === 0 ? "idle" : "exited";
 						snapshot.text = "";
 						snapshot.renderEpoch++;
@@ -713,6 +717,7 @@ function nativePanelState({ transport, sessionId }) {
 				clearPending = false;
 				active = void 0;
 				snapshot.exitCode = result.exitCode;
+				snapshot.preset = null;
 				snapshot.phase = result.exitCode === null ? "closed" : result.exitCode === 0 ? "idle" : "exited";
 				snapshot.text = "";
 				snapshot.renderEpoch++;
@@ -13787,7 +13792,7 @@ var import_addon_fit = require_addon_fit();
 const xtermCss = "/**\n * Copyright (c) 2014 The xterm.js authors. All rights reserved.\n * Copyright (c) 2012-2013, Christopher Jeffrey (MIT License)\n * https://github.com/chjj/term.js\n * @license MIT\n *\n * Permission is hereby granted, free of charge, to any person obtaining a copy\n * of this software and associated documentation files (the \"Software\"), to deal\n * in the Software without restriction, including without limitation the rights\n * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell\n * copies of the Software, and to permit persons to whom the Software is\n * furnished to do so, subject to the following conditions:\n *\n * The above copyright notice and this permission notice shall be included in\n * all copies or substantial portions of the Software.\n *\n * THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\n * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\n * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\n * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\n * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\n * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN\n * THE SOFTWARE.\n *\n * Originally forked from (with the author's permission):\n *   Fabrice Bellard's javascript vt100 for jslinux:\n *   http://bellard.org/jslinux/\n *   Copyright (c) 2011 Fabrice Bellard\n *   The original design remains. The terminal itself\n *   has been extended to include xterm CSI codes, among\n *   other features.\n */\n\n/**\n *  Default styles for xterm.js\n */\n\n.xterm {\n    cursor: text;\n    position: relative;\n    user-select: none;\n    -ms-user-select: none;\n    -webkit-user-select: none;\n}\n\n.xterm.focus,\n.xterm:focus {\n    outline: none;\n}\n\n.xterm .xterm-helpers {\n    position: absolute;\n    top: 0;\n    /**\n     * The z-index of the helpers must be higher than the canvases in order for\n     * IMEs to appear on top.\n     */\n    z-index: 5;\n}\n\n.xterm .xterm-helper-textarea {\n    padding: 0;\n    border: 0;\n    margin: 0;\n    /* Move textarea out of the screen to the far left, so that the cursor is not visible */\n    position: absolute;\n    opacity: 0;\n    left: -9999em;\n    top: 0;\n    width: 0;\n    height: 0;\n    z-index: -5;\n    /** Prevent wrapping so the IME appears against the textarea at the correct position */\n    white-space: nowrap;\n    overflow: hidden;\n    resize: none;\n}\n\n.xterm .composition-view {\n    /* TODO: Composition position got messed up somewhere */\n    background: #000;\n    color: #FFF;\n    display: none;\n    position: absolute;\n    white-space: nowrap;\n    z-index: 1;\n}\n\n.xterm .composition-view.active {\n    display: block;\n}\n\n.xterm .xterm-viewport {\n    /* On OS X this is required in order for the scroll bar to appear fully opaque */\n    background-color: #000;\n    overflow-y: scroll;\n    cursor: default;\n    position: absolute;\n    right: 0;\n    left: 0;\n    top: 0;\n    bottom: 0;\n}\n\n.xterm .xterm-screen {\n    position: relative;\n}\n\n.xterm .xterm-screen canvas {\n    position: absolute;\n    left: 0;\n    top: 0;\n}\n\n.xterm-char-measure-element {\n    display: inline-block;\n    visibility: hidden;\n    position: absolute;\n    top: 0;\n    left: -9999em;\n    line-height: normal;\n}\n\n.xterm.enable-mouse-events {\n    /* When mouse events are enabled (eg. tmux), revert to the standard pointer cursor */\n    cursor: default;\n}\n\n.xterm.xterm-cursor-pointer,\n.xterm .xterm-cursor-pointer {\n    cursor: pointer;\n}\n\n.xterm.column-select.focus {\n    /* Column selection mode */\n    cursor: crosshair;\n}\n\n.xterm .xterm-accessibility:not(.debug),\n.xterm .xterm-message {\n    position: absolute;\n    left: 0;\n    top: 0;\n    bottom: 0;\n    right: 0;\n    z-index: 10;\n    color: transparent;\n    pointer-events: none;\n}\n\n.xterm .xterm-accessibility-tree:not(.debug) *::selection {\n  color: transparent;\n}\n\n.xterm .xterm-accessibility-tree {\n  font-family: monospace;\n  user-select: text;\n  white-space: pre;\n}\n\n.xterm .xterm-accessibility-tree > div {\n  transform-origin: left;\n  width: fit-content;\n}\n\n.xterm .live-region {\n    position: absolute;\n    left: -9999px;\n    width: 1px;\n    height: 1px;\n    overflow: hidden;\n}\n\n.xterm-dim {\n    /* Dim should not apply to background, so the opacity of the foreground color is applied\n     * explicitly in the generated class and reset to 1 here */\n    opacity: 1 !important;\n}\n\n.xterm-underline-1 { text-decoration: underline; }\n.xterm-underline-2 { text-decoration: double underline; }\n.xterm-underline-3 { text-decoration: wavy underline; }\n.xterm-underline-4 { text-decoration: dotted underline; }\n.xterm-underline-5 { text-decoration: dashed underline; }\n\n.xterm-overline {\n    text-decoration: overline;\n}\n\n.xterm-overline.xterm-underline-1 { text-decoration: overline underline; }\n.xterm-overline.xterm-underline-2 { text-decoration: overline double underline; }\n.xterm-overline.xterm-underline-3 { text-decoration: overline wavy underline; }\n.xterm-overline.xterm-underline-4 { text-decoration: overline dotted underline; }\n.xterm-overline.xterm-underline-5 { text-decoration: overline dashed underline; }\n\n.xterm-strikethrough {\n    text-decoration: line-through;\n}\n\n.xterm-screen .xterm-decoration-container .xterm-decoration {\n	z-index: 6;\n	position: absolute;\n}\n\n.xterm-screen .xterm-decoration-container .xterm-decoration.xterm-decoration-top-layer {\n	z-index: 7;\n}\n\n.xterm-decoration-overview-ruler {\n    z-index: 8;\n    position: absolute;\n    top: 0;\n    right: 0;\n    pointer-events: none;\n}\n\n.xterm-decoration-top {\n    z-index: 2;\n    position: relative;\n}\n\n\n\n/* Derived from vs/base/browser/ui/scrollbar/media/scrollbar.css */\n\n/* xterm.js customization: Override xterm's cursor style */\n.xterm .xterm-scrollable-element > .scrollbar {\n    cursor: default;\n}\n\n/* Arrows */\n.xterm .xterm-scrollable-element > .scrollbar > .scra {\n	cursor: pointer;\n	font-size: 11px !important;\n}\n\n.xterm .xterm-scrollable-element > .visible {\n	opacity: 1;\n\n	/* Background rule added for IE9 - to allow clicks on dom node */\n	background:rgba(0,0,0,0);\n\n	transition: opacity 100ms linear;\n	/* In front of peek view */\n	z-index: 11;\n}\n.xterm .xterm-scrollable-element > .invisible {\n	opacity: 0;\n	pointer-events: none;\n}\n.xterm .xterm-scrollable-element > .invisible.fade {\n	transition: opacity 800ms linear;\n}\n\n/* Scrollable Content Inset Shadow */\n.xterm .xterm-scrollable-element > .shadow {\n	position: absolute;\n	display: none;\n}\n.xterm .xterm-scrollable-element > .shadow.top {\n	display: block;\n	top: 0;\n	left: 3px;\n	height: 3px;\n	width: 100%;\n	box-shadow: var(--vscode-scrollbar-shadow, #000) 0 6px 6px -6px inset;\n}\n.xterm .xterm-scrollable-element > .shadow.left {\n	display: block;\n	top: 3px;\n	left: 0;\n	height: 100%;\n	width: 3px;\n	box-shadow: var(--vscode-scrollbar-shadow, #000) 6px 0 6px -6px inset;\n}\n.xterm .xterm-scrollable-element > .shadow.top-left-corner {\n	display: block;\n	top: 0;\n	left: 0;\n	height: 3px;\n	width: 3px;\n}\n.xterm .xterm-scrollable-element > .shadow.top.left {\n	box-shadow: var(--vscode-scrollbar-shadow, #000) 6px 0 6px -6px inset;\n}\n";
 
 /** Native CLI dock. Plain React/createElement so it can be mounted by the existing Web runtime. */
-const h$2 = react.default.createElement;
+const h$1 = react.default.createElement;
 const noSubscribe = () => () => {};
 const noSnapshot = () => null;
 /** The view owns its subscription. A parent does not have to inject a hook. */
@@ -13887,12 +13892,12 @@ function NativeCliDock({ sessionId, createNative, parentView, initialOpen = fals
 		view,
 		sessionId
 	]);
-	if (nativeSurface) return h$2("section", {
+	if (nativeSurface) return h$1("section", {
 		"data-native-cli-panel": true,
 		"data-native-cli-session-owned": sessionOwned ? "true" : "false",
 		"data-native-cli-native-surface": true,
 		"aria-label": "此会话的原生 CLI 终端"
-	}, h$2(NativeOutput, {
+	}, h$1(NativeOutput, {
 		state,
 		outputRef,
 		screenApiRef,
@@ -13900,14 +13905,14 @@ function NativeCliDock({ sessionId, createNative, parentView, initialOpen = fals
 		identity: sessionId ?? "",
 		interactive: true
 	}));
-	return h$2("section", {
+	return h$1("section", {
 		"data-native-cli-panel": true,
 		"data-native-cli-session-owned": sessionOwned ? "true" : "false",
 		"aria-label": "此会话的原生 CLI 终端"
-	}, h$2("button", {
+	}, h$1("button", {
 		type: "button",
 		onClick: () => setOpen((value) => !value)
-	}, open ? "收起终端" : "原生 CLI 终端"), open && h$2("div", null, !sessionId && h$2("p", null, "打开一个项目会话后可使用终端。"), allowLaunch && presets.map((p) => h$2("button", {
+	}, open ? "收起终端" : "原生 CLI 终端"), open && h$1("div", null, !sessionId && h$1("p", null, "打开一个项目会话后可使用终端。"), allowLaunch && presets.map((p) => h$1("button", {
 		key: p.id,
 		type: "button",
 		"data-native-cli-preset": p.id,
@@ -13915,7 +13920,7 @@ function NativeCliDock({ sessionId, createNative, parentView, initialOpen = fals
 		onClick: () => {
 			Promise.resolve(view?.launch(p.id)).then(() => inventory?.refresh(), () => inventory?.refresh());
 		}
-	}, p.name)), h$2("button", {
+	}, p.name)), h$1("button", {
 		type: "button",
 		"aria-pressed": rawMode,
 		"data-native-cli-keymode": rawMode ? "raw" : "line",
@@ -13925,10 +13930,10 @@ function NativeCliDock({ sessionId, createNative, parentView, initialOpen = fals
 			setDraft("");
 			if (!rawMode) inputRef.current?.focus();
 		}
-	}, rawMode ? "按键直传：开" : "按键直传：关"), rawMode && h$2("small", { "data-native-cli-keyhint": true }, "按键立即发送；按 Ctrl+Shift+Backspace 退出直传，再可用 Tab 切换控件。关闭后可用整行输入和粘贴。Alt/Meta 快捷键与输入法组合保留给浏览器。"), !rawMode && showHandoff && h$2("small", {
+	}, rawMode ? "按键直传：开" : "按键直传：关"), rawMode && h$1("small", { "data-native-cli-keyhint": true }, "按键立即发送；按 Ctrl+Shift+Backspace 退出直传，再可用 Tab 切换控件。关闭后可用整行输入和粘贴。Alt/Meta 快捷键与输入法组合保留给浏览器。"), !rawMode && showHandoff && h$1("small", {
 		"data-native-cli-modehint": true,
 		role: "note"
-	}, "已停止直传；此前发送的按键可能仍留在 CLI 输入行。请先核对终端内容，再决定是否按 Enter。"), h$2("input", {
+	}, "已停止直传；此前发送的按键可能仍留在 CLI 输入行。请先核对终端内容，再决定是否按 Enter。"), h$1("input", {
 		ref: inputRef,
 		"aria-label": "发送到原生 CLI",
 		placeholder: "直接输入终端按键或命令",
@@ -13967,17 +13972,17 @@ function NativeCliDock({ sessionId, createNative, parentView, initialOpen = fals
 				setShowHandoff(false);
 			}
 		}
-	}), h$2("button", {
+	}), h$1("button", {
 		type: "button",
 		"data-native-cli-close": true,
 		disabled: !view,
 		onClick: () => {
 			Promise.resolve(view?.close()).then(() => inventory?.refresh(), () => inventory?.refresh());
 		}
-	}, "关闭终端进程"), state?.phase === "running" && state.inputPaused && h$2("div", {
+	}, "关闭终端进程"), state?.phase === "running" && state.inputPaused && h$1("div", {
 		"data-native-cli-input-paused": true,
 		role: "alert"
-	}, h$2("span", null, "终端仍在运行，输入已暂停；先确认它仍可接收按键。"), h$2("button", {
+	}, h$1("span", null, "终端仍在运行，输入已暂停；先确认它仍可接收按键。"), h$1("button", {
 		type: "button",
 		disabled: resuming,
 		onClick: async () => {
@@ -13988,21 +13993,21 @@ function NativeCliDock({ sessionId, createNative, parentView, initialOpen = fals
 				setResuming(false);
 			}
 		}
-	}, resuming ? "正在向宿主核验终端状态…" : "确认终端仍在运行，恢复输入")), state?.phase === "running" && h$2("div", { "data-native-cli-size-controls": true }, Number.isInteger(state.cols) && Number.isInteger(state.rows) && h$2("small", { "data-native-cli-size": true }, `终端尺寸：${state.cols} × ${state.rows}`), h$2("button", {
+	}, resuming ? "正在向宿主核验终端状态…" : "确认终端仍在运行，恢复输入")), state?.phase === "running" && h$1("div", { "data-native-cli-size-controls": true }, Number.isInteger(state.cols) && Number.isInteger(state.rows) && h$1("small", { "data-native-cli-size": true }, `终端尺寸：${state.cols} × ${state.rows}`), h$1("button", {
 		type: "button",
 		"data-native-cli-fit": true,
 		onClick: fitTerminal
-	}, "适配终端尺寸")), state?.resizeError && h$2("small", {
+	}, "适配终端尺寸")), state?.resizeError && h$1("small", {
 		"data-native-cli-resize-error": true,
 		role: "alert"
-	}, `终端尺寸调整未确认：${state.resizeError}`), h$2(NativeOutput, {
+	}, `终端尺寸调整未确认：${state.resizeError}`), h$1(NativeOutput, {
 		key: `${sessionId ?? ""}:${state?.renderEpoch ?? "none"}:${viewKey(view)}`,
 		state,
 		outputRef,
 		screenApiRef,
 		view,
 		identity: sessionId ?? ""
-	}), inventory && showInventory && h$2(NativeInventory, {
+	}), inventory && showInventory && h$1(NativeInventory, {
 		snapshot: inventoryState,
 		sessionId,
 		onRefresh: () => {
@@ -14156,11 +14161,15 @@ function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef, onNotic
 		rows,
 		screenApiRef
 	]);
-	return h$2("div", {
+	return h$1("div", {
 		ref: hostRef,
 		"aria-label": interactive ? "原生 CLI 交互终端" : "只读终端画面",
 		role: "group",
-		style: {
+		style: interactive ? {
+			height: "100%",
+			minHeight: 0,
+			width: "100%"
+		} : {
 			minHeight: "100%",
 			width: "100%"
 		}
@@ -14190,7 +14199,7 @@ function NativeInventory({ snapshot, sessionId, onRefresh, onOpenSession, observ
 			setNavigationError("无法打开所属会话，请先从 DSH 会话列表选择");
 		}
 	};
-	return h$2("section", {
+	return h$1("section", {
 		"data-native-cli-inventory": true,
 		"aria-label": "共享终端清单（只读）",
 		"aria-busy": snapshot?.loading ? "true" : "false",
@@ -14198,19 +14207,19 @@ function NativeInventory({ snapshot, sessionId, onRefresh, onOpenSession, observ
 			marginTop: "12px",
 			whiteSpace: "normal"
 		}
-	}, h$2("h3", { style: {
+	}, h$1("h3", { style: {
 		fontSize: "small",
 		margin: "0 0 4px"
-	} }, `共享终端清单（只读） · ${rows.length}`), h$2("button", {
+	} }, `共享终端清单（只读） · ${rows.length}`), h$1("button", {
 		type: "button",
 		"data-native-cli-inventory-refresh": true,
 		disabled: !!snapshot?.loading,
 		onClick: onRefresh
-	}, snapshot?.loading ? "正在刷新…" : "刷新终端清单"), snapshot?.error && h$2("p", {
+	}, snapshot?.loading ? "正在刷新…" : "刷新终端清单"), snapshot?.error && h$1("p", {
 		"data-native-cli-inventory-error": true,
 		role: "status",
 		style: { color: "#8a5a00" }
-	}, snapshot.loaded ? rows.length ? `本次刷新失败，以下为上次结果：${snapshot.error}` : `本次刷新失败，上次结果为空（不代表当前为空）：${snapshot.error}` : `终端清单暂不可用：${snapshot.error}`), snapshot?.loading && !snapshot.loaded && h$2("p", null, "正在读取宿主终端清单…"), snapshot?.loaded && !rows.length && !snapshot.loading && !snapshot.error && h$2("p", { "data-native-cli-inventory-empty": true }, "宿主当前没有已归属的原生终端。"), rows.length > 0 && h$2("ul", {
+	}, snapshot.loaded ? rows.length ? `本次刷新失败，以下为上次结果：${snapshot.error}` : `本次刷新失败，上次结果为空（不代表当前为空）：${snapshot.error}` : `终端清单暂不可用：${snapshot.error}`), snapshot?.loading && !snapshot.loaded && h$1("p", null, "正在读取宿主终端清单…"), snapshot?.loaded && !rows.length && !snapshot.loading && !snapshot.error && h$1("p", { "data-native-cli-inventory-empty": true }, "宿主当前没有已归属的原生终端。"), rows.length > 0 && h$1("ul", {
 		"data-native-cli-inventory-rows": true,
 		style: {
 			paddingLeft: "18px",
@@ -14225,29 +14234,29 @@ function NativeInventory({ snapshot, sessionId, onRefresh, onOpenSession, observ
 		}[row.status] ?? row.status;
 		const exit = row.status === "exited" ? `（退出码 ${row.exitCode ?? "未确认"}）` : "";
 		const preset = presets.find((p) => p.id === row.preset)?.name ?? row.preset;
-		return h$2("li", {
+		return h$1("li", {
 			key: row.terminalId,
 			"data-native-cli-inventory-row": row.terminalId,
 			"data-native-cli-inventory-current": current ? "true" : "false"
-		}, `${preset} · PID ${row.pid} · ${status}${exit} · ${row.cols} × ${row.rows} · ${current ? "当前会话" : "其他已归属会话"}`, h$2("div", null, h$2("small", null, row.cwd)), !current && canObserve && h$2("button", {
+		}, `${preset} · PID ${row.pid} · ${status}${exit} · ${row.cols} × ${row.rows} · ${current ? "当前会话" : "其他已归属会话"}`, h$1("div", null, h$1("small", null, row.cwd)), !current && canObserve && h$1("button", {
 			type: "button",
 			"data-native-cli-inventory-observe": row.terminalId,
 			"aria-pressed": watched?.terminalId === row.terminalId ? "true" : "false",
 			"aria-label": `${watched?.terminalId === row.terminalId ? "停止只读观察" : "只读观察"}：${preset} · PID ${row.pid}`,
 			onClick: () => setWatched(watched?.terminalId === row.terminalId ? null : row)
-		}, watched?.terminalId === row.terminalId ? "停止只读观察" : "只读观察"), !current && canOpenSession && h$2("button", {
+		}, watched?.terminalId === row.terminalId ? "停止只读观察" : "只读观察"), !current && canOpenSession && h$1("button", {
 			type: "button",
 			"data-native-cli-inventory-open": row.terminalId,
 			"aria-label": `转到所属会话：${preset} · PID ${row.pid}`,
 			title: "切回原会话并显示其原生终端；不启动、关闭或向终端发送输入",
 			onClick: () => openSession(row)
 		}, "转到所属会话"));
-	})), canOpenSession && rows.some((row) => row.sessionId !== sessionId) && h$2("small", { "data-native-cli-inventory-navigation-hint": true }, "“转到所属会话”会显示那里的原生终端，不控制终端；“只读观察”只查看输出，不发送输入。"), watching && canObserve && h$2(NativeObservedTerminal, {
+	})), canOpenSession && rows.some((row) => row.sessionId !== sessionId) && h$1("small", { "data-native-cli-inventory-navigation-hint": true }, "“转到所属会话”会显示那里的原生终端，不控制终端；“只读观察”只查看输出，不发送输入。"), watching && canObserve && h$1(NativeObservedTerminal, {
 		key: watching.terminalId,
 		row: watching,
 		observeTerminal,
 		controlTerminal
-	}), navigationError && h$2("p", {
+	}), navigationError && h$1("p", {
 		"data-native-cli-inventory-navigation-error": true,
 		role: "alert"
 	}, navigationError));
@@ -14282,30 +14291,30 @@ function NativeObservedTerminal({ row, observeTerminal, controlTerminal }) {
 	]);
 	const preset = presets.find((p) => p.id === row.preset)?.name ?? row.preset;
 	const isControl = controlRequested && !!view && typeof view.input === "function";
-	return h$2("section", {
+	return h$1("section", {
 		"data-native-cli-inventory-observation": row.terminalId,
 		...isControl ? { "data-native-cli-control-observation": row.terminalId } : {},
 		"aria-label": isControl ? `正在接管输入：${preset} · PID ${row.pid}` : `只读观察：${preset} · PID ${row.pid}`
-	}, h$2("strong", null, `${isControl ? "正在接管输入" : "只读观察"} · ${preset} · PID ${row.pid}`), controlRequested && h$2("button", {
+	}, h$1("strong", null, `${isControl ? "正在接管输入" : "只读观察"} · ${preset} · PID ${row.pid}`), controlRequested && h$1("button", {
 		type: "button",
 		"data-native-cli-control-exit": true,
 		onClick: () => setControlRequested(false)
-	}, "退出接管，返回只读观察"), leaseError ? h$2("p", { role: "status" }, leaseError) : state ? h$2(react.default.Fragment, null, h$2(NativeOutput, {
+	}, "退出接管，返回只读观察"), leaseError ? h$1("p", { role: "status" }, leaseError) : state ? h$1(react.default.Fragment, null, h$1(NativeOutput, {
 		state,
 		outputRef,
 		screenApiRef,
 		view,
 		identity: `${isControl ? "接管" : "观察"}:${row.terminalId}`
-	}), isControl && h$2(NativeRemoteInput, {
+	}), isControl && h$1(NativeRemoteInput, {
 		key: row.terminalId,
 		view,
 		state
-	}), !isControl && controlRequested && h$2("p", { role: "status" }, "正在打开接管输入…"), !controlRequested && state.phase === "running" && typeof controlTerminal === "function" && h$2("button", {
+	}), !isControl && controlRequested && h$1("p", { role: "status" }, "正在打开接管输入…"), !controlRequested && state.phase === "running" && typeof controlTerminal === "function" && h$1("button", {
 		type: "button",
 		"data-native-cli-inventory-take-control": row.terminalId,
 		"aria-label": `接管输入：${preset} · PID ${row.pid}`,
 		onClick: () => setControlRequested(true)
-	}, "接管输入"), !controlRequested && state.phase === "running" && typeof controlTerminal === "function" && h$2("small", { "data-native-cli-inventory-control-hint": true }, "接管后可从当前视图向该终端发送文本；不会启动、调整尺寸或关闭它。退出接管只释放本视图，不关闭原终端。")) : h$2("p", { role: "status" }, "正在打开只读观察…"));
+	}, "接管输入"), !controlRequested && state.phase === "running" && typeof controlTerminal === "function" && h$1("small", { "data-native-cli-inventory-control-hint": true }, "接管后可从当前视图向该终端发送文本；不会启动、调整尺寸或关闭它。退出接管只释放本视图，不关闭原终端。")) : h$1("p", { role: "status" }, "正在打开只读观察…"));
 }
 function NativeRemoteInput({ view, state }) {
 	const [draft, setDraft] = react.default.useState("");
@@ -14323,10 +14332,10 @@ function NativeRemoteInput({ view, state }) {
 			} catch {}
 		})();
 	};
-	return h$2("div", { "data-native-cli-control-input": true }, h$2("small", {
+	return h$1("div", { "data-native-cli-control-input": true }, h$1("small", {
 		"data-native-cli-control-warning": true,
 		role: "note"
-	}, "输入只发送到上方这个其他会话的原生终端，不在此启动、调整尺寸或关闭它。原会话仍保留自己的输入入口，请勿同时键入；退出接管只释放本视图，不关闭原终端。"), h$2("input", {
+	}, "输入只发送到上方这个其他会话的原生终端，不在此启动、调整尺寸或关闭它。原会话仍保留自己的输入入口，请勿同时键入；退出接管只释放本视图，不关闭原终端。"), h$1("input", {
 		ref: inputRef,
 		"aria-label": "发送到接管的其他原生 CLI",
 		placeholder: "输入文本；回车发送",
@@ -14343,20 +14352,20 @@ function NativeRemoteInput({ view, state }) {
 				send(e.ctrlKey ? draft + "\n" : draft + "\r");
 			}
 		}
-	}), h$2("button", {
+	}), h$1("button", {
 		type: "button",
 		"data-native-cli-control-send-enter": true,
 		disabled: !enabled,
 		onClick: () => send(draft + "\r")
-	}, "发送并回车"), h$2("button", {
+	}, "发送并回车"), h$1("button", {
 		type: "button",
 		"data-native-cli-control-send-text": true,
 		disabled: !enabled || !draft,
 		onClick: () => send(draft)
-	}, "只发送文本（不追加回车）"), state?.phase === "running" && state.inputPaused && h$2("div", {
+	}, "只发送文本（不追加回车）"), state?.phase === "running" && state.inputPaused && h$1("div", {
 		"data-native-cli-control-paused": true,
 		role: "alert"
-	}, h$2("span", null, "向该终端输入已暂停：写入未确认。"), h$2("button", {
+	}, h$1("span", null, "向该终端输入已暂停：写入未确认。"), h$1("button", {
 		type: "button",
 		disabled: resuming,
 		"data-native-cli-control-resume": true,
@@ -14386,11 +14395,11 @@ function NativeOutput({ state, outputRef, screenApiRef, view, identity, interact
 		failed: "操作未完成或失败，确认后方可重新操作"
 	}[state.phase] ?? state.phase;
 	const showsScreen = !(!state.text && ["idle", "starting"].includes(state.phase));
-	return h$2("div", {
+	return h$1("div", {
 		"data-native-cli-surface": true,
 		"data-native-cli-phase": state.phase,
 		"data-native-cli-input-paused": interactive && state.phase === "running" && state.inputPaused ? "true" : void 0
-	}, h$2("p", { role: "status" }, state.error ?? (state.phase === "running" && state.inputPaused ? `输入已暂停：${state.inputError ?? "终端写入未确认"}` : phaseText)), h$2("div", {
+	}, h$1("p", { role: "status" }, state.error ?? (state.phase === "running" && state.inputPaused ? `输入已暂停：${state.inputError ?? "终端写入未确认"}` : phaseText)), h$1("div", {
 		ref: outputRef,
 		"data-native-cli-output": true,
 		"data-native-cli-render-epoch": state.renderEpoch,
@@ -14402,7 +14411,7 @@ function NativeOutput({ state, outputRef, screenApiRef, view, identity, interact
 			overflow: "auto",
 			boxSizing: "content-box"
 		}
-	}, !showsScreen ? h$2("span", { style: { color: "#a9b1bf" } }, "尚无终端输出") : h$2(NativeScreen, {
+	}, !showsScreen ? h$1("span", { style: { color: "#a9b1bf" } }, "尚无终端输出") : h$1(NativeScreen, {
 		key: `${identity}:${state.renderEpoch}`,
 		view,
 		epoch: state.renderEpoch,
@@ -14413,7 +14422,7 @@ function NativeOutput({ state, outputRef, screenApiRef, view, identity, interact
 		onNotice: setNotice,
 		interactive,
 		onInput: sendTypedKeys
-	})), showsScreen && notice && h$2("p", {
+	})), showsScreen && notice && h$1("p", {
 		"data-native-cli-render-notice": true,
 		role: "note",
 		style: {
@@ -14470,7 +14479,7 @@ const mainWorkspaceCss = `
   min-height: 0 !important;
   overflow: hidden !important;
   box-sizing: border-box !important;
-  padding: 12px 14px !important;
+  padding: 0 !important;
   background: #15171c !important;
   scrollbar-width: thin;
   scrollbar-color: rgba(148, 163, 184, .34) transparent;
@@ -14486,10 +14495,16 @@ const mainWorkspaceCss = `
   font: 12px/1.5 Consolas, "Cascadia Mono", monospace;
   white-space: normal;
 }
-@media (max-width: 780px) {
-  .dsh-nm [data-native-cli-output] { padding: 8px 10px !important; }
-}
 `;
+
+/** Read native-CLI preset ids from DSH's official Session projection. */
+const nativeIds = new Set(presets.map((item) => item.id));
+/** The official projection is authoritative; legacy summaries may carry the field directly. */
+function nativePresetOfSession(sessions, sessionId) {
+	const row = sessions?.byId?.[sessionId];
+	const id = row?.projectionValues?.agentPreset ?? row?.agentPreset;
+	return typeof id === "string" && nativeIds.has(id) ? id : null;
+}
 
 /** Session-owned presentation for native CLIs. No user-facing session selector. */
 const NATIVE_MAIN_PANEL_ID = "native-cli";
@@ -14499,7 +14514,7 @@ function mainViewSessionId(sessions) {
 	if (!Array.isArray(ids)) return null;
 	return ids.find((id) => (sessions?.byId?.[id]?.retainedBy?.mainView ?? 0) > 0) ?? null;
 }
-const hasTerminal = (inventory, sessionId) => Array.isArray(inventory?.rows) && inventory.rows.some((row) => row?.sessionId === sessionId);
+const hasTerminal = (inventory, sessionId, preset) => Array.isArray(inventory?.rows) && inventory.rows.some((row) => row?.sessionId === sessionId && row?.preset === preset);
 /**
 * Keep the central native terminal attached to its owning session's view.
 * Only this plugin's main panel and the Conversation can be switched here.
@@ -14538,8 +14553,16 @@ function createNativeCliVisibility({ sessions, inventory, layout }) {
 			return;
 		}
 		if (!sessionId) return;
+		const preset = nativePresetOfSession(sessions.list.getSnapshot(), sessionId);
+		if (!preset) {
+			pending.delete(sessionId);
+			if (panel === "native-cli") choosePanel(null, "原生 CLI 未能返回会话界面");
+			if (switched) refresh();
+			return;
+		}
+		if (pending.has(sessionId) && pending.get(sessionId)?.preset !== preset) pending.delete(sessionId);
 		const snapshot = inventory.getSnapshot();
-		const ownsCli = hasTerminal(snapshot, sessionId) || pending.has(sessionId);
+		const ownsCli = hasTerminal(snapshot, sessionId, preset) || pending.get(sessionId)?.preset === preset;
 		if (panel === "native-cli" && !ownsCli) {
 			if (switched || settledInventory()) choosePanel(null, "原生 CLI 未能返回会话界面");
 		} else if (panel === null && ownsCli) choosePanel(NATIVE_MAIN_PANEL_ID, "原生 CLI 未能打开此会话的终端");
@@ -14549,7 +14572,7 @@ function createNativeCliVisibility({ sessions, inventory, layout }) {
 		if (disposed) return;
 		const snapshot = inventory.getSnapshot();
 		if (settledInventory()) {
-			for (const [sessionId, revision] of pending) if (snapshot.revision > revision) pending.delete(sessionId);
+			for (const [sessionId, promise] of pending) if (snapshot.revision > promise.revision) pending.delete(sessionId);
 		}
 		reconcile();
 	};
@@ -14565,7 +14588,12 @@ function createNativeCliVisibility({ sessions, inventory, layout }) {
 	const admit = (sessionId) => {
 		if (disposed || typeof sessionId !== "string" || !sessionId) return false;
 		const snapshot = inventory.getSnapshot();
-		if (!hasTerminal(snapshot, sessionId)) pending.set(sessionId, snapshot.revision);
+		const preset = nativePresetOfSession(sessions.list.getSnapshot(), sessionId);
+		if (!preset) return false;
+		if (!hasTerminal(snapshot, sessionId, preset)) pending.set(sessionId, {
+			revision: snapshot.revision,
+			preset
+		});
 		reconcile();
 		refresh();
 		return mainViewSessionId(sessions.list.getSnapshot()) === sessionId && layout.panelInfo.getSnapshot()?.activePanelId === "native-cli";
@@ -14587,7 +14615,7 @@ function createNativeCliVisibility({ sessions, inventory, layout }) {
 }
 
 /** Unadorned native TUI occupying the content area of the session whose preset selected it. */
-const h$1 = react.default.createElement;
+const h = react.default.createElement;
 let installed = false;
 function installMainWorkspaceStyle() {
 	if (installed || typeof document === "undefined") return;
@@ -14612,12 +14640,12 @@ function NativeMainWorkspace({ useSessions, createNative, inventory }) {
 	const sessionId = mainViewSessionId(sessions);
 	if (!sessionId) return null;
 	const title = sessions?.byId?.[sessionId]?.displayTitle || sessions?.byId?.[sessionId]?.title || "未命名会话";
-	return h$1("main", {
+	return h("main", {
 		className: "dsh-nm",
 		"data-native-cli-main": true,
 		"data-native-cli-session": sessionId,
 		"aria-label": `${title} · 原生 CLI`
-	}, h$1(NativeCliDock, {
+	}, h(NativeCliDock, {
 		key: sessionId,
 		sessionId,
 		createNative,
@@ -28602,117 +28630,166 @@ function nativeInventoryState({ list }) {
 	};
 }
 
-/** Optional native CLI creation on the official blank New Session surface. */
-const h = react.default.createElement;
-const livePhases = /* @__PURE__ */ new Set([
+/** Drive a real, Session-owned native CLI from DSH's official preset projection. */
+const messageOf = (error) => error instanceof Error ? error.message : String(error);
+const acceptedPhases = /* @__PURE__ */ new Set([
 	"running",
 	"starting",
-	"unknown",
-	"clearing"
+	"unknown"
 ]);
-const messageOf = (error) => error instanceof Error ? error.message : String(error || "");
 /**
-* Create only for the explicitly selected blank Session, then show the
-* terminal owned by that same Session. A live terminal is reused by NativeCliDock and
-* never launched a second time here. Releasing this short-lived client view
-* only detaches it; the Host owns process lifetime.
+* All operations for the current mainView are serialized. Changing the official
+* preset or leaving the Session while a launch is in flight never launches a
+* second PTY against the same source. A completed launch that is no longer
+* wanted is explicitly closed and its Host release confirmed before continuing.
 */
-async function createNativeCliForSession({ createNative, revealNative }, sessionId, preset) {
-	if (!sessionId || !presets.some((item) => item.id === preset)) return {
-		ok: false,
-		error: "请选择一个原生 CLI"
+function createNativePresetDriver({ sessions, inventory, createNative, revealNative, onError = console.error }) {
+	if (typeof sessions?.list?.getSnapshot !== "function" || typeof sessions.list.subscribe !== "function" || typeof inventory?.getSnapshot !== "function" || typeof inventory.subscribe !== "function" || typeof inventory.refresh !== "function" || typeof createNative !== "function" || typeof revealNative !== "function") throw new TypeError("原生 CLI 预设缺少公开的会话、终端或控制接口");
+	const attempts = /* @__PURE__ */ new Map();
+	let disposed = false;
+	let busy = false;
+	let again = false;
+	let chain = Promise.resolve();
+	let actionView;
+	const current = () => {
+		const snapshot = sessions.list.getSnapshot();
+		const sessionId = mainViewSessionId(snapshot);
+		if (!sessionId) return null;
+		return {
+			sessionId,
+			preset: (snapshot?.byId?.[sessionId])?.blank === true ? nativePresetOfSession(snapshot, sessionId) : null
+		};
 	};
-	let view;
-	try {
-		view = createNative(sessionId);
-		await view.refresh();
+	const stillWanted = (sessionId, preset) => {
+		if (disposed) return false;
+		const target = current();
+		return target?.sessionId === sessionId && target.preset === preset;
+	};
+	const refreshInventory = async () => {
+		try {
+			await inventory.refresh();
+		} catch {}
+	};
+	const closeAndConfirm = async (view) => {
+		await view.close();
 		let state = view.getSnapshot();
-		if (!livePhases.has(state?.phase)) {
-			await view.launch(preset);
-			state = view.getSnapshot();
-		}
 		if (state?.error) return {
 			ok: false,
 			error: state.error
 		};
-		if (![
-			"running",
-			"starting",
-			"unknown"
-		].includes(state?.phase)) return {
+		if (state?.preset === null) return { ok: true };
+		await view.refresh();
+		state = view.getSnapshot();
+		if (state?.error) return {
 			ok: false,
-			error: "原生 CLI 未能启动，请查看终端状态"
+			error: state.error
 		};
-		if (typeof revealNative !== "function" || revealNative(sessionId) === false) return {
+		return state?.preset === null ? { ok: true } : {
 			ok: false,
-			error: "当前客户端无法打开此会话的原生 CLI 界面"
+			error: "宿主尚未确认旧终端已释放"
 		};
-		return { ok: true };
-	} catch (error) {
-		return {
-			ok: false,
-			error: messageOf(error) || "原生 CLI 启动请求失败"
-		};
-	} finally {
-		try {
-			view?.dispose();
-		} catch {}
-	}
-}
-
-/** Bridge from DSH's official Session preset to this session's native CLI. */
-const nativeIds = new Set(presets.map((item) => item.id));
-const liveRow = (row) => row && row.status !== "exited" && row.status !== "cleaning";
-/** Read the official projection first; older hosts may expose the summary field. */
-function nativePresetOfSession(sessions, sessionId) {
-	const row = sessions?.byId?.[sessionId];
-	const id = row?.projectionValues?.agentPreset ?? row?.agentPreset;
-	return typeof id === "string" && nativeIds.has(id) ? id : null;
-}
-/**
-* Start a native CLI only after the active, still-blank official Session records
-* one of the native presets. The plugin contributes no picker of its own.
-* A successful launch stays owned by that Session; terminal exits do not loop.
-*/
-function createNativePresetDriver({ sessions, inventory, createNative, revealNative, onError = console.error }) {
-	if (typeof sessions?.list?.getSnapshot !== "function" || typeof sessions.list.subscribe !== "function" || typeof inventory?.getSnapshot !== "function" || typeof inventory.subscribe !== "function" || typeof createNative !== "function" || typeof revealNative !== "function") throw new TypeError("原生 CLI 预设缺少公开的会话、终端或控制接口");
-	const attempts = /* @__PURE__ */ new Map();
-	let disposed = false;
-	const reconcile = () => {
+	};
+	const step = async () => {
 		if (disposed) return;
-		const snapshot = sessions.list.getSnapshot();
-		const sessionId = mainViewSessionId(snapshot);
-		if (!sessionId) return;
-		const preset = nativePresetOfSession(snapshot, sessionId);
-		const row = snapshot?.byId?.[sessionId];
-		if (!preset || row?.blank !== true) {
-			if (attempts.get(sessionId)?.status !== "launching") attempts.delete(sessionId);
-			return;
-		}
-		if ((inventory.getSnapshot()?.rows ?? []).some((entry) => entry.sessionId === sessionId && liveRow(entry))) return;
-		if (attempts.get(sessionId)?.preset === preset) return;
-		const record = {
-			preset,
-			status: "launching"
-		};
-		attempts.set(sessionId, record);
-		const stillChosen = () => !disposed && mainViewSessionId(sessions.list.getSnapshot()) === sessionId && nativePresetOfSession(sessions.list.getSnapshot(), sessionId) === preset;
-		Promise.resolve().then(() => createNativeCliForSession({
-			createNative,
-			revealNative: (id) => stillChosen() && revealNative(id)
-		}, sessionId, preset)).then((result) => {
-			if (disposed || attempts.get(sessionId) !== record) return;
-			if (!result?.ok) {
+		const target = current();
+		if (!target?.sessionId) return;
+		const { sessionId, preset } = target;
+		let view;
+		try {
+			view = createNative(sessionId);
+			actionView = view;
+			await view.refresh();
+			if (disposed || !stillWanted(sessionId, preset)) {
+				again = !disposed;
+				return;
+			}
+			let state = view.getSnapshot();
+			const observed = typeof state?.preset === "string" ? state.preset : null;
+			const previous = attempts.get(sessionId);
+			if (observed !== null) {
+				if (preset !== null && observed === preset) {
+					const alreadyPresented = previous?.preset === preset && previous.status === "launched";
+					attempts.set(sessionId, {
+						preset,
+						status: "launched"
+					});
+					if (!alreadyPresented && stillWanted(sessionId, preset)) revealNative(sessionId);
+					return;
+				}
+				if (previous?.preset === preset && previous.status === "failed") return;
+				const closed = await closeAndConfirm(view);
+				if (!closed.ok) {
+					attempts.set(sessionId, {
+						preset,
+						status: "failed"
+					});
+					if (stillWanted(sessionId, preset) || !disposed && preset === null) onError("原生 CLI 未能确认旧终端回收", closed.error);
+					return;
+				}
+				attempts.delete(sessionId);
+				await refreshInventory();
+				if (!disposed) again = true;
+				return;
+			}
+			if (preset === null) {
+				attempts.delete(sessionId);
+				return;
+			}
+			if (previous?.preset === preset) return;
+			const record = {
+				preset,
+				status: "launching"
+			};
+			attempts.set(sessionId, record);
+			await view.launch(preset);
+			state = view.getSnapshot();
+			if (disposed) return;
+			if (!stillWanted(sessionId, preset)) {
+				let cleanupError = null;
+				if (state?.preset !== null) {
+					const closed = await closeAndConfirm(view);
+					cleanupError = closed.ok ? null : closed.error;
+				}
+				if (attempts.get(sessionId) === record) attempts.delete(sessionId);
+				await refreshInventory();
+				if (cleanupError) onError("放弃启动后旧终端回收未确认", cleanupError);
+				if (!disposed) again = true;
+				return;
+			}
+			if (state?.error || state?.preset !== preset || !acceptedPhases.has(state?.phase)) {
 				record.status = "failed";
-				onError("原生 CLI 未能由此会话的预设启动", result?.error);
+				onError("原生 CLI 未能由此会话的预设启动", state?.error || "终端未以所选预设进入可交互状态");
 				return;
 			}
 			record.status = "launched";
-		}, (error) => {
-			if (disposed || attempts.get(sessionId) !== record) return;
-			record.status = "failed";
-			onError("原生 CLI 未能由此会话的预设启动", error);
+			revealNative(sessionId);
+		} catch (error) {
+			const record = attempts.get(sessionId);
+			if (record?.status === "launching") record.status = "failed";
+			if (!disposed && stillWanted(sessionId, preset)) onError("原生 CLI 未能由此会话的预设同步", messageOf(error));
+		} finally {
+			if (actionView === view) actionView = void 0;
+			try {
+				view?.dispose();
+			} catch {}
+		}
+	};
+	const run = async () => {
+		while (!disposed && again) {
+			again = false;
+			await step();
+		}
+	};
+	const reconcile = () => {
+		if (disposed) return chain;
+		again = true;
+		if (busy) return chain;
+		busy = true;
+		chain = run().finally(() => {
+			busy = false;
+			if (again && !disposed) reconcile();
 		});
+		return chain;
 	};
 	const offSessions = sessions.list.subscribe(reconcile);
 	const offInventory = inventory.subscribe(reconcile);
@@ -28725,6 +28802,9 @@ function createNativePresetDriver({ sessions, inventory, createNative, revealNat
 			offSessions();
 			offInventory();
 			attempts.clear();
+			try {
+				actionView?.dispose();
+			} catch {}
 		}
 	};
 }
