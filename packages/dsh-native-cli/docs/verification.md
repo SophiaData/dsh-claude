@@ -5,7 +5,7 @@
 ## 当前包含
 
 - **会话创建入口**：新建空白会话时通过官方 `conversation.hero.options` 显示“不创建 / Claude / Codex / Agy”。默认不创建，只有用户明确选定后，才对界面传入的精确 `sessionId` 调 Host `launch`；已有该会话终端时只显示打开入口，不重复启动。主画布没有创建 preset；原有按会话注册的右栏兼容标签保留自己的 preset 控制，可操作该会话已有终端。没有左侧“原生 CLI”常驻入口。
-- **会话归属显示**：`session-cli-mode.js` 只读取公开 `useSessions`/`sessions.list` 的 `retainedBy.mainView` 选中会话，不猜测列表第一项，也不提供跨会话下拉。只有该会话在 Host 清单中有原生终端行（或新启动刚获成功、正在等待清单确认）时才进入中央 `main` 原生终端；终端消失、用户关闭或切到没有 CLI 的会话时回 Conversation。其他全局面板不会被抢占；切回有 CLI 的会话由其真实主视图会话和终端归属重新显示该会话的终端。
+- **会话归属显示**：`session-cli-mode.js` 只读取公开 `useSessions`/`sessions.list` 的 `retainedBy.mainView` 选中会话，不猜测列表第一项，也不提供跨会话下拉。只有该会话在 Host 清单中有原生终端行（或新启动刚获成功、正在等待清单确认）时才进入中央 `main` 原生终端；真实会话切换时重新读取公开 Host 清单再采用当前会话的终端，避免陈旧行隐藏它或保留旧会话的视图。终端消失、用户关闭或切到没有 CLI 的会话时回 Conversation。其他全局面板不会被抢占；切回有 CLI 的会话由其真实主视图会话和终端归属重新显示该会话的终端。
 - **原生 PTY 与资源**：Host 通过可选 `node-pty` 绑定启动本机 Claude Code、Codex、Agy；正常退出和显式关闭分别保留退出与回收证据，只有确认回收后才释放归属。默认检查公开 PID 不再存在，不声称覆盖全部后代树或端口释放。交互运行时只对 Windows 声明接好；Mac/Linux 不在真机支持声明内。Host 的 `agent/disposed` 回收该 Agent 实例拥有的终端，设备回收未确认时保留记录。
 - **终端交互**：xterm 只读显示实际输出，输入由输入框/显式直传路径发送；raw 按键直通、尺寸适配、失败暂停/恢复与回收各自确认。主画布为固定视口，只有内层输出区滚动；右栏兼容标签按会话独立持有租约，作用于该标签所属的真实会话。
 - **共享清单、观察与接管**：已授权 `nativeTerminals/list({})` 的全局清单只读展示原始 `sessionId`/`terminalId`、preset、PID、状态、退出码、网格和目录。`nativeObserverState` 只提供回放读取，`nativeInputControlState` 只在用户显式接管后对固定行发送文本；两者都不 launch、不 resize、不 close。属于其他会话的行可由用户“转到所属会话”，再查看原会话自己的终端。Gateway `remoteAccess` 仍逐 action 裁决，不把 list 权限当作 stream/input 权限。

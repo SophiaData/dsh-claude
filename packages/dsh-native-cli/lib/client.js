@@ -14723,6 +14723,7 @@ function createNativeCliVisibility({ sessions, inventory, layout }) {
 	const pending = /* @__PURE__ */ new Map();
 	let disposed = false;
 	let reconciling = false;
+	let lastSessionId = mainViewSessionId(sessions.list.getSnapshot());
 	const settledInventory = () => {
 		const snapshot = inventory.getSnapshot();
 		return snapshot.loaded === true && snapshot.loading !== true && !snapshot.error;
@@ -14731,6 +14732,8 @@ function createNativeCliVisibility({ sessions, inventory, layout }) {
 		if (disposed || reconciling) return;
 		const sessionId = mainViewSessionId(sessions.list.getSnapshot());
 		if (!sessionId) return;
+		const switched = sessionId !== lastSessionId;
+		lastSessionId = sessionId;
 		const panel = layout.panelInfo.getSnapshot()?.activePanelId ?? null;
 		const snapshot = inventory.getSnapshot();
 		const ownsCli = hasTerminal(snapshot, sessionId) || pending.has(sessionId);
@@ -14744,9 +14747,7 @@ function createNativeCliVisibility({ sessions, inventory, layout }) {
 			} finally {
 				reconciling = false;
 			}
-			return;
-		}
-		if (panel === null && ownsCli) {
+		} else if (panel === null && ownsCli) {
 			reconciling = true;
 			try {
 				layout.selectPanel(NATIVE_MAIN_PANEL_ID);
@@ -14756,6 +14757,7 @@ function createNativeCliVisibility({ sessions, inventory, layout }) {
 				reconciling = false;
 			}
 		}
+		if (switched) refresh();
 	};
 	const onChange = () => {
 		if (disposed) return;
