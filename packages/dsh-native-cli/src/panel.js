@@ -307,7 +307,8 @@ function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef, onNotic
     if (!terminal || !Number.isInteger(cols) || !Number.isInteger(rows) || cols < 2 || rows < 1) return
     if (terminal.cols !== cols || terminal.rows !== rows) terminal.resize(cols, rows)
   }, [cols, rows, screenApiRef])
-  return h('div', { ref: hostRef, 'aria-label': interactive ? '原生 CLI 交互终端' : '只读终端画面', role: 'group', style: { minHeight: '100%', width: '100%' } })
+  return h('div', { ref: hostRef, 'aria-label': interactive ? '原生 CLI 交互终端' : '只读终端画面', role: 'group',
+    style: interactive ? { height: '100%', minHeight: 0, width: '100%' } : { minHeight: '100%', width: '100%' } })
 }
 
 function NativeInventory({ snapshot, sessionId, onRefresh, onOpenSession, observeTerminal, controlTerminal }) {

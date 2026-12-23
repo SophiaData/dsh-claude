@@ -165,6 +165,9 @@ describe('main-canvas terminal', () => {
     expect(output).toMatch(/flex:\s*1 1 auto/)
     expect(output).toMatch(/min-height:\s*0\s*!important/)
     expect(output).toMatch(/overflow:\s*hidden\s*!important/)
+    // FitAddon measures the emulator parent; the native surface must not charge
+    // padding/rows to an outer wrapper while clipping the fitted terminal.
+    expect(output).toMatch(/padding:\s*0\s*!important/)
     expect(mainWorkspaceCss).not.toContain('.dsh-nm-header')
     expect(mainWorkspaceCss).not.toContain('[data-native-cli-preset]')
     expect(mainWorkspaceCss).not.toContain('.dsh-nm-foot')

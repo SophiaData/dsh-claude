@@ -16,14 +16,15 @@ function observable<T>(value: T) {
   }
 }
 
-const sessionList = (mainId: string | null, ids = mainId ? [mainId] : []) => ({
+const sessionList = (mainId: string | null, ids = mainId ? [mainId] : [], presets: Record<string, string> = {}) => ({
   ids,
   byId: Object.fromEntries(ids.map(id => [id, {
-    id, displayTitle: id, retainedBy: id === mainId ? { mainView: 1 } : {},
+    id, displayTitle: id, blank: true, retainedBy: id === mainId ? { mainView: 1 } : {},
+    projectionValues: { agentPreset: presets[id] ?? 'claude' },
   }])),
 })
 
-const row = (sessionId: string) => ({ sessionId, terminalId: `terminal-${sessionId}`, status: 'running' })
+const row = (sessionId: string, preset = 'claude') => ({ sessionId, preset, terminalId: `terminal-${sessionId}`, status: 'running' })
 
 function inventory(rows: Array<ReturnType<typeof row>> = [], { loaded = true } = {}) {
   const state = observable({ rows, loaded, loading: false, error: null as string | null, revision: 1 })
@@ -79,6 +80,27 @@ describe('native CLI session visibility', () => {
     expect(view.selectPanel).not.toHaveBeenCalled()
     terminals.set({ ...terminals.getSnapshot(), rows: [], revision: 2 })
     expect(view.selectPanel).toHaveBeenCalledWith(null)
+    visibility.dispose()
+  })
+
+  it('leaves the native panel when the official preset becomes non-native or names a different CLI', () => {
+    const sessions = observable(sessionList('session-cli', ['session-cli']))
+    const terminals = inventory([row('session-cli', 'claude')])
+    const view = layout()
+    const visibility = createNativeCliVisibility({ sessions: { list: sessions }, inventory: terminals, layout: view })
+    expect(view.panelInfo.getSnapshot().activePanelId).toBe(NATIVE_MAIN_PANEL_ID)
+    // Switching preset is authoritative even before the driver has finished
+    // closing the previous terminal. A terminal for another CLI cannot hold
+    // the Conversation host.
+    sessions.set(sessionList('session-cli', ['session-cli'], { 'session-cli': 'codex' }))
+    expect(view.panelInfo.getSnapshot().activePanelId).toBeNull()
+    sessions.set(sessionList('session-cli', ['session-cli'], { 'session-cli': 'standard' }))
+    expect(view.panelInfo.getSnapshot().activePanelId).toBeNull()
+    sessions.set(sessionList('session-cli', ['session-cli'], { 'session-cli': 'codex' }))
+    expect(view.selectPanel).not.toHaveBeenCalledWith(NATIVE_MAIN_PANEL_ID)
+    // Once the replacement terminal is actually confirmed for Codex, it can open.
+    terminals.set({ ...terminals.getSnapshot(), revision: 2, rows: [row('session-cli', 'codex')] })
+    expect(view.panelInfo.getSnapshot().activePanelId).toBe(NATIVE_MAIN_PANEL_ID)
     visibility.dispose()
   })
 
@@ -197,6 +219,21 @@ describe('native CLI session visibility', () => {
     expect(visibility.admit('session-new')).toBe(true)
     terminals.set({ ...terminals.getSnapshot(), rows: [], loaded: true, loading: false, revision: 2 })
     expect(view.selectPanel.mock.calls).toEqual([[NATIVE_MAIN_PANEL_ID], [null]])
+    visibility.dispose()
+  })
+
+  it('does not carry optimistic ownership into another official preset', () => {
+    const sessions = observable(sessionList('session-new', ['session-new']))
+    const terminals = inventory()
+    const view = layout()
+    const visibility = createNativeCliVisibility({ sessions: { list: sessions }, inventory: terminals, layout: view })
+    expect(visibility.admit('session-new')).toBe(true)
+    sessions.set(sessionList('session-new', ['session-new'], { 'session-new': 'codex' }))
+    expect(view.panelInfo.getSnapshot().activePanelId).toBeNull()
+    terminals.set({ ...terminals.getSnapshot(), revision: 2, rows: [row('session-new', 'claude')] })
+    expect(view.panelInfo.getSnapshot().activePanelId).toBeNull()
+    terminals.set({ ...terminals.getSnapshot(), revision: 3, rows: [row('session-new', 'codex')] })
+    expect(view.panelInfo.getSnapshot().activePanelId).toBe(NATIVE_MAIN_PANEL_ID)
     visibility.dispose()
   })
 

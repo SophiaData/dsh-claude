@@ -1,75 +1,160 @@
-/** Bridge from DSH's official Session preset to this session's native CLI. */
-import { presets } from './panel-core.js'
+/** Drive a real, Session-owned native CLI from DSH's official preset projection. */
 import { mainViewSessionId } from './session-cli-mode.js'
-import { createNativeCliForSession } from './new-session-cli.js'
+import { nativePresetOfSession } from './native-preset.js'
 
-const nativeIds = new Set(presets.map(item => item.id))
-const liveRow = row => row && row.status !== 'exited' && row.status !== 'cleaning'
+export { nativePresetOfSession } from './native-preset.js'
 
-/** Read the official projection first; older hosts may expose the summary field. */
-export function nativePresetOfSession(sessions, sessionId) {
-  const row = sessions?.byId?.[sessionId]
-  const id = row?.projectionValues?.agentPreset ?? row?.agentPreset
-  return typeof id === 'string' && nativeIds.has(id) ? id : null
-}
+const messageOf = error => error instanceof Error ? error.message : String(error)
+const acceptedPhases = new Set(['running', 'starting', 'unknown'])
 
 /**
- * Start a native CLI only after the active, still-blank official Session records
- * one of the native presets. The plugin contributes no picker of its own.
- * A successful launch stays owned by that Session; terminal exits do not loop.
+ * All operations for the current mainView are serialized. Changing the official
+ * preset or leaving the Session while a launch is in flight never launches a
+ * second PTY against the same source. A completed launch that is no longer
+ * wanted is explicitly closed and its Host release confirmed before continuing.
  */
 export function createNativePresetDriver({ sessions, inventory, createNative, revealNative, onError = console.error }) {
   if (typeof sessions?.list?.getSnapshot !== 'function' || typeof sessions.list.subscribe !== 'function'
     || typeof inventory?.getSnapshot !== 'function' || typeof inventory.subscribe !== 'function'
+    || typeof inventory.refresh !== 'function'
     || typeof createNative !== 'function' || typeof revealNative !== 'function') {
     throw new TypeError('原生 CLI 预设缺少公开的会话、终端或控制接口')
   }
   const attempts = new Map()
   let disposed = false
+  let busy = false
+  let again = false
+  let chain = Promise.resolve()
+  let actionView
 
-  const reconcile = () => {
-    if (disposed) return
+  const current = () => {
     const snapshot = sessions.list.getSnapshot()
     const sessionId = mainViewSessionId(snapshot)
-    if (!sessionId) return
-    const preset = nativePresetOfSession(snapshot, sessionId)
+    if (!sessionId) return null
     const row = snapshot?.byId?.[sessionId]
-    if (!preset || row?.blank !== true) {
-      // A real preset change back to the same provider is a new explicit choice.
-      // In-flight work keeps its record token and cannot overwrite this reset.
-      if (attempts.get(sessionId)?.status !== 'launching') attempts.delete(sessionId)
-      return
-    }
-    if ((inventory.getSnapshot()?.rows ?? []).some(entry => entry.sessionId === sessionId && liveRow(entry))) return
-    const previous = attempts.get(sessionId)
-    if (previous?.preset === preset) return
-    const record = { preset, status: 'launching' }
-    attempts.set(sessionId, record)
-    const stillChosen = () => !disposed
-      && mainViewSessionId(sessions.list.getSnapshot()) === sessionId
-      && nativePresetOfSession(sessions.list.getSnapshot(), sessionId) === preset
+    return { sessionId, preset: row?.blank === true ? nativePresetOfSession(snapshot, sessionId) : null }
+  }
+  const stillWanted = (sessionId, preset) => {
+    if (disposed) return false
+    const target = current()
+    return target?.sessionId === sessionId && target.preset === preset
+  }
+  const refreshInventory = async () => {
+    try { await inventory.refresh() } catch { /* the action's own confirmed state is authoritative */ }
+  }
 
-    void Promise.resolve().then(() => createNativeCliForSession({
-      createNative,
-      revealNative: id => stillChosen() && revealNative(id),
-    }, sessionId, preset)).then(result => {
-      if (disposed || attempts.get(sessionId) !== record) return
-      if (!result?.ok) {
+  const closeAndConfirm = async view => {
+    await view.close()
+    let state = view.getSnapshot()
+    if (state?.error) return { ok: false, error: state.error }
+    if (state?.preset === null) return { ok: true }
+    // close() cannot act when a stream already retired its local active row.
+    // Ask Host again and accept only a confirmed id-less terminal snapshot.
+    await view.refresh()
+    state = view.getSnapshot()
+    if (state?.error) return { ok: false, error: state.error }
+    return state?.preset === null ? { ok: true } : { ok: false, error: '宿主尚未确认旧终端已释放' }
+  }
+
+  const step = async () => {
+    if (disposed) return
+    const target = current()
+    if (!target?.sessionId) return
+    const { sessionId, preset } = target
+    let view
+    try {
+      view = createNative(sessionId)
+      actionView = view
+      await view.refresh()
+      if (disposed || !stillWanted(sessionId, preset)) { again = !disposed; return }
+      let state = view.getSnapshot()
+      const observed = typeof state?.preset === 'string' ? state.preset : null
+      const previous = attempts.get(sessionId)
+
+      if (observed !== null) {
+        if (preset !== null && observed === preset) {
+          // Host has the selected real preset. A terminal that exited under
+          // that same still-selected preset stays visible; it is never looped.
+          const alreadyPresented = previous?.preset === preset && previous.status === 'launched'
+          attempts.set(sessionId, { preset, status: 'launched' })
+          if (!alreadyPresented && stillWanted(sessionId, preset)) revealNative(sessionId)
+          return
+        }
+        // Selecting a different preset (or a non-native one) explicitly ends
+        // the attachment. Confirm release before any new process is launched.
+        if (previous?.preset === preset && previous.status === 'failed') return
+        const closed = await closeAndConfirm(view)
+        if (!closed.ok) {
+          attempts.set(sessionId, { preset, status: 'failed' })
+          if (stillWanted(sessionId, preset) || (!disposed && preset === null)) onError('原生 CLI 未能确认旧终端回收', closed.error)
+          return
+        }
+        attempts.delete(sessionId)
+        await refreshInventory()
+        if (!disposed) again = true
+        return
+      }
+
+      if (preset === null) {
+        attempts.delete(sessionId)
+        return
+      }
+      if (previous?.preset === preset) return
+      const record = { preset, status: 'launching' }
+      attempts.set(sessionId, record)
+      await view.launch(preset)
+      state = view.getSnapshot()
+      if (disposed) return // lease disposal has already requested Host cleanup of an in-flight launch
+      if (!stillWanted(sessionId, preset)) {
+        let cleanupError = null
+        if (state?.preset !== null) {
+          const closed = await closeAndConfirm(view)
+          cleanupError = closed.ok ? null : closed.error
+        }
+        if (attempts.get(sessionId) === record) attempts.delete(sessionId)
+        await refreshInventory()
+        if (cleanupError) onError('放弃启动后旧终端回收未确认', cleanupError)
+        if (!disposed) again = true
+        return
+      }
+      if (state?.error || state?.preset !== preset || !acceptedPhases.has(state?.phase)) {
         record.status = 'failed'
-        onError('原生 CLI 未能由此会话的预设启动', result?.error)
+        onError('原生 CLI 未能由此会话的预设启动', state?.error || '终端未以所选预设进入可交互状态')
         return
       }
       record.status = 'launched'
-    }, error => {
-      if (disposed || attempts.get(sessionId) !== record) return
-      record.status = 'failed'
-      onError('原生 CLI 未能由此会话的预设启动', error)
+      revealNative(sessionId)
+    } catch (error) {
+      const record = attempts.get(sessionId)
+      if (record?.status === 'launching') record.status = 'failed'
+      if (!disposed && stillWanted(sessionId, preset)) onError('原生 CLI 未能由此会话的预设同步', messageOf(error))
+    } finally {
+      if (actionView === view) actionView = undefined
+      try { view?.dispose() } catch { /* Host owns the process; this lease is detached */ }
+    }
+  }
+
+  const run = async () => {
+    while (!disposed && again) {
+      again = false
+      await step()
+    }
+  }
+  const reconcile = () => {
+    if (disposed) return chain
+    again = true
+    if (busy) return chain
+    busy = true
+    chain = run().finally(() => {
+      busy = false
+      if (again && !disposed) void reconcile()
     })
+    return chain
   }
 
   const offSessions = sessions.list.subscribe(reconcile)
   const offInventory = inventory.subscribe(reconcile)
-  reconcile()
+  void reconcile()
   return {
     reconcile,
     dispose() {
@@ -78,6 +163,9 @@ export function createNativePresetDriver({ sessions, inventory, createNative, re
       offSessions()
       offInventory()
       attempts.clear()
+      // If a launch RPC is still in flight, releasing the lease tells the real
+      // state controller to close the Host's newly created terminal on reply.
+      try { actionView?.dispose() } catch { /* the pending launch owns its cleanup */ }
     },
   }
 }

@@ -1,4 +1,6 @@
 /** Session-owned presentation for native CLIs. No user-facing session selector. */
+import { nativePresetOfSession } from './native-preset.js'
+
 export const NATIVE_MAIN_PANEL_ID = 'native-cli'
 
 /** The Workspace's real main-view selection; never guess another session from list order. */
@@ -8,8 +10,8 @@ export function mainViewSessionId(sessions) {
   return ids.find(id => (sessions?.byId?.[id]?.retainedBy?.mainView ?? 0) > 0) ?? null
 }
 
-const hasTerminal = (inventory, sessionId) =>
-  Array.isArray(inventory?.rows) && inventory.rows.some(row => row?.sessionId === sessionId)
+const hasTerminal = (inventory, sessionId, preset) =>
+  Array.isArray(inventory?.rows) && inventory.rows.some(row => row?.sessionId === sessionId && row?.preset === preset)
 
 /**
  * Keep the central native terminal attached to its owning session's view.
@@ -53,8 +55,16 @@ export function createNativeCliVisibility({ sessions, inventory, layout }) {
       return
     }
     if (!sessionId) return
+    const preset = nativePresetOfSession(sessions.list.getSnapshot(), sessionId)
+    if (!preset) {
+      pending.delete(sessionId)
+      if (panel === NATIVE_MAIN_PANEL_ID) choosePanel(null, '原生 CLI 未能返回会话界面')
+      if (switched) refresh()
+      return
+    }
+    if (pending.has(sessionId) && pending.get(sessionId)?.preset !== preset) pending.delete(sessionId)
     const snapshot = inventory.getSnapshot()
-    const ownsCli = hasTerminal(snapshot, sessionId) || pending.has(sessionId)
+    const ownsCli = hasTerminal(snapshot, sessionId, preset) || pending.get(sessionId)?.preset === preset
     // On a real session switch, stale or failing inventory cannot make the
     // previous session's native panel own the new (possibly plain) session.
     // The same-session initial mount waits for the first successful read so a
@@ -74,8 +84,8 @@ export function createNativeCliVisibility({ sessions, inventory, layout }) {
     if (disposed) return
     const snapshot = inventory.getSnapshot()
     if (settledInventory()) {
-      for (const [sessionId, revision] of pending) {
-        if (snapshot.revision > revision) pending.delete(sessionId)
+      for (const [sessionId, promise] of pending) {
+        if (snapshot.revision > promise.revision) pending.delete(sessionId)
       }
     }
     reconcile()
@@ -94,7 +104,9 @@ export function createNativeCliVisibility({ sessions, inventory, layout }) {
   const admit = sessionId => {
     if (disposed || typeof sessionId !== 'string' || !sessionId) return false
     const snapshot = inventory.getSnapshot()
-    if (!hasTerminal(snapshot, sessionId)) pending.set(sessionId, snapshot.revision)
+    const preset = nativePresetOfSession(sessions.list.getSnapshot(), sessionId)
+    if (!preset) return false
+    if (!hasTerminal(snapshot, sessionId, preset)) pending.set(sessionId, { revision: snapshot.revision, preset })
     reconcile()
     refresh()
     return mainViewSessionId(sessions.list.getSnapshot()) === sessionId

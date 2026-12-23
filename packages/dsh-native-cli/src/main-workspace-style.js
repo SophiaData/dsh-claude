@@ -44,7 +44,7 @@ export const mainWorkspaceCss = `
   min-height: 0 !important;
   overflow: hidden !important;
   box-sizing: border-box !important;
-  padding: 12px 14px !important;
+  padding: 0 !important;
   background: #15171c !important;
   scrollbar-width: thin;
   scrollbar-color: rgba(148, 163, 184, .34) transparent;
@@ -59,8 +59,5 @@ export const mainWorkspaceCss = `
   background: #15171c;
   font: 12px/1.5 Consolas, "Cascadia Mono", monospace;
   white-space: normal;
-}
-@media (max-width: 780px) {
-  .dsh-nm [data-native-cli-output] { padding: 8px 10px !important; }
 }
 `

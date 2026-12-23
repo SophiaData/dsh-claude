@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { nativePanelState } from '../src/panel-core.js'
 import { createNativePresetDriver, nativePresetOfSession } from '../src/preset-cli-driver.js'
 
 function store<T>(value: T) {
@@ -9,145 +10,255 @@ function store<T>(value: T) {
     set(next: T) { value = next; for (const listener of [...listeners]) listener() },
   }
 }
+const tick = () => new Promise(resolve => setTimeout(resolve, 0))
 
-function session(overrides: Record<string, unknown> = {}) {
+function sessionList(assignments: Record<string, string | null> = { 's-a': 'claude' }, mainId: string | null = 's-a') {
+  const ids = Object.keys(assignments)
   return {
-    ids: ['s-a', 's-b'],
-    byId: {
-      's-a': { blank: true, retainedBy: { mainView: 1 }, projectionValues: { agentPreset: 'claude' } },
-      's-b': { blank: true, retainedBy: {}, projectionValues: { agentPreset: 'codex' } },
-    },
-    ...overrides,
+    ids,
+    byId: Object.fromEntries(ids.map(id => [id, {
+      blank: true, retainedBy: id === mainId ? { mainView: 1 } : {},
+      projectionValues: { agentPreset: assignments[id] },
+    }])),
   }
 }
 
-function setup({ phase = 'idle', running = false, rows = [] as Array<Record<string, unknown>> } = {}) {
-  const sessions = store(session())
-  const inventory = store({ rows, loaded: true, loading: false, error: null, revision: 1 })
-  const view = {
-    state: { phase, error: null as string | null } as { phase: string; error: string | null },
-    getSnapshot: () => view.state,
-    refresh: vi.fn(async () => {}),
-    launch: vi.fn(async (preset: string) => { view.state.phase = 'running'; view.launchedPreset = preset }),
-    launchedPreset: '',
-    dispose: vi.fn(),
+/**
+ * Owned PTY substitute that keeps the Host service's one-owner rule:
+ * `launch` rejects until the old terminal id was closed and confirmed gone.
+ */
+function createFixture(assignments: Record<string, string | null> = { 's-a': 'claude' }, mainId = 's-a') {
+  const sessionStore = store(sessionList(assignments, mainId))
+  const invStore = store({ rows: [] as any[], loaded: true, loading: false, error: null as string | null, revision: 0 })
+  const rows = new Map<string, any>()
+  const owners = new Map<string, string>()
+  const launches: Array<{ sessionId: string; preset: string }> = []
+  const closes: Array<{ sessionId: string; id: string }> = []
+  let serial = 0
+  let holdPreset: string | null = null
+  let releaseHeld: (() => void) | null = null
+  let closeFailure = false
+  const createRow = (request: { sessionId: string; preset: string; cols: number; rows: number }) => {
+    launches.push({ sessionId: request.sessionId, preset: request.preset })
+    if (owners.has(request.sessionId)) throw new Error('此会话已关联一个原生终端，请先关闭原终端')
+    const row = { id: `terminal-${++serial}`, terminalId: `terminal-${serial}`, sessionId: request.sessionId,
+      preset: request.preset, status: 'running', exitCode: null, cols: request.cols, rows: request.rows }
+    rows.set(row.id, row)
+    owners.set(request.sessionId, row.id)
+    return { sessionId: request.sessionId, terminal: { ...row } }
   }
-  const createNative = vi.fn((_id: string) => view)
+  const transport = {
+    list: vi.fn(async () => [...rows.values()].map(row => ({ ...row }))),
+    launch: vi.fn(async (request: any) => {
+      if (holdPreset === request.preset) {
+        holdPreset = null
+        return new Promise((resolve, reject) => {
+          releaseHeld = () => {
+            try { resolve(createRow(request)) } catch (error) { reject(error) }
+          }
+        })
+      }
+      return createRow(request)
+    }),
+    input: vi.fn(async () => {}),
+    resize: vi.fn(async () => {}),
+    close: vi.fn(async ({ sessionId, id }: { sessionId: string; id: string }) => {
+      closes.push({ sessionId, id })
+      if (closeFailure) throw new Error('close confirmation failed')
+      const row = rows.get(id)
+      if (!row || row.sessionId !== sessionId) throw new Error('当前原生终端不存在')
+      rows.delete(id)
+      owners.delete(sessionId)
+      return { exitCode: 0 }
+    }),
+    stream: vi.fn(({ id }: any, onItem: any) => {
+      queueMicrotask(() => { if (rows.has(id)) onItem({ type: 'ready', id, snapshotBytes: 0 }) })
+      return () => {}
+    }),
+  }
+  const inventory = {
+    ...invStore,
+    refresh: vi.fn(async () => {
+      const snapshot = invStore.getSnapshot()
+      invStore.set({ ...snapshot, rows: await transport.list(), loaded: true, loading: false, error: null, revision: snapshot.revision + 1 })
+      return true
+    }),
+  }
+  const createNative = vi.fn((id: string) => nativePanelState({ transport: transport as any, sessionId: id }))
   const revealNative = vi.fn((_id: string) => true)
   const onError = vi.fn()
-  const driver = createNativePresetDriver({ sessions: { list: sessions } as any, inventory: inventory as any, createNative, revealNative, onError })
-  return { sessions, inventory, view, createNative, revealNative, onError, driver }
+  const driver = createNativePresetDriver({
+    sessions: { list: sessionStore } as any, inventory: inventory as any, createNative, revealNative, onError,
+  })
+  const choose = (assignments: Record<string, string | null>, id: string | null = 's-a') => sessionStore.set(sessionList(assignments, id))
+  const finishHeld = () => { if (!releaseHeld) throw new Error('launch was not held'); const finish = releaseHeld; releaseHeld = null; finish() }
+  return { sessionStore, inventory, transport, rows, owners, launches, closes, createNative, revealNative, onError, driver, choose,
+    holdPreset: (preset: string) => { holdPreset = preset }, finishHeld,
+    failClose: (fail = true) => { closeFailure = fail },
+    exit: async (sessionId: string) => {
+      const id = owners.get(sessionId); const row = id && rows.get(id)
+      if (!row) throw new Error('missing terminal to exit')
+      row.status = 'exited'; row.exitCode = 0
+      await inventory.refresh(); await tick()
+    },
+  }
 }
 
 describe('native CLI follows the official Session preset', () => {
-  it('reads the current official projection and falls back to the documented legacy summary field', () => {
+  it('reads the official projection before the documented legacy summary field', () => {
     const current = { byId: { s: { projectionValues: { agentPreset: 'codex' }, agentPreset: 'claude' } } }
     expect(nativePresetOfSession(current as any, 's')).toBe('codex')
     expect(nativePresetOfSession({ byId: { s: { agentPreset: 'agy' } } } as any, 's')).toBe('agy')
     expect(nativePresetOfSession({ byId: { s: { projectionValues: { agentPreset: 'standard' } } } } as any, 's')).toBeNull()
   })
 
-  it('launches the selected real CLI once for the exact blank active Session, then reveals it', async () => {
-    const f = setup()
-    await vi.waitFor(() => expect(f.createNative).toHaveBeenCalledWith('s-a'))
-    await vi.waitFor(() => expect(f.revealNative).toHaveBeenCalledWith('s-a'))
-    expect(f.view.launch).toHaveBeenCalledTimes(1)
-    expect(f.view.launch).toHaveBeenCalledWith('claude')
-    expect(f.createNative).toHaveBeenCalledTimes(1)
+  it('launches a genuine terminal for the exact blank active Session, then presents the running preset once', async () => {
+    const f = createFixture()
+    await vi.waitFor(() => expect(f.revealNative).toHaveBeenCalledTimes(1))
+    f.driver.reconcile()
+    await tick()
+    expect(f.launches).toEqual([{ sessionId: 's-a', preset: 'claude' }])
+    expect(f.rows.get('terminal-1')).toMatchObject({ sessionId: 's-a', preset: 'claude', status: 'running' })
+    expect(f.revealNative).toHaveBeenCalledWith('s-a')
     expect(f.onError).not.toHaveBeenCalled()
-    f.inventory.set({ ...f.inventory.getSnapshot(), revision: 2, rows: [{ sessionId: 's-a', preset: 'claude', status: 'running' }] })
-    f.driver.reconcile()
-    expect(f.view.launch).toHaveBeenCalledTimes(1)
     f.driver.dispose()
   })
 
-  it('does not launch for another session, a non-native preset or a non-blank existing conversation', async () => {
-    const f = setup()
-    await vi.waitFor(() => expect(f.view.launch).toHaveBeenCalledTimes(1))
-    f.sessions.set(session({
-      byId: {
-        's-a': { blank: true, retainedBy: {}, projectionValues: { agentPreset: 'claude' } },
-        's-b': { blank: true, retainedBy: { mainView: 1 }, projectionValues: { agentPreset: 'standard' } },
-      },
-    }))
-    f.sessions.set(session({
-      byId: {
-        's-a': { blank: false, retainedBy: { mainView: 1 }, projectionValues: { agentPreset: 'claude' } },
-      },
-      ids: ['s-a'],
-    }))
-    expect(f.createNative).toHaveBeenCalledTimes(1)
+  it('never launches for an inactive Session, a non-native preset or a non-blank DSH conversation', async () => {
+    const f = createFixture({ 's-a': 'standard', 's-b': 'codex' }, 's-a')
+    await tick(); await tick()
+    expect(f.launches).toEqual([])
+    f.choose({ 's-a': 'standard', 's-b': 'codex' }, 's-b')
+    await vi.waitFor(() => expect(f.rows.size).toBe(1))
+    expect(f.launches).toEqual([{ sessionId: 's-b', preset: 'codex' }])
+    const before = f.launches.length
+    const state = f.sessionStore.getSnapshot()
+    state.byId['s-b'].blank = false
+    f.sessionStore.set({ ...state })
+    f.driver.reconcile(); await tick()
+    expect(f.launches).toHaveLength(before)
     f.driver.dispose()
   })
 
-  it('never duplicates an already running/starting Session process', async () => {
-    for (const status of ['running', 'starting']) {
-      const f = setup({ rows: [{ sessionId: 's-a', preset: 'claude', status }] })
-      await Promise.resolve()
-      await Promise.resolve()
-      expect(f.createNative).not.toHaveBeenCalled()
-      expect(f.view.launch).not.toHaveBeenCalled()
-      f.driver.dispose()
-    }
-  })
-
-  it('ignores an exited terminal forever for the same still-selected preset and does not relaunch on inventory updates', async () => {
-    const f = setup()
-    await vi.waitFor(() => expect(f.view.launch).toHaveBeenCalledTimes(1))
-    f.inventory.set({ ...f.inventory.getSnapshot(), revision: 2, rows: [{ sessionId: 's-a', preset: 'claude', status: 'exited' }] })
-    f.view.state.phase = 'exited'
-    f.driver.reconcile()
-    await Promise.resolve()
-    expect(f.view.launch).toHaveBeenCalledTimes(1)
+  it('does not relaunch a terminal that exited under the same still-selected preset', async () => {
+    const f = createFixture()
+    await vi.waitFor(() => expect(f.rows.size).toBe(1))
+    await f.exit('s-a')
+    f.choose({ 's-a': 'claude' })
+    await tick(); await tick()
+    expect(f.transport.close).not.toHaveBeenCalled()
+    expect(f.launches).toHaveLength(1)
+    expect(f.revealNative).toHaveBeenCalledTimes(1)
     f.driver.dispose()
   })
 
-  it('a real preset change launches its CLI; returning to the first preset is a new explicit choice', async () => {
-    const f = setup()
-    await vi.waitFor(() => expect(f.view.launch).toHaveBeenCalledTimes(1))
-    f.inventory.set({ ...f.inventory.getSnapshot(), revision: 2, rows: [{ sessionId: 's-a', preset: 'claude', status: 'exited' }] })
-    f.view.state.phase = 'exited'
-    f.sessions.set(session({
-      byId: { 's-a': { blank: true, retainedBy: { mainView: 1 }, projectionValues: { agentPreset: 'codex' } } },
-      ids: ['s-a'],
-    }))
-    await vi.waitFor(() => expect(f.view.launch).toHaveBeenLastCalledWith('codex'))
-    // The already-launched fake does not create another running row until the
-    // old exited row is replaced by a new Host launch.
-    f.inventory.set({ ...f.inventory.getSnapshot(), revision: 3, rows: [{ sessionId: 's-a', preset: 'codex', status: 'exited' }] })
-    f.view.state.phase = 'exited'
-    f.sessions.set(session({
-      byId: { 's-a': { blank: true, retainedBy: { mainView: 1 }, projectionValues: { agentPreset: 'claude' } } },
-      ids: ['s-a'],
-    }))
-    await vi.waitFor(() => expect(f.view.launch).toHaveBeenLastCalledWith('claude'))
-    expect(f.view.launch).toHaveBeenCalledTimes(3)
+  it('closes and confirms the old preset before launching a newly selected CLI', async () => {
+    const f = createFixture()
+    await vi.waitFor(() => expect(f.rows.size).toBe(1))
+    const oldId = f.owners.get('s-a')!
+    f.choose({ 's-a': 'codex' })
+    await vi.waitFor(() => expect([...f.rows.values()].some(row => row.preset === 'codex' && row.status === 'running')).toBe(true))
+    expect(f.transport.close).toHaveBeenCalledWith({ sessionId: 's-a', id: oldId })
+    expect(f.launches).toEqual([{ sessionId: 's-a', preset: 'claude' }, { sessionId: 's-a', preset: 'codex' }])
+    expect(f.revealNative.mock.calls.length).toBeGreaterThanOrEqual(2)
+    expect(f.onError).not.toHaveBeenCalled()
+    // The same Codex terminal is not reopened by another inventory round.
+    await f.inventory.refresh(); await tick()
+    expect(f.launches).toHaveLength(2)
     f.driver.dispose()
   })
 
-  it('reports a launch failure once without retrying until the preset actually changes', async () => {
-    const f = setup()
-    f.view.launch.mockRejectedValueOnce(new Error('CLI unavailable'))
+  it('leaves a non-native preset, releases its old terminal, and can launch again after a new explicit native choice', async () => {
+    const f = createFixture()
+    await vi.waitFor(() => expect(f.rows.size).toBe(1))
+    f.choose({ 's-a': 'standard' })
+    await vi.waitFor(() => expect(f.rows.size).toBe(0))
+    expect(f.transport.close).toHaveBeenCalledTimes(1)
+    f.choose({ 's-a': 'claude' })
+    await vi.waitFor(() => expect(f.rows.size).toBe(1))
+    expect(f.launches).toEqual([{ sessionId: 's-a', preset: 'claude' }, { sessionId: 's-a', preset: 'claude' }])
+    f.driver.dispose()
+  })
+
+  it('serializes a preset change during a held launch: closes the unwanted real Claude terminal, then launches Codex', async () => {
+    const h = createFixture({ 's-a': 'standard' })
+    await tick()
+    h.holdPreset('claude')
+    h.choose({ 's-a': 'claude' })
+    await vi.waitFor(() => expect(h.transport.launch).toHaveBeenCalledTimes(1))
+    expect(h.rows.size).toBe(0)
+    h.choose({ 's-a': 'codex' })
+    await tick()
+    // The first launch is still in flight, so no second launch may be sent.
+    expect(h.transport.launch).toHaveBeenCalledTimes(1)
+    h.finishHeld()
+    await vi.waitFor(() => expect([...h.rows.values()].some(row => row.preset === 'codex' && row.status === 'running')).toBe(true))
+    expect(h.transport.launch.mock.calls.map(call => call[0].preset)).toEqual(['claude', 'codex'])
+    expect(h.transport.close).toHaveBeenCalledTimes(1)
+    expect(h.transport.close.mock.calls[0][0]).toMatchObject({ sessionId: 's-a', id: 'terminal-1' })
+    expect(h.revealNative).toHaveBeenCalledTimes(1)
+    expect(h.revealNative).toHaveBeenCalledWith('s-a')
+    expect(h.onError).not.toHaveBeenCalled()
+    h.driver.dispose()
+  })
+
+  it('switching Session during a held launch closes the now-unwanted new PTY without reporting a user cancellation as a failure', async () => {
+    const f = createFixture({ 's-a': 'standard', 's-b': 'standard' }, 's-a')
+    await tick()
+    f.holdPreset('claude')
+    f.choose({ 's-a': 'claude', 's-b': 'standard' })
+    await vi.waitFor(() => expect(f.transport.launch).toHaveBeenCalledTimes(1))
+    f.choose({ 's-a': 'claude', 's-b': 'standard' }, 's-b')
+    await tick()
+    f.finishHeld()
+    await vi.waitFor(() => expect(f.rows.size).toBe(0))
+    expect(f.transport.close).toHaveBeenCalledTimes(1)
+    expect(f.revealNative).not.toHaveBeenCalled()
+    expect(f.onError).not.toHaveBeenCalled()
+    f.driver.dispose()
+  })
+
+  it('reports a failed launch once and does not retry from the refreshes until the preset actually changes', async () => {
+    const f = createFixture({ 's-a': 'standard' })
+    await tick()
+    f.transport.launch.mockRejectedValueOnce(new Error('CLI unavailable'))
+    f.choose({ 's-a': 'claude' })
     await vi.waitFor(() => expect(f.onError).toHaveBeenCalledTimes(1))
-    f.inventory.set({ ...f.inventory.getSnapshot(), revision: 2, rows: [] })
-    f.driver.reconcile()
-    await Promise.resolve()
-    expect(f.onError).toHaveBeenCalledTimes(1)
-    expect(f.createNative).toHaveBeenCalledTimes(1)
+    expect(f.onError.mock.calls[0]).toEqual(['原生 CLI 未能由此会话的预设启动', 'CLI unavailable'])
+    await f.inventory.refresh(); f.driver.reconcile(); await tick()
+    expect(f.transport.launch).toHaveBeenCalledTimes(1)
+    expect(f.launches).toHaveLength(0)
+    f.choose({ 's-a': 'standard' }); await tick()
+    f.choose({ 's-a': 'claude' })
+    await vi.waitFor(() => expect(f.rows.size).toBe(1))
+    expect(f.transport.launch).toHaveBeenCalledTimes(2)
+    expect(f.launches).toEqual([{ sessionId: 's-a', preset: 'claude' }])
     f.driver.dispose()
   })
 
-  it('a late launch response from a superseded choice reveals nothing and does not overwrite the new attempt', async () => {
-    const f = setup()
-    let finish!: () => void
-    f.view.launch.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve }))
-    await vi.waitFor(() => expect(f.view.launch).toHaveBeenCalledTimes(1))
+  it('does not launch a replacement if closing the old terminal is not confirmed', async () => {
+    const f = createFixture()
+    await vi.waitFor(() => expect(f.rows.size).toBe(1))
+    f.failClose()
+    f.choose({ 's-a': 'codex' })
+    await vi.waitFor(() => expect(f.onError).toHaveBeenCalledTimes(1))
+    expect(f.transport.launch.mock.calls.map(call => call[0].preset)).toEqual(['claude'])
+    expect([...f.rows.values()][0].preset).toBe('claude')
+    await f.inventory.refresh(); f.driver.reconcile(); await tick()
+    expect(f.transport.launch.mock.calls.map(call => call[0].preset)).toEqual(['claude'])
     f.driver.dispose()
-    finish()
-    await Promise.resolve()
-    await Promise.resolve()
-    await Promise.resolve()
-    expect(f.createNative).toHaveBeenCalledTimes(1)
+  })
+
+  it('disposing with a held launch lets the real state controller clean up the late Host-created PTY', async () => {
+    const f = createFixture({ 's-a': 'standard' })
+    await tick()
+    f.holdPreset('claude')
+    f.choose({ 's-a': 'claude' })
+    await vi.waitFor(() => expect(f.transport.launch).toHaveBeenCalledTimes(1))
+    f.driver.dispose()
+    f.finishHeld()
+    await vi.waitFor(() => expect(f.transport.close).toHaveBeenCalledTimes(1))
+    expect(f.rows.size).toBe(0)
     expect(f.revealNative).not.toHaveBeenCalled()
     expect(f.onError).not.toHaveBeenCalled()
   })

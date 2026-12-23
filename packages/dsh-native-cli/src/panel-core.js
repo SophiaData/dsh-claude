@@ -128,7 +128,7 @@ export function nativePanelState({ transport, sessionId }) {
   let resizePending = false
   let afterDispose
   let finishAfterDispose
-  const snapshot = { phase: 'idle', text: '', renderEpoch: 0, outputRevision: 0, exitCode: null, error: null, snapshotBytes: 0, inputPaused: false, inputError: null, cols: null, rows: null, resizeError: null }
+  const snapshot = { phase: 'idle', preset: null, text: '', renderEpoch: 0, outputRevision: 0, exitCode: null, error: null, snapshotBytes: 0, inputPaused: false, inputError: null, cols: null, rows: null, resizeError: null }
   const listeners = new Set()
   let publishedSnapshot = snapshot
   const publish = () => {
@@ -179,7 +179,7 @@ export function nativePanelState({ transport, sessionId }) {
       // The Host is authoritative that this view no longer owns an old id.
       stopObservation()
       active = undefined
-      snapshot.phase = 'idle'; snapshot.exitCode = null; snapshot.error = null
+      snapshot.phase = 'idle'; snapshot.preset = null; snapshot.exitCode = null; snapshot.error = null
       snapshot.text = ''; snapshot.snapshotBytes = 0; decoder = new TextDecoder()
       snapshot.renderEpoch++
       resetRenderReplay()
@@ -220,6 +220,7 @@ export function nativePanelState({ transport, sessionId }) {
     snapshot.resizeError = null
     snapshot.cols = Number.isInteger(row.cols) ? row.cols : null
     snapshot.rows = Number.isInteger(row.rows) ? row.rows : null
+    snapshot.preset = typeof row.preset === 'string' ? row.preset : null
     active = row
     if (!preserveError) snapshot.error = null
     snapshot.text = ''
@@ -418,6 +419,7 @@ export function nativePanelState({ transport, sessionId }) {
           try {
             const closed = closeReceipt(await transport.close({ sessionId, id: row.id }))
             snapshot.exitCode = closed.exitCode
+            snapshot.preset = null
             snapshot.phase = closed.exitCode === null ? 'closed' : closed.exitCode === 0 ? 'idle' : 'exited'
             snapshot.text = ''
             snapshot.renderEpoch++
@@ -576,6 +578,7 @@ export function nativePanelState({ transport, sessionId }) {
         clearing = false; clearPending = false
         active = undefined
         snapshot.exitCode = result.exitCode
+        snapshot.preset = null
         snapshot.phase = result.exitCode === null ? 'closed' : result.exitCode === 0 ? 'idle' : 'exited'
         snapshot.text = ''
         snapshot.renderEpoch++
