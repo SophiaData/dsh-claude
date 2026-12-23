@@ -210,7 +210,9 @@ it('keeps a real lease subscribed through StrictMode and collapse during a pendi
   }
   await applyPanel(ctx as any)
   const mainProps = registrations.find(entry => entry.options.name === 'main')!.component({}).props
-  expect(registrations.filter(entry => entry.options.name !== 'main')).toHaveLength(1)
+  // Reuse the real main factory directly below; the plugin registers no
+  // separate launcher or hero entry any more.
+  expect(registrations.filter(entry => entry.options.name !== 'main')).toHaveLength(0)
   const TabComponent = (props: any) => React.createElement(NativeTerminalTab, {
     ...mainProps, sessionId: props.nativeSessionId,
   })
