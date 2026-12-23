@@ -83,12 +83,28 @@ function presets(cfg = {}, env = process.env) {
 	};
 }
 /** Pass the CLI environment, but not the host's Node-JS execution switch. */
-function inheritedEnv(source = process.env, override = {}) {
+function inheritedEnv(source = process.env, override = {}, platform = process.platform) {
 	const merged = {
 		...source,
 		...override
 	}, result = {};
-	for (const entry of Object.entries(merged)) if (entry[1] !== void 0 && !/^ELECTRON_RUN_AS_NODE$/i.test(entry[0])) result[entry[0]] = entry[1];
+	if (platform !== "win32") {
+		for (const entry of Object.entries(merged)) if (entry[1] !== void 0 && !/^ELECTRON_RUN_AS_NODE$/i.test(entry[0])) result[entry[0]] = entry[1];
+		return result;
+	}
+	const keys = /* @__PURE__ */ new Map();
+	const put = (key, value) => {
+		const lower = key.toLowerCase(), previous = keys.get(lower);
+		if (previous !== void 0) {
+			delete result[previous];
+			keys.delete(lower);
+		}
+		if (value === void 0 || lower === "electron_run_as_node") return;
+		result[key] = value;
+		keys.set(lower, key);
+	};
+	for (const entry of Object.entries(source)) put(entry[0], entry[1]);
+	for (const entry of Object.entries(override)) put(entry[0], entry[1]);
 	return result;
 }
 /** Resolve a real file. On Windows PATH launch requires an EXE/CMD/BAT,
@@ -1023,8 +1039,8 @@ function availablePreviewPresetIds(executables) {
 	}).map((definition) => definition.id));
 }
 /** The roster and the launch path must resolve the same merged environment. */
-function resolvedPreviewPresetIds(config, sourceEnv = process.env) {
-	const env = inheritedEnv(sourceEnv, config.env);
+function resolvedPreviewPresetIds(config, sourceEnv = process.env, platform = process.platform) {
+	const env = inheritedEnv(sourceEnv, config.env, platform);
 	const cli = presets(config, env);
 	const resolved = {};
 	for (const id of [
@@ -1032,7 +1048,7 @@ function resolvedPreviewPresetIds(config, sourceEnv = process.env) {
 		"codex",
 		"agy"
 	]) {
-		const executable = resolveExecutable(cli[id].command, env, process.platform);
+		const executable = resolveExecutable(cli[id].command, env, platform);
 		if (executable !== void 0) resolved[id] = executable;
 	}
 	return availablePreviewPresetIds(resolved);
