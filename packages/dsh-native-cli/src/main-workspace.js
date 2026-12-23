@@ -1,4 +1,4 @@
-/** Full-width terminal for the session that chose a CLI at creation. */
+/** Unadorned native TUI occupying the content area of the session whose preset selected it. */
 import React from 'react'
 import { NativeCliDock } from './panel.js'
 import { mainWorkspaceCss } from './main-workspace-style.js'
@@ -20,10 +20,9 @@ function installMainWorkspaceStyle() {
 }
 
 /**
- * The main slot is root-scoped, so bind presentation to the Workspace's real
- * main-view selection. There is no fallback to a list row and no session
- * selector here: only the plugin's visibility coordinator opens this panel
- * for a session that owns a native terminal, and the dock cannot launch one.
+ * No heading, preset picker, footer, or launch controls: those are DSH's own
+ * Conversation chrome and official preset control. This slot only displays the
+ * real terminal owned by the Workspace's current session.
  */
 export function NativeMainWorkspace({ useSessions, createNative, inventory }) {
   React.useEffect(() => { installMainWorkspaceStyle() }, [])
@@ -34,21 +33,8 @@ export function NativeMainWorkspace({ useSessions, createNative, inventory }) {
   if (!sessionId) return null
   const title = sessions?.byId?.[sessionId]?.displayTitle || sessions?.byId?.[sessionId]?.title || '未命名会话'
   return h('main', { className: 'dsh-nm', 'data-native-cli-main': true, 'data-native-cli-session': sessionId, 'aria-label': `${title} · 原生 CLI` },
-    h('header', { className: 'dsh-nm-header' },
-      h('div', { className: 'dsh-nm-brand' },
-        h('span', { className: 'dsh-nm-logo', 'aria-hidden': true }, '>_'),
-        h('div', null,
-          h('div', { className: 'dsh-nm-eyebrow' }, '当前会话 · 原生 CLI'),
-          h('h1', { className: 'dsh-nm-title' }, title),
-          h('p', { className: 'dsh-nm-sub' }, '终端属于这个会话，新建会话时选择 Claude、Codex 或 Agy'))),
-      h('div', { className: 'dsh-nm-meta' },
-        h('span', { className: 'dsh-nm-badge' }, '本机原生 PTY'))),
-    h('div', { className: 'dsh-nm-stage' },
-      h(NativeCliDock, {
-        key: sessionId, sessionId, createNative, inventory,
-        initialOpen: true, sessionOwned: true, allowLaunch: false, showInventory: false,
-      })),
-    h('footer', { className: 'dsh-nm-foot' },
-      h('span', { className: 'nm-hints' }, h('kbd', null, 'Enter'), ' 发送 · ', h('kbd', null, 'Ctrl+Shift+Backspace'), ' 退出直传'),
-      h('span', null, '输入仅发送到此会话的原生终端 · 进程由宿主管理')))
+    h(NativeCliDock, {
+      key: sessionId, sessionId, createNative, inventory,
+      initialOpen: true, sessionOwned: true, allowLaunch: false, showInventory: false, nativeSurface: true,
+    }))
 }

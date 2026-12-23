@@ -4,7 +4,6 @@ import { createRoot } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { NativeMainWorkspace, NATIVE_MAIN_PANEL_ID } from '../src/main-workspace.js'
-import { NATIVE_SESSION_CLI_OPTION_ID } from '../src/new-session-cli.js'
 import { apply as applyPanel } from '../src/panel-mount.js'
 import { mainWorkspaceCss } from '../src/main-workspace-style.js'
 
@@ -62,7 +61,7 @@ function idleRemote() {
 }
 
 describe('main-canvas terminal', () => {
-  it('registers a session-owned main view and the New Session option without a sidebar entry or eager launch', async () => {
+  it('registers only the session-content main panel, with no CLI picker or sidebar entry', async () => {
     const registrations: Array<{ options: any; component: any }> = []
     const remote = idleRemote()
     const session = sessionStore()
@@ -85,13 +84,9 @@ describe('main-canvas terminal', () => {
     await applyPanel(ctx as any)
     try {
       const main = registrations.filter(entry => entry.options.name === 'main')
-      const heroOptions = registrations.filter(entry => entry.options.name === 'conversation.hero.options')
       expect(main).toHaveLength(1)
       expect(main[0]!.options).toEqual({ name: 'main', key: NATIVE_MAIN_PANEL_ID })
-      expect(heroOptions).toHaveLength(1)
-      expect(heroOptions[0]!.options).toEqual({ name: 'conversation.hero.options', id: NATIVE_SESSION_CLI_OPTION_ID, order: 30 })
-      expect(heroOptions[0]!.component).toBeTypeOf('function')
-      expect(registrations.map(entry => entry.options.name).sort()).toEqual(['conversation.hero.options', 'main'])
+      expect(registrations.map(entry => entry.options.name)).toEqual(['main'])
       expect(sidebarRightTabs.register).not.toHaveBeenCalled()
       expect(main[0]!.component).toBeTypeOf('function')
       expect(NATIVE_MAIN_PANEL_ID).not.toBe('conversation')
@@ -102,7 +97,7 @@ describe('main-canvas terminal', () => {
     }
   })
 
-  it('renders only the selected session’s terminal with no session picker or new launch controls', async () => {
+  it('renders only the selected session’s bare terminal surface, without heading, footer, picker or launch controls', async () => {
     const views: Record<string, ReturnType<typeof idleView>> = { 'session-a': idleView(), 'session-b': idleView() }
     const createNative = vi.fn((id: string) => views[id])
     const store = sessionStore('session-a')
@@ -117,19 +112,20 @@ describe('main-canvas terminal', () => {
     })
     expect(host.querySelector('main[data-native-cli-main="true"]')).not.toBeNull()
     expect(host.querySelector('[data-native-cli-main]')?.getAttribute('data-native-cli-session')).toBe('session-a')
-    expect(host.querySelector('h1')?.textContent).toBe('终端布局实验')
+    expect(host.querySelector('h1, header, footer')).toBeNull()
     expect(host.querySelector('select[aria-label="选择终端关联的会话"]')).toBeNull()
     expect(host.querySelector('[data-native-cli-page]')).toBeNull() // not the right-sidebar mounting wrapper
     expect(createNative.mock.calls).toEqual([['session-a']])
     expect(views['session-a']!.refresh).toHaveBeenCalledTimes(1)
     expect(host.querySelectorAll('[data-native-cli-preset]')).toHaveLength(0)
     expect(host.querySelector('[data-native-cli-panel]')?.getAttribute('data-native-cli-session-owned')).toBe('true')
-    expect(host.querySelector('[data-native-cli-close]')).not.toBeNull()
-    expect(host.querySelector('.dsh-nm-foot')?.textContent).toContain('输入仅发送到此会话的原生终端')
+    expect(host.querySelector('[data-native-cli-native-surface="true"]')).not.toBeNull()
+    expect(host.querySelector('[data-native-cli-close]')).toBeNull()
+    expect(host.querySelector('[data-native-cli-keymode]')).toBeNull()
+    expect(host.querySelector('[data-native-cli-fit]')).toBeNull()
     for (const action of [views['session-a']!.launch, views['session-a']!.input, views['session-a']!.resize, views['session-a']!.close, views['session-b']!.launch]) expect(action).not.toHaveBeenCalled()
 
     await act(async () => { store.set(sessionStore('session-b').getSnapshot()); await tick(25) })
-    expect(host.querySelector('h1')?.textContent).toBe('发布检查')
     expect(host.querySelector('[data-native-cli-main]')?.getAttribute('data-native-cli-session')).toBe('session-b')
     expect(createNative).toHaveBeenLastCalledWith('session-b')
     expect(views['session-b']!.refresh).toHaveBeenCalledTimes(1)
@@ -155,7 +151,7 @@ describe('main-canvas terminal', () => {
     await act(async () => root.unmount())
   })
 
-  it('keeps the main canvas bounded while its inner terminal output owns short-viewport scrolling', () => {
+  it('fills the main content area with the terminal, without legacy cards, toolbars or footer', () => {
     const declarations = (selector: string) => {
       const start = mainWorkspaceCss.indexOf(`${selector} {`)
       expect(start).toBeGreaterThanOrEqual(0)
@@ -164,48 +160,22 @@ describe('main-canvas terminal', () => {
     }
     expect(declarations('.dsh-nm')).toMatch(/height:\s*100%/)
     expect(declarations('.dsh-nm')).toMatch(/overflow:\s*hidden/)
-    expect(declarations('.dsh-nm [data-native-cli-surface]')).toMatch(/height:\s*100%/)
-    expect(declarations('.dsh-nm [data-native-cli-surface]')).toMatch(/overflow:\s*hidden/)
-    expect(mainWorkspaceCss).toContain('.dsh-nm [data-native-cli-session-owned="true"] > div { grid-template-rows: 38px auto minmax(0, 1fr); }')
-    // The shared sidebar output has an inline 220px floor. Only the bounded
-    // main-canvas output overrides that floor and becomes a real scrollport;
-    // normal-height layouts still show every confirmed row without scrolling.
+    expect(declarations('.dsh-nm [data-native-cli-output]')).toMatch(/flex:\s*1 1 auto/)
     const output = declarations('.dsh-nm [data-native-cli-output]')
     expect(output).toMatch(/flex:\s*1 1 auto/)
     expect(output).toMatch(/min-height:\s*0\s*!important/)
-    expect(output).toMatch(/overflow:\s*auto\s*!important/)
+    expect(output).toMatch(/overflow:\s*hidden\s*!important/)
+    expect(mainWorkspaceCss).not.toContain('.dsh-nm-header')
+    expect(mainWorkspaceCss).not.toContain('[data-native-cli-preset]')
+    expect(mainWorkspaceCss).not.toContain('.dsh-nm-foot')
+    // Keep a paused/running error visible even though the healthy status line
+    // would otherwise compete with the native CLI's own header.
+    expect(mainWorkspaceCss).toContain('data-native-cli-phase="running"]:not([data-native-cli-input-paused="true"]) > [role="status"]')
+    expect(mainWorkspaceCss).toContain('data-native-cli-input-paused="true"] > [role="status"] { color: #f5c276')
   })
 })
 
 describe('native CLI slot wiring', () => {
-  it('opens only the exact new session’s terminal from the New Session option', async () => {
-    const registrations: Array<{ options: any; component: any }> = []
-    const remote = idleRemote()
-    const layout = panelLayout()
-    const sessions = { list: sessionStore('session-a') }
-    const ctx = {
-      remote: { $mount: vi.fn(async () => vi.fn()) },
-      sessions,
-      get: (key: string) => ({
-        'remote.nativeTerminals': remote, layout,
-      } as Record<string, any>)[key],
-      slots: {
-        register: (options: any, component: any) => { registrations.push({ options, component }); return component },
-        inject: (_name: string, factory: () => any) => { factory(); return vi.fn() },
-      },
-      effect: () => vi.fn(),
-    }
-    await applyPanel(ctx as any)
-    const hero = registrations.find(entry => entry.options.name === 'conversation.hero.options')!.component
-    const heroA = hero({ sessionId: 'session-a' })
-    const heroB = hero({ sessionId: 'session-b' })
-    expect(heroA.key).toBe('session-a')
-    expect(heroB.key).toBe('session-b')
-    expect(heroA.props.openNative()).toBe(true)
-    expect(layout.selectPanel).toHaveBeenCalledWith(NATIVE_MAIN_PANEL_ID)
-    expect(registrations.filter(entry => entry.options.name.startsWith('sidebar.'))).toHaveLength(0)
-  })
-
   it('returns a callable no-op unsubscribe from a retired mount proxy', async () => {
     const registrations: Array<{ options: any; component: any }> = []
     const disposers = new Map<string, () => unknown>()

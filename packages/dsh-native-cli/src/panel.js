@@ -19,7 +19,7 @@ function useTerminalView(view) {
 
 /** Mounting the panel is opt-in; it never runs a CLI on conversation open. */
 export function NativeCliDock({ sessionId, createNative, parentView, initialOpen = false, inventory, openRelatedSession, observeTerminal, controlTerminal,
-  allowLaunch = true, showInventory = true, sessionOwned = false }) {
+  allowLaunch = true, showInventory = true, sessionOwned = false, nativeSurface = false }) {
   const [open, setOpen] = React.useState(initialOpen)
   const [ownedView, setOwnedView] = React.useState(null)
   const [draft, setDraft] = React.useState('')
@@ -83,6 +83,29 @@ export function NativeCliDock({ sessionId, createNative, parentView, initialOpen
     // leave the visible terminal dimensions ahead of what the PTY was told.
     void view.resize(proposed.cols, proposed.rows).catch(() => {})
   }
+  React.useEffect(() => {
+    if (!nativeSurface || !open || state?.phase !== 'running' || typeof window === 'undefined') return
+    const node = outputRef.current
+    if (!node) return
+    let frame = 0
+    const schedule = () => {
+      window.cancelAnimationFrame(frame)
+      frame = window.requestAnimationFrame(fitTerminal)
+    }
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(schedule) : null
+    observer?.observe(node)
+    window.addEventListener('resize', schedule)
+    schedule()
+    return () => {
+      window.cancelAnimationFrame(frame)
+      observer?.disconnect()
+      window.removeEventListener('resize', schedule)
+    }
+  }, [nativeSurface, open, state?.phase, view, sessionId])
+  if (nativeSurface) return h('section', {
+    'data-native-cli-panel': true, 'data-native-cli-session-owned': sessionOwned ? 'true' : 'false',
+    'data-native-cli-native-surface': true, 'aria-label': '此会话的原生 CLI 终端',
+  }, h(NativeOutput, { state, outputRef, screenApiRef, view, identity: sessionId ?? '', interactive: true }))
   return h('section', { 'data-native-cli-panel': true, 'data-native-cli-session-owned': sessionOwned ? 'true' : 'false', 'aria-label': '此会话的原生 CLI 终端' },
     h('button', { type: 'button', onClick: () => setOpen(value => !value) }, open ? '收起终端' : '原生 CLI 终端'),
     open && h('div', null,
@@ -197,10 +220,12 @@ function installXtermStyle() {
   xtermStyleInstalled = true
 }
 
-/** Output is parsed by a read-only emulator. No onData subscription exists:
- *  mouse/TUI replies and terminal keystrokes never become Host writes. */
-function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef, onNotice }) {
+/** Read-only observation by default. The explicit native-surface path forwards
+ *  the emulator's own keyboard data to this session's PTY. */
+function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef, onNotice, interactive = false, onInput }) {
   const hostRef = React.useRef(null)
+  const inputRef = React.useRef(null)
+  inputRef.current = interactive ? onInput : null
   const dimsRef = React.useRef({ cols, rows })
   dimsRef.current = { cols, rows }
   React.useEffect(() => {
@@ -219,19 +244,22 @@ function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef, onNotic
       const { cols: initialCols, rows: initialRows } = dimsRef.current
       const terminal = new Terminal({
         cols: Number.isInteger(initialCols) ? initialCols : 80, rows: Number.isInteger(initialRows) ? initialRows : 24,
-        disableStdin: true, convertEol: false, cursorBlink: false, allowProposedApi: false,
+        disableStdin: !interactive, convertEol: false, cursorBlink: interactive, allowProposedApi: false,
         fontFamily: 'Consolas, "Cascadia Mono", monospace', fontSize: 13, lineHeight: 1.15,
         scrollback: 5000, scrollOnUserInput: false,
         theme: { background: '#15171c', foreground: '#e6e6e6', cursor: '#e6e6e6', selectionBackground: '#44536b' },
       })
       const fit = new FitAddon()
       terminal.loadAddon(fit)
-      // xterm normally handles Tab/Shift+Tab itself even with disableStdin.
-      // This screen is read-only and must not trap keyboard navigation: let
-      // the browser move focus, and keep its hidden helper out of tab order.
-      terminal.attachCustomKeyEventHandler(() => false)
+      if (!interactive) {
+        // Read-only observation must not trap keyboard navigation.
+        terminal.attachCustomKeyEventHandler(() => false)
+      } else {
+        terminal.onData(data => inputRef.current?.(data))
+      }
       terminal.open(host)
-      if (terminal.textarea) terminal.textarea.tabIndex = -1
+      if (terminal.textarea) terminal.textarea.tabIndex = interactive ? 0 : -1
+      if (interactive) terminal.focus()
       const target = { terminal, fit, offset: 0, writing: false, disposed: false, source: view, epoch, sync: undefined }
       target.sync = () => pump(target, false)
       current = target
@@ -268,7 +296,7 @@ function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef, onNotic
     return () => {
       disposeApi(current)
     }
-  }, [view, epoch, screenApiRef, onNotice])
+  }, [view, epoch, screenApiRef, onNotice, interactive])
   React.useEffect(() => {
     const api = screenApiRef.current
     if (!api?.sync || api.disposed || api.source !== view || api.epoch !== epoch) return
@@ -279,7 +307,7 @@ function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef, onNotic
     if (!terminal || !Number.isInteger(cols) || !Number.isInteger(rows) || cols < 2 || rows < 1) return
     if (terminal.cols !== cols || terminal.rows !== rows) terminal.resize(cols, rows)
   }, [cols, rows, screenApiRef])
-  return h('div', { ref: hostRef, 'aria-label': '只读终端画面', role: 'group', style: { minHeight: '100%', width: '100%' } })
+  return h('div', { ref: hostRef, 'aria-label': interactive ? '原生 CLI 交互终端' : '只读终端画面', role: 'group', style: { minHeight: '100%', width: '100%' } })
 }
 
 function NativeInventory({ snapshot, sessionId, onRefresh, onOpenSession, observeTerminal, controlTerminal }) {
@@ -443,12 +471,16 @@ function NativeRemoteInput({ view, state }) {
         } }, resuming ? '正在向宿主核验终端状态…' : '确认同一终端仍在运行，恢复接管输入')))
 }
 
-function NativeOutput({ state, outputRef, screenApiRef, view, identity }) {
+function NativeOutput({ state, outputRef, screenApiRef, view, identity, interactive = false }) {
   const [notice, setNotice] = React.useState('')
   if (!state) return null
+  const sendTypedKeys = interactive && state.phase === 'running' && !state.inputPaused
+    ? data => { void Promise.resolve(view?.input(data)).catch(() => {}) }
+    : null
   const phaseText = { idle: '未启动', starting: '正在启动', clearing: '正在等待宿主确认进程回收', running: '原生终端运行中', exited: `CLI 已退出：${state.exitCode ?? '未知'}`, closed: '终端已关闭（退出码未确认）', failed: '操作未完成或失败，确认后方可重新操作' }[state.phase] ?? state.phase
   const showsScreen = !(!state.text && ['idle', 'starting'].includes(state.phase))
-  return h('div', { 'data-native-cli-surface': true, 'data-native-cli-phase': state.phase },
+  return h('div', { 'data-native-cli-surface': true, 'data-native-cli-phase': state.phase,
+    'data-native-cli-input-paused': interactive && state.phase === 'running' && state.inputPaused ? 'true' : undefined },
     h('p', { role: 'status' }, state.error ?? (state.phase === 'running' && state.inputPaused
       ? `输入已暂停：${state.inputError ?? '终端写入未确认'}` : phaseText)),
     // The emulator keeps the Host's confirmed grid. The shared sidebar layout
@@ -461,7 +493,8 @@ function NativeOutput({ state, outputRef, screenApiRef, view, identity }) {
       !showsScreen
         ? h('span', { style: { color: '#a9b1bf' } }, '尚无终端输出')
         : h(NativeScreen, { key: `${identity}:${state.renderEpoch}`, view, epoch: state.renderEpoch,
-          revision: state.outputRevision, cols: state.cols, rows: state.rows, screenApiRef, onNotice: setNotice })),
+          revision: state.outputRevision, cols: state.cols, rows: state.rows, screenApiRef, onNotice: setNotice,
+          interactive, onInput: sendTypedKeys })),
     showsScreen && notice && h('p', { 'data-native-cli-render-notice': true, role: 'note',
       style: { color: '#8a5a00', margin: '6px 0 0', whiteSpace: 'normal' } }, notice),
   )

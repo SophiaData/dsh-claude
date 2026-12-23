@@ -21,12 +21,11 @@
         "@deepseek-ai/dsh-client-ui-slots",
         "@deepseek-ai/dsh-api-remotes",
         "@deepseek-ai/dsh-api-session-controller",
-        "@deepseek-ai/dsh-client-ui-layout",
-        "@deepseek-ai/dsh-client-ui-conversation"
+        "@deepseek-ai/dsh-client-ui-layout"
       ]
     }
   },
-  "description": "Experimental Windows native CLI for DSH Web: choose Claude, Codex or Agy when creating a session; its session owns the main-canvas terminal",
+  "description": "Experimental Windows native CLI for DSH Web: a blank Session whose native preset is claude, codex or agy shows its genuine CLI TUI in the DSH main content area",
   "scripts": {
     "client:build": "tsdown --config tsdown.config.ts",
     "test": "vitest run",

@@ -1,11 +1,11 @@
 /** Client UI assembly. The terminal is owned by its session; no new shell or terminal API. */
 import React from 'react'
-import { presets, nativePanelState } from './panel-core.js'
+import { nativePanelState } from './panel-core.js'
 import { NativeMainWorkspace } from './main-workspace.js'
-import { NATIVE_SESSION_CLI_OPTION_ID, NativeSessionCliOption, createNativeCliForSession } from './new-session-cli.js'
 import { nativeClientContribution, nativePanelTransport } from './client-remote.js'
 import { nativeInventoryState } from './inventory-core.js'
 import { NATIVE_MAIN_PANEL_ID, createNativeCliVisibility } from './session-cli-mode.js'
+import { createNativePresetDriver } from './preset-cli-driver.js'
 
 // Injected by the official Client Cordis composition. browser-entry.js only
 // defines the loopback transport for an authenticated disposable preview.
@@ -95,25 +95,8 @@ export async function apply(ctx) {
     disposers.push(ctx.effect(() => () => inventory.dispose(), 'native-cli: release inventory'))
     let visibility
     const revealNativeSession = sessionId => visibility ? visibility.admit(sessionId) : false
-    const launchFromNewSession = (sessionId, preset) => createNativeCliForSession({
-      createNative,
-      revealNative: revealNativeSession,
-    }, sessionId, preset)
-    // The official blank New Session options row is the opt-in point. Normal
-    // sessions and the first turn never trigger a CLI launch from here.
-    disposers.push(ctx.slots.inject('conversation.hero.options', () => ctx.slots.register({
-      name: 'conversation.hero.options', id: NATIVE_SESSION_CLI_OPTION_ID, order: 30,
-    }, props => React.createElement(NativeSessionCliOption, {
-      key: props.sessionId,
-      sessionId: props.sessionId,
-      useSessions: props.useSessions,
-      inventory,
-      launchNative: launchFromNewSession,
-      openNative: () => revealNativeSession(props.sessionId),
-    }))))
-    // The public main-panel API renders the terminal in the central column
-    // only after the New Session choice created this Session's terminal.
-    // Deliberately no sidebar.panellist: there is no persistent CLI entry.
+    // Only the session's own content is contributed. Selection belongs to
+    // DSH's official preset control; there is no plugin picker or sidebar row.
     disposers.push(ctx.slots.inject('main', () => ctx.slots.register({
       name: 'main', key: NATIVE_MAIN_PANEL_ID,
     }, props => React.createElement(NativeMainWorkspace, {
@@ -125,6 +108,8 @@ export async function apply(ctx) {
     const layout = ctx.get('layout')
     visibility = createNativeCliVisibility({ sessions, inventory, layout })
     disposers.push(ctx.effect(() => () => visibility.dispose(), 'native-cli: follow the owning session'))
+    const presetDriver = createNativePresetDriver({ sessions, inventory, createNative, revealNative: revealNativeSession })
+    disposers.push(ctx.effect(() => () => presetDriver.dispose(), 'native-cli: follow the official preset'))
     // Unmount detaches observations and revokes this mount's leases. Do not
     // detach the shared state controller while another panel still owns it.
     disposers.push(ctx.effect(() => async () => {
