@@ -37,8 +37,12 @@ function runNpm(args, cwd, workDir, timeout = 240_000) {
     npm_config_cache: join(workDir, 'npm-cache'),
     npm_config_update_notifier: 'false',
   }
-  // Run npm's JavaScript entry directly as argv, without a command shell.
-  const result = spawnSync(process.execPath, [resolveNpmCli(), ...args], {
+  // On Windows run npm's JavaScript entry directly as argv, without a command shell.
+  // POSIX keeps resolving npm through PATH, also without a shell.
+  const [command, commandArgs] = process.platform === 'win32'
+    ? [process.execPath, [resolveNpmCli(), ...args]]
+    : ['npm', args]
+  const result = spawnSync(command, commandArgs, {
     cwd,
     env,
     encoding: 'utf8',
