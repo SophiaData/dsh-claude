@@ -1,6 +1,7 @@
 name: Temporary native session UI check
 
 on:
+  push:
   workflow_dispatch:
 
 permissions:
