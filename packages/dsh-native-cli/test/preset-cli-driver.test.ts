@@ -95,6 +95,7 @@ describe('native CLI follows the official Session preset', () => {
     const f = setup()
     await vi.waitFor(() => expect(f.view.launch).toHaveBeenCalledTimes(1))
     f.inventory.set({ ...f.inventory.getSnapshot(), revision: 2, rows: [{ sessionId: 's-a', preset: 'claude', status: 'exited' }] })
+    f.view.state.phase = 'exited'
     f.driver.reconcile()
     await Promise.resolve()
     expect(f.view.launch).toHaveBeenCalledTimes(1)
@@ -105,6 +106,7 @@ describe('native CLI follows the official Session preset', () => {
     const f = setup()
     await vi.waitFor(() => expect(f.view.launch).toHaveBeenCalledTimes(1))
     f.inventory.set({ ...f.inventory.getSnapshot(), revision: 2, rows: [{ sessionId: 's-a', preset: 'claude', status: 'exited' }] })
+    f.view.state.phase = 'exited'
     f.sessions.set(session({
       byId: { 's-a': { blank: true, retainedBy: { mainView: 1 }, projectionValues: { agentPreset: 'codex' } } },
       ids: ['s-a'],
@@ -113,6 +115,7 @@ describe('native CLI follows the official Session preset', () => {
     // The already-launched fake does not create another running row until the
     // old exited row is replaced by a new Host launch.
     f.inventory.set({ ...f.inventory.getSnapshot(), revision: 3, rows: [{ sessionId: 's-a', preset: 'codex', status: 'exited' }] })
+    f.view.state.phase = 'exited'
     f.sessions.set(session({
       byId: { 's-a': { blank: true, retainedBy: { mainView: 1 }, projectionValues: { agentPreset: 'claude' } } },
       ids: ['s-a'],
