@@ -28655,16 +28655,19 @@ function createNativePresetDriver({ sessions, inventory, createNative, revealNat
 		const snapshot = sessions.list.getSnapshot();
 		const sessionId = mainViewSessionId(snapshot);
 		if (!sessionId) return null;
+		const row = snapshot?.byId?.[sessionId];
 		return {
 			sessionId,
-			preset: (snapshot?.byId?.[sessionId])?.blank === true ? nativePresetOfSession(snapshot, sessionId) : null
+			preset: nativePresetOfSession(snapshot, sessionId),
+			canLaunch: row?.blank === true
 		};
 	};
-	const stillWanted = (sessionId, preset) => {
+	const stillCurrent = (sessionId, preset) => {
 		if (disposed) return false;
 		const target = current();
 		return target?.sessionId === sessionId && target.preset === preset;
 	};
+	const stillWanted = (sessionId, preset) => stillCurrent(sessionId, preset) && current()?.canLaunch === true;
 	const refreshInventory = async () => {
 		try {
 			await inventory.refresh();
@@ -28699,7 +28702,7 @@ function createNativePresetDriver({ sessions, inventory, createNative, revealNat
 			view = createNative(sessionId);
 			actionView = view;
 			await view.refresh();
-			if (disposed || !stillWanted(sessionId, preset)) {
+			if (disposed || !stillCurrent(sessionId, preset) || preset !== null && !stillWanted(sessionId, preset)) {
 				again = !disposed;
 				return;
 			}
@@ -28713,7 +28716,7 @@ function createNativePresetDriver({ sessions, inventory, createNative, revealNat
 						preset,
 						status: "launched"
 					});
-					if (!alreadyPresented && stillWanted(sessionId, preset)) revealNative(sessionId);
+					if (!alreadyPresented && stillCurrent(sessionId, preset)) revealNative(sessionId);
 					return;
 				}
 				if (previous?.preset === preset && previous.status === "failed") return;
@@ -28744,7 +28747,7 @@ function createNativePresetDriver({ sessions, inventory, createNative, revealNat
 			await view.launch(preset);
 			state = view.getSnapshot();
 			if (disposed) return;
-			if (!stillWanted(sessionId, preset)) {
+			if (!stillCurrent(sessionId, preset)) {
 				let cleanupError = null;
 				if (state?.preset !== null) {
 					const closed = await closeAndConfirm(view);
