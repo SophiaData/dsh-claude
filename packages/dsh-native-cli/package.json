@@ -28,6 +28,7 @@
   "description": "Experimental Windows native CLI TUI preview for DSH Web. Its Host registers empty native-cli-claude, native-cli-codex and native-cli-agy official preset entries to open a real terminal; they provide no DSH Agent runtime, tools, shared history or approval audit",
   "scripts": {
     "client:build": "tsdown --config tsdown.config.ts",
+    "host:build": "tsdown --config tsdown.host.config.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "pack:verify": "node ./scripts/verify-native-pack.mjs",

@@ -114,6 +114,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node ./scripts/verify-generated-client.mjs $out
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build generated native Host into a fresh directory and compare raw bytes
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP ("native-host-drift-" + [guid]::NewGuid().ToString("N"))
+          New-Item -ItemType Directory -Path $out | Out-Null
+          Write-Host "Fresh generated-Host directory: $out"
+          pnpm exec tsdown --config tsdown.host.config.ts --out-dir $out
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node ./scripts/verify-generated-host.mjs $out
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Reject modified, deleted or untracked native lib files
         shell: pwsh
         run: |

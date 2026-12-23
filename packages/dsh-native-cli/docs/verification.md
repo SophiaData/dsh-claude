@@ -16,7 +16,7 @@
 - `test/preset-cli-driver.test.ts`：使用真实 `nativePanelState` 和保持 Host 单 owner 语义的假 PTY 服务，覆盖专用官方投影/兼容字段、拒绝通用同名预设、仅当前精确空白会话触发、同一预设退出不重开、关闭确认后切换预设、切回非原生预设释放并归还、启动在途改选/切会话/卸载后的回收、关闭失败不启动替代进程、失败只报一次。
 - `test/main-workspace.test.ts`：只注册 `main`，无 hero 选项、侧栏或右栏；无标题/页脚/选择器/启动/关闭/适配工具条；仅绑定当前 mainView 的真实终端表面；错误/暂停状态仍可见。
 - `test/session-cli-mode.test.ts`：公开 mainView、同预设终端归属、非原生/不同预设立即归还 Conversation、待确认归属不跨预设，以及会话切换回归。其余 `new-session-cli.test.ts` 等旧模块测试保留用于基础函数回归，不代表这些 UI 仍被注册。
-- `lib/client.js` 必须由锁定 tsdown 从 `src/panel-mount.js` 生成并在云端重建后提交；四文件精确包校验、原始字节 drift、Windows tarball 安装烟测沿用 `native-cli` CI。完整生成物不等于真实运行证据。
+- `lib/client.js` 与 `lib/index.mjs` 分别由锁定 tsdown 的 Client/Host 配置生成，均在云端重建后提交；`native-cli` CI 对两者分别做目录精确性、原始字节 drift、四文件包校验，并在 Windows 跑 tarball 安装烟测。完整生成物不等于真实运行证据。
 
 ## 尚未验证
 

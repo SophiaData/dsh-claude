@@ -4,7 +4,7 @@ import { Remote, bindTypertRemote } from "@deepseek-ai/dsh-typert-protocol";
 import { randomUUID } from "node:crypto";
 import { accessSync, constants, existsSync, realpathSync, statSync } from "node:fs";
 import { extname, join } from "node:path";
-//#region host-js/ring.js
+
 /**
 * Bounded terminal bytes. Do not decode and re-encode PTY frames: this can
 * corrupt a multi-byte character split between frames or on ring eviction.
@@ -39,8 +39,7 @@ var OutputRing = class {
 		};
 	}
 };
-//#endregion
-//#region host-js/terminal.js
+
 var TerminalCleanupError = class extends Error {
 	code = "TERMINAL_CLEANUP_UNCONFIRMED";
 	constructor(message, cause) {
@@ -48,8 +47,7 @@ var TerminalCleanupError = class extends Error {
 		this.name = "TerminalCleanupError";
 	}
 };
-//#endregion
-//#region host-js/presets.js
+
 /** Read config/env/argument arrays literally; no shell templates or SDK bridges. */
 function presets(cfg = {}, env = process.env) {
 	({ ...cfg }), cfg.presetOverride;
@@ -157,8 +155,7 @@ function launchArgs(preset, cfg, request = {}) {
 	if (request.continue && preset.continueFlag) args.push(preset.continueFlag);
 	return args;
 }
-//#endregion
-//#region host-js/native-management-proto.js
+
 /** Independent native PTY manager, with no Chat session or agent loop. */
 const cleanupError = (message, cause, terminalId) => Object.assign(new Error(message, { cause }), {
 	code: "TERMINAL_CLEANUP_UNCONFIRMED",
@@ -530,428 +527,295 @@ var NativeManagementPrototype = class {
 		if (errors.length) throw cleanupError("仍有未确认退出或清理中的原生进程", errors);
 	}
 };
-//#endregion
-//#region host-js/terminal-service.js
-var __runInitializers = function(thisArg, initializers, value) {
-	var useValue = arguments.length > 2;
-	for (var i = 0; i < initializers.length; i++) value = useValue ? initializers[i].call(thisArg, value) : initializers[i].call(thisArg);
-	return useValue ? value : void 0;
-};
-var __esDecorate = function(ctor, descriptorIn, decorators, contextIn, initializers, extraInitializers) {
-	function accept(f) {
-		if (f !== void 0 && typeof f !== "function") throw new TypeError("Function expected");
-		return f;
-	}
-	var kind = contextIn.kind, key = kind === "getter" ? "get" : kind === "setter" ? "set" : "value";
-	var target = !descriptorIn && ctor ? contextIn["static"] ? ctor : ctor.prototype : null;
-	var descriptor = descriptorIn || (target ? Object.getOwnPropertyDescriptor(target, contextIn.name) : {});
-	var _, done = false;
-	for (var i = decorators.length - 1; i >= 0; i--) {
-		var context = {};
-		for (var p in contextIn) context[p] = p === "access" ? {} : contextIn[p];
-		for (var p in contextIn.access) context.access[p] = contextIn.access[p];
-		context.addInitializer = function(f) {
-			if (done) throw new TypeError("Cannot add initializers after decoration has completed");
-			extraInitializers.push(accept(f || null));
-		};
-		var result = (0, decorators[i])(kind === "accessor" ? {
-			get: descriptor.get,
-			set: descriptor.set
-		} : descriptor[key], context);
-		if (kind === "accessor") {
-			if (result === void 0) continue;
-			if (result === null || typeof result !== "object") throw new TypeError("Object expected");
-			if (_ = accept(result.get)) descriptor.get = _;
-			if (_ = accept(result.set)) descriptor.set = _;
-			if (_ = accept(result.init)) initializers.unshift(_);
-		} else if (_ = accept(result)) {
-			if (kind === "field") initializers.unshift(_);
-			else descriptor[key] = _;
-		}
-	}
-	if (target) Object.defineProperty(target, contextIn.name, descriptor);
-	done = true;
-};
+
 /** Attach at most one native terminal to an existing live host Session.
 *  The managing PTY is separate from the Agent: closing the terminal never
 *  disposes the Session or deposits terminal keystrokes into a model prompt. */
-let NativeTerminalService = (() => {
-	let _classSuper = Service;
-	let _instanceExtraInitializers = [];
-	let _list_decorators;
-	let _launch_decorators;
-	let _input_decorators;
-	let _resize_decorators;
-	let _stream_decorators;
-	let _close_decorators;
-	return class NativeTerminalService extends _classSuper {
-		static {
-			const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
-			_list_decorators = [Remote("list")];
-			_launch_decorators = [Remote("launch")];
-			_input_decorators = [Remote("input")];
-			_resize_decorators = [Remote("resize")];
-			_stream_decorators = [Remote({
-				name: "stream",
-				mode: "stream"
-			})];
-			_close_decorators = [Remote("close")];
-			__esDecorate(this, null, _list_decorators, {
-				kind: "method",
-				name: "list",
-				static: false,
-				private: false,
-				access: {
-					has: (obj) => "list" in obj,
-					get: (obj) => obj.list
-				},
-				metadata: _metadata
-			}, null, _instanceExtraInitializers);
-			__esDecorate(this, null, _launch_decorators, {
-				kind: "method",
-				name: "launch",
-				static: false,
-				private: false,
-				access: {
-					has: (obj) => "launch" in obj,
-					get: (obj) => obj.launch
-				},
-				metadata: _metadata
-			}, null, _instanceExtraInitializers);
-			__esDecorate(this, null, _input_decorators, {
-				kind: "method",
-				name: "input",
-				static: false,
-				private: false,
-				access: {
-					has: (obj) => "input" in obj,
-					get: (obj) => obj.input
-				},
-				metadata: _metadata
-			}, null, _instanceExtraInitializers);
-			__esDecorate(this, null, _resize_decorators, {
-				kind: "method",
-				name: "resize",
-				static: false,
-				private: false,
-				access: {
-					has: (obj) => "resize" in obj,
-					get: (obj) => obj.resize
-				},
-				metadata: _metadata
-			}, null, _instanceExtraInitializers);
-			__esDecorate(this, null, _stream_decorators, {
-				kind: "method",
-				name: "stream",
-				static: false,
-				private: false,
-				access: {
-					has: (obj) => "stream" in obj,
-					get: (obj) => obj.stream
-				},
-				metadata: _metadata
-			}, null, _instanceExtraInitializers);
-			__esDecorate(this, null, _close_decorators, {
-				kind: "method",
-				name: "close",
-				static: false,
-				private: false,
-				access: {
-					has: (obj) => "close" in obj,
-					get: (obj) => obj.close
-				},
-				metadata: _metadata
-			}, null, _instanceExtraInitializers);
-			if (_metadata) Object.defineProperty(this, Symbol.metadata, {
-				enumerable: true,
-				configurable: true,
-				writable: true,
-				value: _metadata
-			});
-		}
-		static inject = ["agents", "typert"];
-		typertRemote = __runInitializers(this, _instanceExtraInitializers);
-		terminals;
-		owners = /* @__PURE__ */ new Map();
-		connected = /* @__PURE__ */ new Set();
-		claims = /* @__PURE__ */ new Set();
-		constructor(ctx, config = {}) {
-			super(ctx, "nativeTerminals");
-			const { backend, releaseExited, ...limits } = config;
-			const unavailable = {
-				spawn() {
-					throw new Error("原生终端缺少部署的原生适配器");
-				},
-				async terminate() {
-					throw new Error("原生终端缺少部署的原生适配器");
+var NativeTerminalService = class extends Service {
+	static inject = ["agents", "typert"];
+	typertRemote;
+	terminals;
+	owners = /* @__PURE__ */ new Map();
+	connected = /* @__PURE__ */ new Set();
+	claims = /* @__PURE__ */ new Set();
+	constructor(ctx, config = {}) {
+		super(ctx, "nativeTerminals");
+		const { backend, releaseExited, ...limits } = config;
+		const unavailable = {
+			spawn() {
+				throw new Error("原生终端缺少部署的原生适配器");
+			},
+			async terminate() {
+				throw new Error("原生终端缺少部署的原生适配器");
+			}
+		};
+		this.terminals = new NativeManagementPrototype(backend ?? unavailable, {
+			...limits,
+			releaseExited
+		});
+		ctx.effect(() => () => {
+			for (const id of this.connected) this.terminals.subscribe(id, () => {})();
+			this.connected.clear();
+		});
+		this.typertRemote = bindTypertRemote(this, "nativeTerminals", { namespace: "nativeTerminals" });
+		ctx.effect(() => () => this.terminals.dispose(), "native terminal process cleanup");
+		ctx.on("agent/disposed", ({ agent }) => {
+			const owned = this.owners.get(agent.id);
+			if (!owned || owned.agent !== agent) return;
+			if (ctx.agents.get(agent.id) !== void 0) return;
+			const stop = async () => {
+				await this.terminals.closeSession(owned.id);
+				if (this.owners.get(agent.id) === owned && !this.terminals.getSession(owned.id)) {
+					this.owners.delete(agent.id);
+					this.connected.delete(owned.id);
 				}
 			};
-			this.terminals = new NativeManagementPrototype(backend ?? unavailable, {
-				...limits,
-				releaseExited
-			});
-			ctx.effect(() => () => {
-				for (const id of this.connected) this.terminals.subscribe(id, () => {})();
-				this.connected.clear();
-			});
-			this.typertRemote = bindTypertRemote(this, "nativeTerminals", { namespace: "nativeTerminals" });
-			ctx.effect(() => () => this.terminals.dispose(), "native terminal process cleanup");
-			ctx.on("agent/disposed", ({ agent }) => {
-				const owned = this.owners.get(agent.id);
-				if (!owned || owned.agent !== agent) return;
-				if (ctx.agents.get(agent.id) !== void 0) return;
-				const stop = async () => {
-					await this.terminals.closeSession(owned.id);
-					if (this.owners.get(agent.id) === owned && !this.terminals.getSession(owned.id)) {
-						this.owners.delete(agent.id);
-						this.connected.delete(owned.id);
-					}
-				};
-				stop().catch((error) => console.error("原生终端在会话退出后未能确认回收，保留记录", error));
-			});
-		}
-		liveOwner(request) {
-			if (typeof request.sessionId !== "string" || typeof request.id !== "string") throw new Error("终端会话标识无效");
-			const owned = this.owners.get(request.sessionId);
-			if (!owned || owned.id !== request.id) throw new Error("终端不属于当前会话");
-			if (this.ctx.agents.get(request.sessionId) !== owned.agent) throw new Error("终端不属于当前实时会话");
-			return {
-				agent: owned.agent,
-				pid: request.sessionId
-			};
-		}
-		list(request) {
-			request ??= {};
-			if (request.sessionId !== void 0 && typeof request.sessionId !== "string") throw new Error("会话标识无效");
-			if (request?.sessionId !== void 0) {
-				const agent = this.ctx.agents.get(request.sessionId);
-				if (!agent) throw new Error("当前会话不存在");
-				const owned = this.owners.get(agent.id);
-				if (owned && owned.agent !== agent) throw new Error("旧终端仍关联此会话标识；请在原真实会话中完成回收");
-				const id = owned?.id;
-				const row = id ? this.terminals.getSession(id) : void 0;
-				return row ? [{
-					...row,
-					terminalId: row.id,
-					sessionId: agent.id
-				}] : [];
-			}
-			const ownerByTerminal = /* @__PURE__ */ new Map();
-			for (const [sessionId, owned] of this.owners) ownerByTerminal.set(owned.id, sessionId);
-			return this.terminals.listSessions().flatMap((row) => {
-				const sessionId = ownerByTerminal.get(row.id);
-				return sessionId === void 0 ? [] : [{
-					...row,
-					terminalId: row.id,
-					sessionId
-				}];
-			});
-		}
-		async launch(request) {
+			stop().catch((error) => console.error("原生终端在会话退出后未能确认回收，保留记录", error));
+		});
+	}
+	liveOwner(request) {
+		if (typeof request.sessionId !== "string" || typeof request.id !== "string") throw new Error("终端会话标识无效");
+		const owned = this.owners.get(request.sessionId);
+		if (!owned || owned.id !== request.id) throw new Error("终端不属于当前会话");
+		if (this.ctx.agents.get(request.sessionId) !== owned.agent) throw new Error("终端不属于当前实时会话");
+		return {
+			agent: owned.agent,
+			pid: request.sessionId
+		};
+	}
+	@Remote("list") list(request) {
+		request ??= {};
+		if (request.sessionId !== void 0 && typeof request.sessionId !== "string") throw new Error("会话标识无效");
+		if (request?.sessionId !== void 0) {
 			const agent = this.ctx.agents.get(request.sessionId);
-			if (!agent) throw new Error("原生终端必须关联当前存在的真实 Host 会话");
-			const existing = this.owners.get(agent.id);
-			if (existing) throw new Error(existing.agent === agent ? "此会话已关联一个原生终端，请先关闭原终端" : "旧会话的终端尚需确认回收");
-			const cwd = agent.session?.["header"]?.cwd;
-			if (typeof cwd !== "string") throw new Error("会话尚未指定项目目录，不能启动CLI");
-			if (request.preset !== "claude" && request.preset !== "codex" && request.preset !== "agy") throw new Error("请选择 Claude / Codex / Agy");
-			if (!Number.isInteger(request.cols) || !Number.isInteger(request.rows) || request.cols < 1 || request.rows < 1 || request.cols > 4096 || request.rows > 4096) throw new Error("终端尺寸无效");
-			if (this.claims.has(agent.id)) throw new Error("该会话的终端正在启动，请等待当前请求结果");
-			this.claims.add(agent.id);
+			if (!agent) throw new Error("当前会话不存在");
+			const owned = this.owners.get(agent.id);
+			if (owned && owned.agent !== agent) throw new Error("旧终端仍关联此会话标识；请在原真实会话中完成回收");
+			const id = owned?.id;
+			const row = id ? this.terminals.getSession(id) : void 0;
+			return row ? [{
+				...row,
+				terminalId: row.id,
+				sessionId: agent.id
+			}] : [];
+		}
+		const ownerByTerminal = /* @__PURE__ */ new Map();
+		for (const [sessionId, owned] of this.owners) ownerByTerminal.set(owned.id, sessionId);
+		return this.terminals.listSessions().flatMap((row) => {
+			const sessionId = ownerByTerminal.get(row.id);
+			return sessionId === void 0 ? [] : [{
+				...row,
+				terminalId: row.id,
+				sessionId
+			}];
+		});
+	}
+	@Remote("launch") async launch(request) {
+		const agent = this.ctx.agents.get(request.sessionId);
+		if (!agent) throw new Error("原生终端必须关联当前存在的真实 Host 会话");
+		const existing = this.owners.get(agent.id);
+		if (existing) throw new Error(existing.agent === agent ? "此会话已关联一个原生终端，请先关闭原终端" : "旧会话的终端尚需确认回收");
+		const cwd = agent.session?.["header"]?.cwd;
+		if (typeof cwd !== "string") throw new Error("会话尚未指定项目目录，不能启动CLI");
+		if (request.preset !== "claude" && request.preset !== "codex" && request.preset !== "agy") throw new Error("请选择 Claude / Codex / Agy");
+		if (!Number.isInteger(request.cols) || !Number.isInteger(request.rows) || request.cols < 1 || request.rows < 1 || request.cols > 4096 || request.rows > 4096) throw new Error("终端尺寸无效");
+		if (this.claims.has(agent.id)) throw new Error("该会话的终端正在启动，请等待当前请求结果");
+		this.claims.add(agent.id);
+		try {
+			let row;
 			try {
-				let row;
-				try {
-					row = await this.terminals.createSession({
-						preset: request.preset,
-						cwd,
-						cols: request.cols,
-						rows: request.rows
-					});
-				} catch (error) {
-					const failure = error;
-					const failedId = failure?.code === "TERMINAL_CLEANUP_UNCONFIRMED" && typeof failure.terminalId === "string" ? failure.terminalId : void 0;
-					const failed = failedId ? this.terminals.getSession(failedId) : void 0;
-					if (!failedId || !failed || this.owners.has(agent.id)) throw error;
-					this.owners.set(agent.id, {
-						id: failedId,
-						agent
-					});
-					throw error;
-				}
-				if (!row) throw new Error("宿主没有返回原生终端记录");
-				const owned = {
-					id: row.id,
+				row = await this.terminals.createSession({
+					preset: request.preset,
+					cwd,
+					cols: request.cols,
+					rows: request.rows
+				});
+			} catch (error) {
+				const failure = error;
+				const failedId = failure?.code === "TERMINAL_CLEANUP_UNCONFIRMED" && typeof failure.terminalId === "string" ? failure.terminalId : void 0;
+				const failed = failedId ? this.terminals.getSession(failedId) : void 0;
+				if (!failedId || !failed || this.owners.has(agent.id)) throw error;
+				this.owners.set(agent.id, {
+					id: failedId,
 					agent
-				};
-				this.owners.set(agent.id, owned);
-				const state = this.terminals.getSession(row.id);
-				if (!state) throw new Error("终端已创建但无法读取进程状态，保留记录等待确认");
-				if (state.status !== "running") throw new Error("原生终端已退出或正在等待清理确认，暂不能输入");
-				this.terminals.subscribe(row.id, () => {});
-				this.connected.add(row.id);
-				return {
-					sessionId: agent.id,
-					terminal: {
-						...state,
-						terminalId: state.id,
-						sessionId: agent.id
-					}
-				};
-			} finally {
-				this.claims.delete(agent.id);
+				});
+				throw error;
 			}
-		}
-		input(request) {
-			if (typeof request.text !== "string") throw new Error("终端输入无效");
-			this.liveOwner(request);
-			this.terminals.write(request.id, Buffer.from(request.text, "utf8"));
-		}
-		resize(request) {
-			if (!Number.isInteger(request.cols) || !Number.isInteger(request.rows) || request.cols < 2 || request.cols > 1e3 || request.rows < 1 || request.rows > 500) throw new Error("终端尺寸无效");
-			this.liveOwner(request);
-			this.terminals.resize(request.id, request.cols, request.rows);
-		}
-		async *stream(request) {
-			const signal = this.ctx.invocation?.signal;
-			const id = request.id;
-			this.liveOwner(request);
-			let queue = [];
-			let queuedBytes = 0;
-			let overflow = false;
-			let terminalQueued = false;
-			let wake;
-			let onAbort;
-			let closed = false;
-			let detach;
-			const budget = Math.max(262144, this.terminals.config.ringBytes ?? 262144) + 65536;
-			const terminal = (item) => item.type === "exit" || item.type === "closed" || item.type === "unconfirmed";
-			const send = (item, bytes = 0) => {
-				if (closed || overflow || terminalQueued) return;
-				if (queuedBytes + bytes > budget) {
-					overflow = true;
-					const abort = wake;
-					wake = void 0;
-					abort?.();
-					return;
-				}
-				queue.push({
-					item,
-					bytes
-				});
-				queuedBytes += bytes;
-				if (terminal(item)) terminalQueued = true;
-				const resume = wake;
-				wake = void 0;
-				resume?.();
+			if (!row) throw new Error("宿主没有返回原生终端记录");
+			const owned = {
+				id: row.id,
+				agent
 			};
-			try {
-				const history = this.terminals.replay(id).bytes;
-				const opening = this.terminals.getSession(id);
-				if (!opening) throw new Error("当前原生终端不存在");
-				queue.push({
-					item: {
-						type: "ready",
-						id,
-						snapshotBytes: history.length
-					},
-					bytes: 0
-				});
-				if (history.length) send({
+			this.owners.set(agent.id, owned);
+			const state = this.terminals.getSession(row.id);
+			if (!state) throw new Error("终端已创建但无法读取进程状态，保留记录等待确认");
+			if (state.status !== "running") throw new Error("原生终端已退出或正在等待清理确认，暂不能输入");
+			this.terminals.subscribe(row.id, () => {});
+			this.connected.add(row.id);
+			return {
+				sessionId: agent.id,
+				terminal: {
+					...state,
+					terminalId: state.id,
+					sessionId: agent.id
+				}
+			};
+		} finally {
+			this.claims.delete(agent.id);
+		}
+	}
+	@Remote("input") input(request) {
+		if (typeof request.text !== "string") throw new Error("终端输入无效");
+		this.liveOwner(request);
+		this.terminals.write(request.id, Buffer.from(request.text, "utf8"));
+	}
+	@Remote("resize") resize(request) {
+		if (!Number.isInteger(request.cols) || !Number.isInteger(request.rows) || request.cols < 2 || request.cols > 1e3 || request.rows < 1 || request.rows > 500) throw new Error("终端尺寸无效");
+		this.liveOwner(request);
+		this.terminals.resize(request.id, request.cols, request.rows);
+	}
+	@Remote({
+		name: "stream",
+		mode: "stream"
+	}) async *stream(request) {
+		const signal = this.ctx.invocation?.signal;
+		const id = request.id;
+		this.liveOwner(request);
+		let queue = [];
+		let queuedBytes = 0;
+		let overflow = false;
+		let terminalQueued = false;
+		let wake;
+		let onAbort;
+		let closed = false;
+		let detach;
+		const budget = Math.max(262144, this.terminals.config.ringBytes ?? 262144) + 65536;
+		const terminal = (item) => item.type === "exit" || item.type === "closed" || item.type === "unconfirmed";
+		const send = (item, bytes = 0) => {
+			if (closed || overflow || terminalQueued) return;
+			if (queuedBytes + bytes > budget) {
+				overflow = true;
+				const abort = wake;
+				wake = void 0;
+				abort?.();
+				return;
+			}
+			queue.push({
+				item,
+				bytes
+			});
+			queuedBytes += bytes;
+			if (terminal(item)) terminalQueued = true;
+			const resume = wake;
+			wake = void 0;
+			resume?.();
+		};
+		try {
+			const history = this.terminals.replay(id).bytes;
+			const opening = this.terminals.getSession(id);
+			if (!opening) throw new Error("当前原生终端不存在");
+			queue.push({
+				item: {
+					type: "ready",
+					id,
+					snapshotBytes: history.length
+				},
+				bytes: 0
+			});
+			if (history.length) send({
+				type: "chunk",
+				id,
+				b64: Buffer.from(history).toString("base64")
+			}, history.length);
+			if (opening.status === "exited") send({
+				type: "exit",
+				id,
+				exitCode: opening.exitCode
+			});
+			else if (opening.status === "cleaning") throw new Error("终端正在清理，不能订阅新的终端事件");
+			else detach = this.terminals.subscribe(id, (event) => {
+				if (event.type === "output") send({
 					type: "chunk",
 					id,
-					b64: Buffer.from(history).toString("base64")
-				}, history.length);
-				if (opening.status === "exited") send({
+					b64: Buffer.from(event.bytes).toString("base64")
+				}, event.bytes.byteLength);
+				else if (event.type === "exit") send({
 					type: "exit",
 					id,
-					exitCode: opening.exitCode
+					exitCode: event.exitCode
 				});
-				else if (opening.status === "cleaning") throw new Error("终端正在清理，不能订阅新的终端事件");
-				else detach = this.terminals.subscribe(id, (event) => {
-					if (event.type === "output") send({
-						type: "chunk",
-						id,
-						b64: Buffer.from(event.bytes).toString("base64")
-					}, event.bytes.byteLength);
-					else if (event.type === "exit") send({
-						type: "exit",
-						id,
-						exitCode: event.exitCode
-					});
-					else if (event.type === "closed") send({
-						type: "closed",
-						id,
-						exitCode: event.exitCode
-					});
-					else send({
-						type: "unconfirmed",
-						id,
-						message: event.message
-					});
+				else if (event.type === "closed") send({
+					type: "closed",
+					id,
+					exitCode: event.exitCode
 				});
-				for (;;) {
+				else send({
+					type: "unconfirmed",
+					id,
+					message: event.message
+				});
+			});
+			for (;;) {
+				if (closed || signal?.aborted) return;
+				if (overflow) throw new Error("原生终端输出积压超出上限，请重新打开终端观察");
+				while (queue.length) {
+					if (overflow) throw new Error("原生终端输出积压超出上限，请重新打开终端观察");
+					if (closed || signal?.aborted) return;
+					const { item, bytes } = queue.shift();
+					queuedBytes -= bytes;
+					yield item;
 					if (closed || signal?.aborted) return;
 					if (overflow) throw new Error("原生终端输出积压超出上限，请重新打开终端观察");
-					while (queue.length) {
-						if (overflow) throw new Error("原生终端输出积压超出上限，请重新打开终端观察");
-						if (closed || signal?.aborted) return;
-						const { item, bytes } = queue.shift();
-						queuedBytes -= bytes;
-						yield item;
-						if (closed || signal?.aborted) return;
-						if (overflow) throw new Error("原生终端输出积压超出上限，请重新打开终端观察");
-						if (terminal(item)) return;
-					}
-					if (overflow) throw new Error("原生终端输出积压超出上限，请重新打开终端观察");
-					if (terminalQueued) return;
-					if (closed || signal?.aborted) return;
-					await new Promise((resolve) => {
-						let settled = false;
-						const finish = () => {
-							if (!settled) {
-								settled = true;
-								resolve();
-							}
-						};
-						wake = () => {
-							wake = void 0;
-							finish();
-						};
-						onAbort = () => {
-							wake = void 0;
-							finish();
-						};
-						signal?.addEventListener("abort", onAbort, { once: true });
-						if (signal?.aborted) onAbort();
-					}).finally(() => {
-						if (signal && onAbort) signal.removeEventListener("abort", onAbort);
-						wake = void 0;
-						onAbort = void 0;
-					});
+					if (terminal(item)) return;
 				}
-			} finally {
-				closed = true;
-				detach?.();
-				wake?.();
-				if (signal && onAbort) signal.removeEventListener("abort", onAbort);
-				queue = [];
-				queuedBytes = 0;
+				if (overflow) throw new Error("原生终端输出积压超出上限，请重新打开终端观察");
+				if (terminalQueued) return;
+				if (closed || signal?.aborted) return;
+				await new Promise((resolve) => {
+					let settled = false;
+					const finish = () => {
+						if (!settled) {
+							settled = true;
+							resolve();
+						}
+					};
+					wake = () => {
+						wake = void 0;
+						finish();
+					};
+					onAbort = () => {
+						wake = void 0;
+						finish();
+					};
+					signal?.addEventListener("abort", onAbort, { once: true });
+					if (signal?.aborted) onAbort();
+				}).finally(() => {
+					if (signal && onAbort) signal.removeEventListener("abort", onAbort);
+					wake = void 0;
+					onAbort = void 0;
+				});
 			}
+		} finally {
+			closed = true;
+			detach?.();
+			wake?.();
+			if (signal && onAbort) signal.removeEventListener("abort", onAbort);
+			queue = [];
+			queuedBytes = 0;
 		}
-		async close(request) {
-			this.liveOwner(request);
-			const owner = this.owners.get(request.sessionId);
-			if (!owner || !this.terminals.getSession(request.id)) throw new Error("当前原生终端不存在");
-			const exitCode = await this.terminals.closeSession(request.id);
-			if (this.terminals.getSession(request.id)) throw new Error("宿主尚未确认终端回收");
-			if (this.owners.get(request.sessionId) === owner) this.owners.delete(request.sessionId);
-			this.connected.delete(request.id);
-			return { exitCode };
-		}
-	};
-})();
-//#endregion
-//#region host-js/session-lifecycle.js
+	}
+	@Remote("close") async close(request) {
+		this.liveOwner(request);
+		const owner = this.owners.get(request.sessionId);
+		if (!owner || !this.terminals.getSession(request.id)) throw new Error("当前原生终端不存在");
+		const exitCode = await this.terminals.closeSession(request.id);
+		if (this.terminals.getSession(request.id)) throw new Error("宿主尚未确认终端回收");
+		if (this.owners.get(request.sessionId) === owner) this.owners.delete(request.sessionId);
+		this.connected.delete(request.id);
+		return { exitCode };
+	}
+};
+
 const defaultProbe = (pid, signal) => process.kill(pid, signal);
 /** Only an explicit OS "no such process" answer means absent. Permission
 * denial means it still exists; any other error cannot prove either state. */
@@ -996,8 +860,80 @@ async function waitProcessesAbsent(pids, grace, probe = defaultProbe) {
 		await new Promise((r) => setTimeout(r, wait));
 	}
 }
-//#endregion
-//#region host-js/host-entry.js
+
+const NATIVE_TERMINAL_PRESETS = Object.freeze([
+	{
+		id: "native-cli-claude",
+		name: "Claude · 原生终端（实验）",
+		order: 60,
+		plugins: [],
+		description: "终端预览，不是 DSH Agent 后端：在会话主区显示本机 Claude CLI 的真实终端。不提供 DSH 工具、模型路由、共享历史或审批审计。"
+	},
+	{
+		id: "native-cli-codex",
+		name: "Codex · 原生终端（实验）",
+		order: 61,
+		plugins: [],
+		description: "终端预览，不是 DSH Agent 后端：在会话主区显示本机 Codex CLI 的真实终端。不提供 DSH 工具、模型路由、共享历史或审批审计。"
+	},
+	{
+		id: "native-cli-agy",
+		name: "Agy · 原生终端（实验）",
+		order: 62,
+		plugins: [],
+		description: "终端预览，不是 DSH Agent 后端：在会话主区显示本机 Agy CLI 的真实终端。不提供 DSH 工具、模型路由、共享历史或审批审计。"
+	}
+]);
+/**
+* Register the roster as one all-or-nothing operation. On a partial failure,
+* already accepted definitions are disposed in reverse order. Unloading the
+* returned disposer likewise withdraws all of this package's declarations.
+*/
+async function registerNativeTerminalPresets(registry) {
+	if (typeof registry?.register !== "function") throw new TypeError("官方 Agent 预设注册接口不可用");
+	const releases = [];
+	const releaseAll = async () => {
+		const failures = [];
+		for (const release of releases.reverse()) try {
+			await release();
+		} catch (error) {
+			failures.push(error);
+		}
+		releases.length = 0;
+		if (failures.length > 0) throw new AggregateError(failures, "原生终端预览预设未能全部注销");
+	};
+	try {
+		for (const definition of NATIVE_TERMINAL_PRESETS) {
+			const release = await registry.register({
+				id: definition.id,
+				name: definition.name,
+				description: definition.description,
+				order: definition.order,
+				plugins: []
+			});
+			if (typeof release !== "function") throw new TypeError(`官方预设 ${definition.id} 未返回注销句柄`);
+			releases.push(release);
+		}
+	} catch (error) {
+		try {
+			await releaseAll();
+		} catch (cleanupError) {
+			throw new AggregateError([error, cleanupError], "注册原生终端预览预设失败且清理未完成");
+		}
+		throw error;
+	}
+	let disposed = false;
+	return async () => {
+		if (disposed) return;
+		disposed = true;
+		await releaseAll();
+	};
+}
+/** Bind the roster to the plugin's cleanup effect, without importing the PTY service. */
+async function mountNativePresetRoster(ctx) {
+	await ctx.effect(() => registerNativeTerminalPresets(ctx.agentPresets), "native-cli: experimental official terminal preview presets");
+}
+
 /** Experimental bundle entry. Native terminals are opt-in and do not replace the Chat route. */
 /** The default confirmation checks every public numeric PID on the original
 * owned PTY handle. It does not claim ports or an arbitrary descendant tree. */
@@ -1032,8 +968,12 @@ function loadNativeAdapter() {
 		}
 	};
 }
-const inject = ["agents", "typert"];
-function apply(ctx, config = {}) {
+const inject = [
+	"agents",
+	"agentPresets",
+	"typert"
+];
+async function apply(ctx, config = {}) {
 	const { backend, releaseExited, ...limits } = config;
 	const graceMs = limits.graceMs ?? 1500;
 	ctx.plugin(NativeTerminalService, {
@@ -1044,6 +984,7 @@ function apply(ctx, config = {}) {
 			await waitNativeProcessesAbsent(pty, pid, graceMs);
 		})
 	});
+	await mountNativePresetRoster(ctx);
 }
-//#endregion
+
 export { apply, inject, loadNativeAdapter, waitNativeProcessesAbsent };
