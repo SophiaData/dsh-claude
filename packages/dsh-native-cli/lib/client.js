@@ -28702,10 +28702,12 @@ function createNativePresetDriver({ sessions, inventory, createNative, revealNat
 			view = createNative(sessionId);
 			actionView = view;
 			await view.refresh();
-			if (disposed || !stillCurrent(sessionId, preset) || preset !== null && !stillWanted(sessionId, preset)) {
-				again = !disposed;
+			if (disposed) return;
+			if (!stillCurrent(sessionId, preset)) {
+				again = true;
 				return;
 			}
+			if (preset !== null && !stillWanted(sessionId, preset)) return;
 			let state = view.getSnapshot();
 			const observed = typeof state?.preset === "string" ? state.preset : null;
 			const previous = attempts.get(sessionId);
