@@ -7,7 +7,6 @@ import { NativeMainWorkspace, NATIVE_MAIN_PANEL_ID } from '../src/main-workspace
 import { NATIVE_SESSION_CLI_OPTION_ID } from '../src/new-session-cli.js'
 import { apply as applyPanel } from '../src/panel-mount.js'
 import { mainWorkspaceCss } from '../src/main-workspace-style.js'
-import { NativeTerminalTab } from '../src/panel.js'
 
 const tick = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms))
 let host: HTMLDivElement | undefined
@@ -153,26 +152,6 @@ describe('main-canvas terminal', () => {
     expect(host.innerHTML).toBe('')
     expect(createNative).not.toHaveBeenCalled()
     await act(async () => root.unmount())
-  })
-
-  it('keeps the session-scoped alternate dock view-only; choosing a CLI belongs to New Session', async () => {
-    const view = idleView()
-    const createNative = vi.fn(() => view)
-    host = document.createElement('div')
-    document.body.appendChild(host)
-    const root = createRoot(host)
-    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-    await act(async () => {
-      root.render(React.createElement(NativeTerminalTab, { sessionId: 'session-a', createNative }))
-      await tick(25)
-    })
-    expect(createNative).toHaveBeenCalledWith('session-a')
-    expect(view.refresh).toHaveBeenCalledTimes(1)
-    expect(host.querySelector('[data-native-cli-close]')).not.toBeNull()
-    expect(host.querySelectorAll('[data-native-cli-preset]')).toHaveLength(0)
-    expect(view.launch).not.toHaveBeenCalled()
-    await act(async () => root.unmount())
-    expect(view.dispose).toHaveBeenCalledTimes(1)
   })
 
   it('keeps the main canvas bounded while its inner terminal output owns short-viewport scrolling', () => {

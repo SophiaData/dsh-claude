@@ -176,7 +176,7 @@ export function NativeTerminalTab({ sessionId, createNative, inventory, openRela
   }, [sessionId, createNative])
   const view = owned && owned.sessionId === sessionId && owned.createNative === createNative ? owned.lease : null
   return h('div', { 'data-native-cli-page': true, style: { padding: 12 } },
-    view && h(NativeCliDock, { sessionId, parentView: view, initialOpen: true, inventory, openRelatedSession, observeTerminal, controlTerminal, allowLaunch: false }))
+    view && h(NativeCliDock, { sessionId, parentView: view, initialOpen: true, inventory, openRelatedSession, observeTerminal, controlTerminal }))
 }
 
 let xtermStyleInstalled = false

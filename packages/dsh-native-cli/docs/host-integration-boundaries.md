@@ -8,11 +8,11 @@
 | --- | --- | --- |
 | `slots.register` 的 root-scoped `main` keyed slot、`ctx.layout.selectPanel` 与 `layout.panelInfo` | 全局面板占 `main`；`selectPanel(null)` 显示 Conversation，不改变当前 Session。`panelInfo` 是可订阅的当前面板快照。 | 注册 `native-cli` 主面板承载全宽终端，但**不注册** `sidebar.panellist`：左侧没有常驻“原生 CLI”入口。主槽不携带 sessionId；通过公开 `useSessions` 的 `mainView` 选中所属会话。内部 `session-cli-mode.js` 只在当前会话拥有 Host 终端时选中该主面板，当前会话没有终端且清单已确认时选回 Conversation；不抢占用户打开的其他全局面板。 |
 | `sessions.list` (`ctx.sessions`) | 公开的会话目录快照，含当前主机视图持有的 `retainedBy.mainView`。 | 只读识别当前主视图会话与清单会话；不创建会话、不把列表第一项当作当前会话，也不保存独立的会话选择。客户端清单额外声明依赖 `@deepseek-ai/dsh-api-session-controller` 并注入 `sessions`。 |
-| `slots.register` 的 `conversation.hero.options`（新会话空白页） | Hero 在真实空白会话时传入 `sessionId` 与 `useSessions`，这是官方新会话选项位置。 | 唯一创建入口：默认“不创建”，可选 Claude、Codex、Agy。只对用户明确选择的精确 `sessionId` 调 Host `launch`；成功时将该会话临时登记为待清单确认的归属并显示其主画布终端，不切到其他会话。若已有该会话终端则只打开，不重复启动；非空白会话不渲染。 |
-| `slots.register` 的 `sidebar.right.pane.tab` 与 `sidebarRightTabs.register` | 右侧栏标签按 Session 作用域提供租约；指南由右侧栏控制器管理。 | 保留会话作用域的兼容终端标签，可操作本会话已有终端，但不显示创建 preset；它不再是独立创建入口。注册本身不启动终端。 |
+| `slots.register` 的 `conversation.hero.options`（新会话空白页） | Hero 在真实空白会话时传入 `sessionId` 与 `useSessions`，这是官方新会话选项位置。 | 主创建入口：默认“不创建”，可选 Claude、Codex、Agy。只对用户明确选择的精确 `sessionId` 调 Host `launch`；成功时将该会话临时登记为待清单确认的归属并显示其主画布终端，不切到其他会话。若已有该会话终端则只打开，不重复启动；非空白会话不渲染。 |
+| `slots.register` 的 `sidebar.right.pane.tab` 与 `sidebarRightTabs.register` | 右侧栏标签按 Session 作用域提供租约；指南由右侧栏控制器管理。 | 保留按会话注册的旧右栏兼容面板及其本会话 preset 控制，作用域随官方 tab 的 sessionId；它不同于被移除的全局常驻入口，也不是主界面。注册本身不启动终端。 |
 | `uiWorkspace.openSession(target)`、`sidebarRight.mounted`、`sidebarRight.openTab(kind, options?)` | 官方导航与会话作用域右栏控制器；全局面板占主区时 mounted 可为空。 | 清单的“转到所属会话”只把原始 `row.sessionId` 交官方导航；等目标确在当前屏幕后再显式打开已注册标签。失败在清单内显示，不回滚导航，不自动启动/关闭/调整尺寸或输入。 |
 
-集成面仍是官方 Slot、按钮、主题 token、会话目录与布局控制器，没有独立 BrowserWindow、自建会话选择存储或修改宿主源码。root-scoped `main` 没有 sessionId prop，因此归属由公开会话 marker、Host 清单和布局的可观察快照共同裁决；它不是官方原生的“每会话主面板”。页脚与工具栏只操作当前会话自己的终端，主画布和右栏标签均不提供 CLI 创建按钮。
+集成面仍是官方 Slot、按钮、主题 token、会话目录与布局控制器，没有独立 BrowserWindow、自建会话选择存储或修改宿主源码。root-scoped `main` 没有 sessionId prop，因此归属由公开会话 marker、Host 清单和布局的可观察快照共同裁决；它不是官方原生的“每会话主面板”。主画布没有额外启动按钮，页脚与工具栏只操作当前会话自己的终端。
 
 ## Host 公开面与本包关系
 

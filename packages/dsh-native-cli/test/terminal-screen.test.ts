@@ -196,9 +196,18 @@ it('keeps a real lease subscribed through StrictMode and collapse during a pendi
   } },
     openTab: vi.fn().mockImplementationOnce(() => { throw new Error('target seat not ready') }) }
   const uiWorkspace = { openSession: vi.fn((target: string) => { mountedSession = target }) }
+  let activePanelId: string | null = null
+  const sessionList = { getSnapshot: () => ({
+    ids: ['session-real-lease'], byId: { 'session-real-lease': { retainedBy: { mainView: 1 } } },
+  }), subscribe: () => () => {} }
+  const layout = {
+    panelInfo: { getSnapshot: () => ({ activePanelId }), subscribe: () => () => {} },
+    selectPanel: vi.fn((panelId: string | null) => { activePanelId = panelId }),
+  }
   const ctx = {
     remote: { $mount: vi.fn(async () => vi.fn()) },
-    get: (key: string) => key === 'remote.nativeTerminals' ? service : key === 'uiWorkspace' ? uiWorkspace : key === 'sidebarRight' ? sidebarRight : undefined,
+    sessions: { list: sessionList },
+    get: (key: string) => key === 'remote.nativeTerminals' ? service : key === 'uiWorkspace' ? uiWorkspace : key === 'sidebarRight' ? sidebarRight : key === 'layout' ? layout : undefined,
     slots: {
       register: (_options: unknown, component: any) => component,
       inject: (name: string, factory: () => any) => {
