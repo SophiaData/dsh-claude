@@ -38,7 +38,7 @@ export default defineConfig({
   clean: false,
   minify: false,
   hash: false,
-  inputOptions: { attachDebugInfo: 'none' },
+  inputOptions: { experimental: { attachDebugInfo: 'none' } },
   // The DSH client export is ./lib/client.js even though this envelope is CJS.
   outExtensions: () => ({ js: '.js' }),
   checks: { legacyCjs: false },

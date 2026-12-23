@@ -3,7 +3,7 @@ import config, { NATIVE_CLIENT_MODULE_ID, wrapNativeClientModule } from '../tsdo
 
 describe('generated native client envelope', () => {
   it('disables module debug labels in the bundler instead of filtering generated code', () => {
-    expect(config).toMatchObject({ inputOptions: { attachDebugInfo: 'none' } })
+    expect(config).toMatchObject({ inputOptions: { experimental: { attachDebugInfo: 'none' } } })
   })
 
   it('wraps the bundle in the DSH module loader without altering comment-like template data', () => {
