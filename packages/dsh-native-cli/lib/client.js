@@ -14004,8 +14004,7 @@ function NativeTerminalTab({ sessionId, createNative, inventory, openRelatedSess
 		inventory,
 		openRelatedSession,
 		observeTerminal,
-		controlTerminal,
-		allowLaunch: false
+		controlTerminal
 	}));
 }
 let xtermStyleInstalled = false;
