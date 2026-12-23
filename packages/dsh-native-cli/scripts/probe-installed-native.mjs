@@ -44,7 +44,7 @@ const client = registration.factory(id => {
 })
 assert.deepEqual(Object.keys(client).sort(), ['apply', 'inject'])
 assert.equal(typeof client.apply, 'function')
-assert.deepEqual(client.inject, ['slots', 'remote', 'sidebarRightTabs'])
+assert.deepEqual(client.inject, ['slots', 'sessions', 'remote', 'sidebarRightTabs'])
 assert.deepEqual(requiredModules, ['react'])
 
 console.log(`INSTALLED_NATIVE_SMOKE_OK ${JSON.stringify({
