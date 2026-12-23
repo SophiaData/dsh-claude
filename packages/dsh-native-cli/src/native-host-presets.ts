@@ -33,13 +33,24 @@ export interface NativePresetRegistrar {
   register(definition: NativeTerminalPresetDefinition): Promise<() => Promise<void>>
 }
 
+/** Build registration choices from executables resolved by the Host, never from a guessed name. */
+export function availablePreviewPresetIds(executables: Readonly<Record<string, string | undefined>>): Set<string> {
+  return new Set(NATIVE_TERMINAL_PRESETS.filter(definition => {
+    const executable = executables[definition.id.slice('native-cli-'.length)]
+    return typeof executable === 'string' && executable.trim().length > 0
+  }).map(definition => definition.id))
+}
+
 /**
  * Register the roster as one all-or-nothing operation. On a partial failure,
  * already accepted definitions are disposed in reverse order. Unloading the
  * returned disposer likewise withdraws all of this package's declarations.
  */
-export async function registerNativeTerminalPresets(registry: NativePresetRegistrar): Promise<() => Promise<void>> {
+export async function registerNativeTerminalPresets(
+  registry: NativePresetRegistrar, availableIds: Iterable<string>,
+): Promise<() => Promise<void>> {
   if (typeof registry?.register !== 'function') throw new TypeError('官方 Agent 预设注册接口不可用')
+  const available = new Set(availableIds)
   const releases: Array<() => Promise<void>> = []
   const releaseAll = async () => {
     const failures: unknown[] = []
@@ -50,7 +61,7 @@ export async function registerNativeTerminalPresets(registry: NativePresetRegist
     if (failures.length > 0) throw new AggregateError(failures, '原生终端预览预设未能全部注销')
   }
   try {
-    for (const definition of NATIVE_TERMINAL_PRESETS) {
+    for (const definition of NATIVE_TERMINAL_PRESETS.filter(item => available.has(item.id))) {
       const release = await registry.register({
         id: definition.id, name: definition.name, description: definition.description,
         order: definition.order, plugins: [],
@@ -76,7 +87,7 @@ export interface NativePresetOwner {
 }
 
 /** Bind the roster to the plugin's cleanup effect, without importing the PTY service. */
-export async function mountNativePresetRoster(ctx: NativePresetOwner): Promise<void> {
-  await ctx.effect(() => registerNativeTerminalPresets(ctx.agentPresets),
+export async function mountNativePresetRoster(ctx: NativePresetOwner, availableIds: Iterable<string>): Promise<void> {
+  await ctx.effect(() => registerNativeTerminalPresets(ctx.agentPresets, availableIds),
     'native-cli: experimental official terminal preview presets')
 }
