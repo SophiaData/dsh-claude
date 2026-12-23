@@ -32,13 +32,14 @@ export function createNativePresetDriver({ sessions, inventory, createNative, re
     const sessionId = mainViewSessionId(snapshot)
     if (!sessionId) return null
     const row = snapshot?.byId?.[sessionId]
-    return { sessionId, preset: row?.blank === true ? nativePresetOfSession(snapshot, sessionId) : null }
+    return { sessionId, preset: nativePresetOfSession(snapshot, sessionId), canLaunch: row?.blank === true }
   }
-  const stillWanted = (sessionId, preset) => {
+  const stillCurrent = (sessionId, preset) => {
     if (disposed) return false
     const target = current()
     return target?.sessionId === sessionId && target.preset === preset
   }
+  const stillWanted = (sessionId, preset) => stillCurrent(sessionId, preset) && current()?.canLaunch === true
   const refreshInventory = async () => {
     try { await inventory.refresh() } catch { /* the action's own confirmed state is authoritative */ }
   }
@@ -66,7 +67,10 @@ export function createNativePresetDriver({ sessions, inventory, createNative, re
       view = createNative(sessionId)
       actionView = view
       await view.refresh()
-      if (disposed || !stillWanted(sessionId, preset)) { again = !disposed; return }
+      if (disposed || !stillCurrent(sessionId, preset) || (preset !== null && !stillWanted(sessionId, preset))) {
+        again = !disposed
+        return
+      }
       let state = view.getSnapshot()
       const observed = typeof state?.preset === 'string' ? state.preset : null
       const previous = attempts.get(sessionId)
@@ -77,7 +81,7 @@ export function createNativePresetDriver({ sessions, inventory, createNative, re
           // that same still-selected preset stays visible; it is never looped.
           const alreadyPresented = previous?.preset === preset && previous.status === 'launched'
           attempts.set(sessionId, { preset, status: 'launched' })
-          if (!alreadyPresented && stillWanted(sessionId, preset)) revealNative(sessionId)
+          if (!alreadyPresented && stillCurrent(sessionId, preset)) revealNative(sessionId)
           return
         }
         // Selecting a different preset (or a non-native one) explicitly ends
@@ -105,7 +109,7 @@ export function createNativePresetDriver({ sessions, inventory, createNative, re
       await view.launch(preset)
       state = view.getSnapshot()
       if (disposed) return // lease disposal has already requested Host cleanup of an in-flight launch
-      if (!stillWanted(sessionId, preset)) {
+      if (!stillCurrent(sessionId, preset)) {
         let cleanupError = null
         if (state?.preset !== null) {
           const closed = await closeAndConfirm(view)

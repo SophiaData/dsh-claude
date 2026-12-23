@@ -199,7 +199,9 @@ it('keeps a real lease subscribed through StrictMode and collapse during a pendi
   const ctx = {
     remote: { $mount: vi.fn(async () => vi.fn()) },
     sessions: { list: { getSnapshot: () => ({
-      ids: ['session-real-lease'], byId: { 'session-real-lease': { retainedBy: { mainView: 1 } } },
+      ids: ['session-real-lease'], byId: { 'session-real-lease': {
+        blank: false, retainedBy: { mainView: 1 }, projectionValues: { agentPreset: 'claude' },
+      } },
     }), subscribe: () => () => {} } },
     get: (key: string) => key === 'remote.nativeTerminals' ? service : key === 'layout' ? layout : undefined,
     slots: {
