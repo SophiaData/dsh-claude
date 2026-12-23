@@ -12,7 +12,6 @@ import { EXPECTED_PACKED_FILES, PACKAGE_NAME } from './native-pack-policy.mjs'
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '..')
 const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
-const windows = process.platform === 'win32'
 let work
 
 class SmokeError extends Error {}
@@ -21,28 +20,25 @@ function requireThat(condition, message) {
   if (!condition) throw new SmokeError(message)
 }
 
+function resolveNpmCli() {
+  const nodeDir = dirname(process.execPath)
+  const candidates = [
+    join(nodeDir, 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+    resolve(nodeDir, '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+  ]
+  const npmCli = candidates.find(path => existsSync(path))
+  requireThat(npmCli !== undefined, `could not find npm-cli.js for ${process.execPath}`)
+  return npmCli
+}
+
 function runNpm(args, cwd, workDir, timeout = 240_000) {
   const env = {
     ...process.env,
     npm_config_cache: join(workDir, 'npm-cache'),
     npm_config_update_notifier: 'false',
   }
-  let command
-  let commandArgs
-  if (windows) {
-    command = process.env.ComSpec ?? 'cmd.exe'
-    // Keep the npm subcommand unquoted: npm.cmd forwards quoted command names
-    // literally on cmd.exe. Only arguments containing shell metacharacters or
-    // whitespace need quotes (for example a temp path).
-    const quoteArg = arg => /[\s"&|<>^]/u.test(String(arg))
-      ? `"${String(arg).replace(/"/g, '\\"')}"`
-      : String(arg)
-    commandArgs = ['/d', '/s', '/c', ['npm', ...args.map(quoteArg)].join(' ')]
-  } else {
-    command = 'npm'
-    commandArgs = args
-  }
-  const result = spawnSync(command, commandArgs, {
+  // Run npm's JavaScript entry directly as argv, without a command shell.
+  const result = spawnSync(process.execPath, [resolveNpmCli(), ...args], {
     cwd,
     env,
     encoding: 'utf8',
@@ -113,6 +109,7 @@ try {
     .find(line => line.startsWith('INSTALLED_NATIVE_SMOKE_OK '))
   requireThat(evidence !== undefined, 'installed package probe did not print its evidence marker')
   console.log(`Verified installed native package: ${PACKAGE_NAME}@${manifest.version} (${actualFiles.length} tarball files, isolated consumer, npm install --ignore-scripts)`)
+  console.log(`Smoke workspace: ${work}`)
   console.log(evidence)
 } catch (error) {
   console.error(`Native installed-package smoke failed: ${error instanceof Error ? error.message : String(error)}`)

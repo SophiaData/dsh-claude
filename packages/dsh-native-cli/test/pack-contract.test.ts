@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   EXPECTED_EXPORTS,
   EXPECTED_PACKED_FILES,
+  exportsMatchContract,
   isAllowedPackedFile,
   normalizePackedPath,
   requiredPackedFiles,
@@ -23,5 +24,17 @@ describe('native package allowlist contract', () => {
     for (const path of ['lib/debug.map', 'lib/nested/client.js', 'lib/.client.js', 'lib/server.mjs', 'lib/index.mjs.bak']) {
       expect(isAllowedPackedFile(path, manifest)).toBe(false)
     }
+  })
+
+  it('requires the exact export key set and targets', () => {
+    expect(exportsMatchContract({ exports: { ...EXPECTED_EXPORTS } })).toBe(true)
+    for (const exports of [
+      { ...EXPECTED_EXPORTS, './rogue': './lib/rogue.js' },
+      { ...EXPECTED_EXPORTS, './client': './lib/other.js' },
+      { ...EXPECTED_EXPORTS, './package.json': './lib/index.mjs' },
+      { '.': './lib/index.mjs', './client': './lib/client.js' },
+      null,
+      [EXPECTED_EXPORTS],
+    ]) expect(exportsMatchContract({ exports })).toBe(false)
   })
 })

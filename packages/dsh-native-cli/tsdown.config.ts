@@ -6,16 +6,13 @@ const GENERATED_MARKER =
   '/* Generated from src/panel-mount.js by `pnpm run client:build`; do not edit by hand. */'
 
 /**
- * Wrap the browser entry in the DSH Client module-loader envelope and strip
- * Rolldown's module labels. Those labels contain checkout or pnpm store paths
- * that differ by runner and platform and are not runtime code.
+ * Wrap the browser entry in the DSH Client module-loader envelope. Path-bearing
+ * module labels are disabled in the bundler options below instead of being
+ * filtered from the generated JavaScript, where comment-like text can be data.
  */
 export function wrapNativeClientModule(code: string): string {
   const body = code
     .replace(/\r\n?/g, '\n')
-    .replace(/^\/\/#region .*\n?/gm, '')
-    .replace(/^\/\/#endregion\n?/gm, '')
-    .replace(/^\/\/ ?(?=\S*[\\/])\S+\.(?:[cm]?js|tsx?)\s*\n?/gm, '')
     .trimEnd()
   return [
     GENERATED_MARKER,
@@ -41,6 +38,7 @@ export default defineConfig({
   clean: false,
   minify: false,
   hash: false,
+  inputOptions: { attachDebugInfo: 'none' },
   // The DSH client export is ./lib/client.js even though this envelope is CJS.
   outExtensions: () => ({ js: '.js' }),
   checks: { legacyCjs: false },

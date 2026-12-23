@@ -9,6 +9,13 @@ export const EXPECTED_EXPORTS = Object.freeze({
 
 export const RUNTIME_BUNDLES = Object.freeze(['lib/index.mjs', 'lib/client.js'])
 
+export function exportsMatchContract(manifest) {
+  const exports = manifest.exports
+  return exports !== null && typeof exports === 'object' && !Array.isArray(exports)
+    && Object.keys(exports).length === Object.keys(EXPECTED_EXPORTS).length
+    && Object.entries(EXPECTED_EXPORTS).every(([key, value]) => exports[key] === value)
+}
+
 export const normalizePackedPath = value =>
   typeof value === 'string' ? value.replace(/^(?:\.\/)+/u, '') : value
 

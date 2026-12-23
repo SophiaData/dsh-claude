@@ -101,31 +101,48 @@ jobs:
           Push-Location $resolve
           try {
             $env:CI = 'true'
-            pnpm install --ignore-scripts --no-frozen-lockfile --config.manage-package-manager-versions=false --config.store-dir="$env:RUNNER_TEMP/native-prebuild-store" --reporter=append-only
+            pnpm install --prod --ignore-scripts --no-frozen-lockfile --config.manage-package-manager-versions=false --config.store-dir="$env:RUNNER_TEMP/native-prebuild-store" --reporter=append-only
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             if (!(Test-Path -LiteralPath 'node_modules/node-pty/package.json')) { Write-Error 'node-pty was not resolved by the isolated install'; exit 2 }
             Write-Host 'Resolved node-pty package; the adapter smoke check must verify actual binary availability'
           } finally { Pop-Location }
       - name: Verify native package tarball allowlist and bundle syntax
         run: pnpm run pack:verify
-      - name: Build generated native client from source
-        run: pnpm run client:build
-      - name: Check committed native client matches source
+      - name: Build generated native client into a fresh directory and compare raw bytes
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP ("native-client-drift-" + [guid]::NewGuid().ToString("N"))
+          New-Item -ItemType Directory -Path $out | Out-Null
+          Write-Host "Fresh generated-client directory: $out"
+          pnpm exec tsdown --config tsdown.config.ts --out-dir $out
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node ./scripts/verify-generated-client.mjs $out
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Reject modified, deleted or untracked native lib files
         shell: pwsh
         run: |
           $drift = @(git status --porcelain=v1 --untracked-files=all -- lib/)
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ($drift.Count -gt 0) {
             Write-Host ($drift -join "`n")
             git --no-pager diff --stat -- lib/
-            git --no-pager diff --no-ext-diff --unified=0 -- lib/client.js | Select-Object -First 80
-            Write-Error 'Generated native client differs from committed output. Run pnpm run client:build, review the diff, and commit lib/client.js.'
+            Write-Error 'The committed native lib tree changed or contains extra files during the fresh-directory build.'
             exit 1
           }
-          Write-Host 'Generated native client matches committed output.'
+          Write-Host 'No modified, deleted or untracked files in the native lib tree.'
       - name: Smoke-test the installed native package tarball (Windows only)
         if: runner.os == 'Windows'
         timeout-minutes: 5
-        run: pnpm run smoke:pack
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'native smoke temp'
+          if (Test-Path -LiteralPath $root) { Write-Error 'unexpected existing smoke temp root'; exit 1 }
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $env:TEMP = $root
+          $env:TMP = $root
+          Write-Host "Smoke temp root (with spaces): $root"
+          pnpm run smoke:pack
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Stage diagnostics for the native adapter (Windows Runner only)
         if: ${{ runner.os == 'Windows' && steps.native_install.outcome == 'success' && !cancelled() }}
         timeout-minutes: 2

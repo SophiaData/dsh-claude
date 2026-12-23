@@ -61,16 +61,24 @@ jobs:
           node-version: 22
       - name: Install locked native package dependencies
         run: pnpm install --dir packages/dsh-native-cli --frozen-lockfile --ignore-scripts
-      - name: Build and check committed native client
+      - name: Build into a fresh directory and compare raw bytes
+        working-directory: packages/dsh-native-cli
         shell: bash
         run: |
           set -euo pipefail
-          pnpm --dir packages/dsh-native-cli run client:build
-          changed="$(git status --porcelain=v1 --untracked-files=all -- packages/dsh-native-cli/lib/ || true)"
+          out="$(mktemp -d)"
+          echo "Fresh generated-client directory: $out"
+          pnpm exec tsdown --config tsdown.config.ts --out-dir "$out"
+          node ./scripts/verify-generated-client.mjs "$out"
+      - name: Reject modified, deleted or untracked native lib files
+        shell: bash
+        run: |
+          set -euo pipefail
+          changed="$(git status --porcelain=v1 --untracked-files=all -- packages/dsh-native-cli/lib/)"
           if [[ -n "$changed" ]]; then
-            echo "::error::Generated native client under packages/dsh-native-cli/lib/ differs from committed output. Run pnpm --dir packages/dsh-native-cli run client:build, review the diff, and commit lib/client.js."
+            echo "::error::The committed native lib tree changed or contains extra files during the fresh-directory build."
             printf '%s\n' "$changed"
             git diff --stat -- packages/dsh-native-cli/lib/
             exit 1
           fi
-          echo "Generated native client matches committed output."
+          echo "No modified, deleted or untracked files in the native lib tree."

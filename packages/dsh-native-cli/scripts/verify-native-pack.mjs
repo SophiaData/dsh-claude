@@ -13,6 +13,7 @@ import {
   EXPECTED_PACKED_FILES,
   PACKAGE_NAME,
   RUNTIME_BUNDLES,
+  exportsMatchContract,
   isAllowedPackedFile,
   requiredPackedFiles,
 } from './native-pack-policy.mjs'
@@ -46,9 +47,7 @@ if (!Array.isArray(manifest.files) || manifest.files.length === 0
   || manifest.files.some(entry => typeof entry !== 'string' || /[\\:*?"<>|]|^\/|\.\./.test(entry))) {
   fail('package.json files allowlist must contain only safe relative entries')
 }
-for (const [key, value] of Object.entries(EXPECTED_EXPORTS)) {
-  if (manifest.exports?.[key] !== value) fail(`exports[${JSON.stringify(key)}] must be ${value}`)
-}
+if (!exportsMatchContract(manifest)) fail(`exports must contain exactly ${JSON.stringify(EXPECTED_EXPORTS)}`)
 if (manifest.main !== './lib/index.mjs') fail(`main must be ./lib/index.mjs (got ${String(manifest.main)})`)
 
 const REQUIRED_FILES = requiredPackedFiles(manifest)
