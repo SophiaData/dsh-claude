@@ -82,6 +82,29 @@ describe('native CLI session visibility', () => {
     visibility.dispose()
   })
 
+  it('refreshes Host inventory on a real session switch and adopts that session’s terminal', async () => {
+    const sessions = observable(sessionList('session-a', ['session-a', 'session-b']))
+    const terminals = inventory([row('session-a')])
+    let reads = 0
+    terminals.refresh.mockImplementation(async () => {
+      reads++
+      terminals.set({
+        ...terminals.getSnapshot(), revision: 10 + reads,
+        rows: reads === 1 ? [row('session-a')] : [row('session-b')],
+        loaded: true, loading: false, error: null,
+      })
+      return true
+    })
+    const view = layout()
+    const visibility = createNativeCliVisibility({ sessions: { list: sessions }, inventory: terminals, layout: view })
+    await vi.waitFor(() => expect(view.panelInfo.getSnapshot().activePanelId).toBe(NATIVE_MAIN_PANEL_ID))
+    sessions.set(sessionList('session-b', ['session-a', 'session-b']))
+    await vi.waitFor(() => expect(view.panelInfo.getSnapshot().activePanelId).toBe(NATIVE_MAIN_PANEL_ID))
+    expect(terminals.refresh.mock.calls.length).toBeGreaterThanOrEqual(2)
+    expect(view.selectPanel.mock.calls.at(-1)).toEqual([NATIVE_MAIN_PANEL_ID])
+    visibility.dispose()
+  })
+
   it('waits for inventory before deciding that a mounted native panel has no owner', () => {
     const sessions = observable(sessionList('session-cli', ['session-cli']))
     const terminals = inventory([], { loaded: false })

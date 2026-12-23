@@ -29,6 +29,7 @@ export function createNativeCliVisibility({ sessions, inventory, layout }) {
   const pending = new Map()
   let disposed = false
   let reconciling = false
+  let lastSessionId = mainViewSessionId(sessions.list.getSnapshot())
 
   const settledInventory = () => {
     const snapshot = inventory.getSnapshot()
@@ -39,6 +40,8 @@ export function createNativeCliVisibility({ sessions, inventory, layout }) {
     if (disposed || reconciling) return
     const sessionId = mainViewSessionId(sessions.list.getSnapshot())
     if (!sessionId) return
+    const switched = sessionId !== lastSessionId
+    lastSessionId = sessionId
     const panel = layout.panelInfo.getSnapshot()?.activePanelId ?? null
     const snapshot = inventory.getSnapshot()
     const ownsCli = hasTerminal(snapshot, sessionId) || pending.has(sessionId)
@@ -47,12 +50,14 @@ export function createNativeCliVisibility({ sessions, inventory, layout }) {
       if (!settledInventory()) return
       reconciling = true
       try { layout.selectPanel(null) } catch (error) { console.error('原生 CLI 未能返回会话界面', error) } finally { reconciling = false }
-      return
-    }
-    if (panel === null && ownsCli) {
+    } else if (panel === null && ownsCli) {
       reconciling = true
       try { layout.selectPanel(NATIVE_MAIN_PANEL_ID) } catch (error) { console.error('原生 CLI 未能打开此会话的终端', error) } finally { reconciling = false }
     }
+    // A terminal may have been launched from another DSH view. Refresh the
+    // public Host inventory on a real session switch so stale rows cannot hide
+    // that session's own terminal or keep an unrelated one visible.
+    if (switched) refresh()
   }
 
   const onChange = () => {
