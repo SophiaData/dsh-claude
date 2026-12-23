@@ -67,10 +67,12 @@ export function createNativePresetDriver({ sessions, inventory, createNative, re
       view = createNative(sessionId)
       actionView = view
       await view.refresh()
-      if (disposed || !stillCurrent(sessionId, preset) || (preset !== null && !stillWanted(sessionId, preset))) {
-        again = !disposed
-        return
-      }
+      if (disposed) return
+      if (!stillCurrent(sessionId, preset)) { again = true; return }
+      // A native preset on an already non-blank Session may still own a live
+      // terminal for presentation, but this driver must not start another one
+      // and must not spin refreshing that stable state.
+      if (preset !== null && !stillWanted(sessionId, preset)) return
       let state = view.getSnapshot()
       const observed = typeof state?.preset === 'string' ? state.preset : null
       const previous = attempts.get(sessionId)
