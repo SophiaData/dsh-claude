@@ -1,17 +1,18 @@
-/** Client UI assembly for the existing sidebar. No new shell or terminal API. */
+/** Client UI assembly. The terminal is owned by its session; no new shell or terminal API. */
 import React from 'react'
 import { presets, nativePanelState } from './panel-core.js'
 import { NATIVE_PAGE_ID, NativeCliDock, NativeTerminalTab } from './panel.js'
-import { NATIVE_MAIN_PANEL_ID, NativeMainWorkspace, NativeMainWorkspaceIcon } from './main-workspace.js'
+import { NativeMainWorkspace } from './main-workspace.js'
 import { NATIVE_SESSION_CLI_OPTION_ID, NativeSessionCliOption, createNativeCliForSession } from './new-session-cli.js'
 import { nativeClientContribution, nativePanelTransport } from './client-remote.js'
 import { nativeInventoryState } from './inventory-core.js'
 import { nativeObserverState } from './observer-core.js'
 import { nativeInputControlState } from './input-control-core.js'
+import { createNativeCliVisibility } from './session-cli-mode.js'
 
 // Injected by the official Client Cordis composition. browser-entry.js only
 // defines the loopback transport for an authenticated disposable preview.
-export const inject = ['slots', 'remote', 'sidebarRightTabs']
+export const inject = ['slots', 'sessions', 'remote', 'sidebarRightTabs']
 
 export async function apply(ctx) {
   const pageId = NATIVE_PAGE_ID
@@ -153,15 +154,11 @@ export async function apply(ctx) {
     const inventory = nativeInventoryState({ list: request => transport.list(request) })
     disposers.push(ctx.effect(() => () => inventory.dispose(), 'native-cli: release inventory'))
     disposers.push(ctx.effect(() => () => cancelReveal(), 'native-cli: cancel pending terminal reveal'))
-    const showNativeWorkspace = () => {
-      const layout = ctx.get('layout')
-      if (!layout || typeof layout.selectPanel !== 'function') return false
-      return layout.selectPanel(NATIVE_MAIN_PANEL_ID) !== false
-    }
+    let visibility
+    const revealNativeSession = sessionId => visibility ? visibility.admit(sessionId) : false
     const launchFromNewSession = (sessionId, preset) => createNativeCliForSession({
       createNative,
-      refreshInventory: () => inventory.refresh(),
-      selectPanel: showNativeWorkspace,
+      revealNative: revealNativeSession,
     }, sessionId, preset)
     // The official blank New Session options row is the opt-in point. Normal
     // sessions and the first turn never trigger a CLI launch from here.
@@ -173,19 +170,21 @@ export async function apply(ctx) {
       useSessions: props.useSessions,
       inventory,
       launchNative: launchFromNewSession,
-      openNative: showNativeWorkspace,
+      openNative: () => revealNativeSession(props.sessionId),
     }))))
-    // The public global-panel API renders the terminal in the central column.
-    // The same id gives the sidebar its icon, label and selection target.
+    // The public main-panel API renders the terminal in the central column
+    // only after the New Session choice created this Session's terminal.
+    // Deliberately no sidebar.panellist: there is no persistent CLI entry.
     disposers.push(ctx.slots.inject('main', () => ctx.slots.register({
       name: 'main', key: NATIVE_MAIN_PANEL_ID,
     }, props => React.createElement(NativeMainWorkspace, {
       useSessions: props.useSessions,
       createNative,
+      inventory,
+      openRelatedSession,
+      observeTerminal,
+      controlTerminal,
     }))))
-    disposers.push(ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
-      name: 'sidebar.panellist', id: NATIVE_MAIN_PANEL_ID, order: 30, label: '原生 CLI',
-    }, NativeMainWorkspaceIcon)))
     disposers.push(ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
       name: 'sidebar.right.pane.tab', key: pageId,
       // A real session-scoped inject receives the rendered Session ID.
@@ -208,6 +207,10 @@ export async function apply(ctx) {
       id: pageId, kind, title: () => '原生 CLI',
       guide: [{ id: pageId, title: () => '原生 CLI 终端', description: () => 'Claude、Codex、Agy；每会话单独终端。' }],
     }))
+    const sessions = ctx.sessions ?? ctx.get?.('sessions')
+    const layout = ctx.get('layout')
+    visibility = createNativeCliVisibility({ sessions, inventory, layout })
+    disposers.push(ctx.effect(() => () => visibility.dispose(), 'native-cli: follow the owning session'))
     // The real right-dock guide already exposes registered guide entries.
     // A new page does not modify the composer or open for every session.
     // `sidebarRight.openTab(kind)` remains available to the guide's chooser.

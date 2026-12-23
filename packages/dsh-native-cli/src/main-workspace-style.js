@@ -55,7 +55,7 @@ export const mainWorkspaceCss = `
   letter-spacing: -1px;
 }
 .dsh-nm-eyebrow { color: var(--nm-accent); font-size: 9px; font-weight: 720; letter-spacing: .14em; line-height: 1.35; }
-.dsh-nm-title { margin: 1px 0 1px; color: var(--nm-text); font-size: 20px; line-height: 1.25; font-weight: 700; letter-spacing: -.025em; }
+.dsh-nm-title { margin: 1px 0 1px; max-width: min(54vw, 720px); overflow: hidden; color: var(--nm-text); font-size: 20px; line-height: 1.25; font-weight: 700; letter-spacing: -.025em; text-overflow: ellipsis; white-space: nowrap; }
 .dsh-nm-sub { margin: 0; color: var(--nm-muted); font-size: 11.5px; line-height: 1.45; }
 .dsh-nm-meta { display: flex; align-items: center; justify-content: flex-end; gap: 12px; min-width: 0; margin-left: auto; }
 .dsh-nm-badge {
@@ -72,24 +72,19 @@ export const mainWorkspaceCss = `
   white-space: nowrap;
 }
 .dsh-nm-badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--nm-success); box-shadow: 0 0 0 3px color-mix(in srgb, var(--nm-success) 13%, transparent); }
-.dsh-nm-session { display: inline-flex; align-items: center; gap: 8px; min-width: 0; color: var(--nm-muted); font-size: 10.5px; font-weight: 560; }
-.dsh-nm-session select {
-  height: 32px;
-  min-width: 150px;
-  max-width: 280px;
-  padding: 0 28px 0 10px;
-  border: 1px solid var(--nm-border);
-  border-radius: 9px;
-  outline: 0;
-  color: var(--nm-text);
-  background: var(--nm-layer);
-  font-size: 11.5px;
-  font-weight: 560;
-}
-.dsh-nm-session select:focus-visible { border-color: var(--nm-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--nm-accent) 12%, transparent); }
 .dsh-nm-stage { flex: 1 1 auto; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
 .dsh-nm [data-native-cli-panel] { flex: 1 1 auto; width: 100%; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: transparent; color: var(--nm-text); }
 .dsh-nm [data-native-cli-panel] > button:first-child { display: none; }
+.dsh-nm [data-native-cli-session-owned="true"] > div { grid-template-rows: 38px auto minmax(0, 1fr); }
+.dsh-nm [data-native-cli-session-owned="true"] > div > [data-native-cli-keymode],
+.dsh-nm [data-native-cli-session-owned="true"] > div > input[aria-label="发送到原生 CLI"],
+.dsh-nm [data-native-cli-session-owned="true"] > div > button[data-native-cli-close],
+.dsh-nm [data-native-cli-session-owned="true"] > div > [data-native-cli-size-controls] { grid-row: 1; }
+.dsh-nm [data-native-cli-session-owned="true"] > div > [data-native-cli-keyhint],
+.dsh-nm [data-native-cli-session-owned="true"] > div > [data-native-cli-modehint],
+.dsh-nm [data-native-cli-session-owned="true"] > div > [data-native-cli-resize-error],
+.dsh-nm [data-native-cli-session-owned="true"] > div > [role="alert"] { grid-row: 2; }
+.dsh-nm [data-native-cli-session-owned="true"] > div > [data-native-cli-surface] { grid-row: 3; }
 .dsh-nm [data-native-cli-panel] > div {
   flex: 1 1 auto;
   width: 100%;

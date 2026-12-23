@@ -20,6 +20,7 @@
       "inject": [
         "@deepseek-ai/dsh-client-ui-slots",
         "@deepseek-ai/dsh-api-remotes",
+        "@deepseek-ai/dsh-api-session-controller",
         "@deepseek-ai/dsh-client-ui-layout",
         "@deepseek-ai/dsh-client-ui-conversation",
         "@deepseek-ai/dsh-client-ui-workspace",
@@ -27,7 +28,7 @@
       ]
     }
   },
-  "description": "Experimental Windows native CLI workspace for DSH Web: optional Claude, Codex or Agy PTY at new-session creation; uses the main canvas, not a replacement Chat",
+  "description": "Experimental Windows native CLI for DSH Web: choose Claude, Codex or Agy when creating a session; its session owns the main-canvas terminal",
   "scripts": {
     "client:build": "tsdown --config tsdown.config.ts",
     "test": "vitest run",

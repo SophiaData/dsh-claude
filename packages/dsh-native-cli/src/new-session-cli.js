@@ -1,7 +1,6 @@
 /** Optional native CLI creation on the official blank New Session surface. */
 import React from 'react'
 import { presets } from './panel-core.js'
-import { NATIVE_MAIN_PANEL_ID } from './main-workspace.js'
 
 const h = React.createElement
 export const NATIVE_SESSION_CLI_OPTION_ID = 'native-cli-new-session'
@@ -91,12 +90,12 @@ export function installNewSessionCliStyle() {
 const messageOf = error => error instanceof Error ? error.message : String(error || '')
 
 /**
- * Create only for the explicitly selected blank Session, then reveal the
- * existing central workspace. A live terminal is reused by NativeCliDock and
+ * Create only for the explicitly selected blank Session, then show the
+ * terminal owned by that same Session. A live terminal is reused by NativeCliDock and
  * never launched a second time here. Releasing this short-lived client view
  * only detaches it; the Host owns process lifetime.
  */
-export async function createNativeCliForSession({ createNative, refreshInventory, selectPanel }, sessionId, preset) {
+export async function createNativeCliForSession({ createNative, revealNative }, sessionId, preset) {
   if (!sessionId || !presets.some(item => item.id === preset)) return { ok: false, error: '请选择一个原生 CLI' }
   let view
   try {
@@ -112,9 +111,9 @@ export async function createNativeCliForSession({ createNative, refreshInventory
     }
     if (state?.error) return { ok: false, error: state.error }
     if (!['running', 'starting', 'unknown'].includes(state?.phase)) return { ok: false, error: '原生 CLI 未能启动，请查看终端状态' }
-    try { void Promise.resolve(refreshInventory()).catch(() => {}) } catch { /* inventory is advisory; launch already has a Host fact */ }
-    if (typeof selectPanel !== 'function') return { ok: false, error: '当前客户端无法打开原生 CLI 主画布' }
-    if (selectPanel(NATIVE_MAIN_PANEL_ID) === false) return { ok: false, error: '当前客户端无法打开原生 CLI 主画布' }
+    if (typeof revealNative !== 'function' || revealNative(sessionId) === false) {
+      return { ok: false, error: '当前客户端无法打开此会话的原生 CLI 界面' }
+    }
     return { ok: true }
   } catch (error) {
     return { ok: false, error: messageOf(error) || '原生 CLI 启动请求失败' }

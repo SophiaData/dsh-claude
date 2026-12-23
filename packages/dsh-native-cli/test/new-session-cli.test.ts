@@ -202,23 +202,22 @@ describe('createNativeCliForSession', () => {
       dispose: vi.fn(),
     }
     const createNative = vi.fn(() => view)
-    const refreshInventory = vi.fn(async () => true)
-    const selectPanel = vi.fn(() => true)
-    return { state, view, createNative, refreshInventory, selectPanel }
+    const revealNative = vi.fn((_id: string) => true)
+    return { state, view, createNative, revealNative }
   }
 
-  it('refreshes, launches once, reveals the central workspace and releases only the client view', async () => {
+  it('refreshes, launches once, reveals only this session’s terminal and releases the client view', async () => {
     const f = fixture()
     const result = await createNativeCliForSession({
-      createNative: f.createNative, refreshInventory: f.refreshInventory, selectPanel: f.selectPanel,
+      createNative: f.createNative, revealNative: f.revealNative,
     }, 's-new', 'claude')
     expect(result).toEqual({ ok: true })
     expect(f.createNative).toHaveBeenCalledWith('s-new')
     expect(f.view.refresh).toHaveBeenCalledTimes(1)
     expect(f.view.launch).toHaveBeenCalledTimes(1)
     expect(f.view.launch).toHaveBeenCalledWith('claude')
-    expect(f.selectPanel).toHaveBeenCalledWith('native-cli')
-    expect(f.refreshInventory).toHaveBeenCalledTimes(1)
+    expect(f.revealNative).toHaveBeenCalledTimes(1)
+    expect(f.revealNative).toHaveBeenCalledWith('s-new')
     expect(f.view.dispose).toHaveBeenCalledTimes(1)
   })
 
@@ -226,11 +225,11 @@ describe('createNativeCliForSession', () => {
     const f = fixture('idle')
     f.view.refresh.mockImplementation(async () => { f.state.phase = 'running' })
     const result = await createNativeCliForSession({
-      createNative: f.createNative, refreshInventory: f.refreshInventory, selectPanel: f.selectPanel,
+      createNative: f.createNative, revealNative: f.revealNative,
     }, 's-new', 'codex')
     expect(result).toEqual({ ok: true })
     expect(f.view.launch).not.toHaveBeenCalled()
-    expect(f.selectPanel).toHaveBeenCalledWith('native-cli')
+    expect(f.revealNative).toHaveBeenCalledWith('s-new')
     expect(f.view.dispose).toHaveBeenCalledTimes(1)
   })
 
@@ -238,45 +237,44 @@ describe('createNativeCliForSession', () => {
     const f = fixture()
     f.view.launch.mockImplementation(async () => { f.state.phase = 'unknown' })
     const result = await createNativeCliForSession({
-      createNative: f.createNative, refreshInventory: f.refreshInventory, selectPanel: f.selectPanel,
+      createNative: f.createNative, revealNative: f.revealNative,
     }, 's-new', 'claude')
     expect(result).toEqual({ ok: true })
     expect(f.view.launch).toHaveBeenCalledTimes(1)
-    expect(f.selectPanel).toHaveBeenCalledWith('native-cli')
+    expect(f.revealNative).toHaveBeenCalledWith('s-new')
     expect(f.view.dispose).toHaveBeenCalledTimes(1)
   })
 
-  it('reports when the launched workspace cannot be selected and still releases its client view', async () => {
+  it('reports when this session’s native view cannot be revealed and still releases its client view', async () => {
     const f = fixture()
-    f.selectPanel.mockReturnValue(false)
+    f.revealNative.mockReturnValue(false)
     const result = await createNativeCliForSession({
-      createNative: f.createNative, refreshInventory: f.refreshInventory, selectPanel: f.selectPanel,
+      createNative: f.createNative, revealNative: f.revealNative,
     }, 's-new', 'claude')
-    expect(result).toEqual({ ok: false, error: '当前客户端无法打开原生 CLI 主画布' })
+    expect(result).toEqual({ ok: false, error: '当前客户端无法打开此会话的原生 CLI 界面' })
     expect(f.view.launch).toHaveBeenCalledTimes(1)
     expect(f.view.dispose).toHaveBeenCalledTimes(1)
   })
 
-  it('surfaces Host launch refusal without switching panels and releases its client view', async () => {
+  it('surfaces Host launch refusal without revealing a terminal view and releases its client view', async () => {
     const f = fixture()
     f.view.launch.mockImplementation(async () => { f.state.phase = 'failed'; f.state.error = 'Host 拒绝启动' })
     const result = await createNativeCliForSession({
-      createNative: f.createNative, refreshInventory: f.refreshInventory, selectPanel: f.selectPanel,
+      createNative: f.createNative, revealNative: f.revealNative,
     }, 's-new', 'agy')
     expect(result).toEqual({ ok: false, error: 'Host 拒绝启动' })
-    expect(f.selectPanel).not.toHaveBeenCalled()
-    expect(f.refreshInventory).not.toHaveBeenCalled()
+    expect(f.revealNative).not.toHaveBeenCalled()
     expect(f.view.dispose).toHaveBeenCalledTimes(1)
   })
 
   it('rejects an unknown preset before creating any client or Host operation', async () => {
     const f = fixture()
     const result = await createNativeCliForSession({
-      createNative: f.createNative, refreshInventory: f.refreshInventory, selectPanel: f.selectPanel,
+      createNative: f.createNative, revealNative: f.revealNative,
     }, 's-new', 'unknown')
     expect(result.ok).toBe(false)
     expect(f.createNative).not.toHaveBeenCalled()
-    expect(f.selectPanel).not.toHaveBeenCalled()
+    expect(f.revealNative).not.toHaveBeenCalled()
   })
 
   it('still lets the Host answer launch when the preceding read-only refresh failed', async () => {
@@ -284,12 +282,12 @@ describe('createNativeCliForSession', () => {
     f.view.refresh.mockImplementation(async () => { f.state.phase = 'failed'; f.state.error = 'list timeout' })
     f.view.launch.mockImplementation(async () => { f.state.phase = 'running'; f.state.error = null })
     const result = await createNativeCliForSession({
-      createNative: f.createNative, refreshInventory: f.refreshInventory, selectPanel: f.selectPanel,
+      createNative: f.createNative, revealNative: f.revealNative,
     }, 's-new', 'claude')
     expect(result).toEqual({ ok: true })
     expect(f.view.launch).toHaveBeenCalledTimes(1)
     expect(f.view.launch).toHaveBeenCalledWith('claude')
-    expect(f.selectPanel).toHaveBeenCalledWith('native-cli')
+    expect(f.revealNative).toHaveBeenCalledWith('s-new')
     expect(f.view.dispose).toHaveBeenCalledTimes(1)
   })
 
@@ -297,11 +295,11 @@ describe('createNativeCliForSession', () => {
     const f = fixture()
     f.view.launch.mockRejectedValueOnce(new Error('network unavailable'))
     const result = await createNativeCliForSession({
-      createNative: f.createNative, refreshInventory: f.refreshInventory, selectPanel: f.selectPanel,
+      createNative: f.createNative, revealNative: f.revealNative,
     }, 's-new', 'claude')
     expect(result).toEqual({ ok: false, error: 'network unavailable' })
     expect(f.view.launch).toHaveBeenCalledTimes(1)
-    expect(f.selectPanel).not.toHaveBeenCalled()
+    expect(f.revealNative).not.toHaveBeenCalled()
     expect(f.view.dispose).toHaveBeenCalledTimes(1)
   })
 })

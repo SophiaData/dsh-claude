@@ -18,7 +18,8 @@ function useTerminalView(view) {
 }
 
 /** Mounting the panel is opt-in; it never runs a CLI on conversation open. */
-export function NativeCliDock({ sessionId, createNative, parentView, initialOpen = false, inventory, openRelatedSession, observeTerminal, controlTerminal }) {
+export function NativeCliDock({ sessionId, createNative, parentView, initialOpen = false, inventory, openRelatedSession, observeTerminal, controlTerminal,
+  allowLaunch = true, showInventory = true, sessionOwned = false }) {
   const [open, setOpen] = React.useState(initialOpen)
   const [ownedView, setOwnedView] = React.useState(null)
   const [draft, setDraft] = React.useState('')
@@ -82,11 +83,11 @@ export function NativeCliDock({ sessionId, createNative, parentView, initialOpen
     // leave the visible terminal dimensions ahead of what the PTY was told.
     void view.resize(proposed.cols, proposed.rows).catch(() => {})
   }
-  return h('section', { 'data-native-cli-panel': true, 'aria-label': '原生 CLI 终端' },
+  return h('section', { 'data-native-cli-panel': true, 'data-native-cli-session-owned': sessionOwned ? 'true' : 'false', 'aria-label': '此会话的原生 CLI 终端' },
     h('button', { type: 'button', onClick: () => setOpen(value => !value) }, open ? '收起终端' : '原生 CLI 终端'),
     open && h('div', null,
       !sessionId && h('p', null, '打开一个项目会话后可使用终端。'),
-      presets.map(p => h('button', {
+      allowLaunch && presets.map(p => h('button', {
         key: p.id, type: 'button', 'data-native-cli-preset': p.id, disabled: !view || !sessionId,
         onClick: () => { void Promise.resolve(view?.launch(p.id)).then(() => inventory?.refresh(), () => inventory?.refresh()) },
       }, p.name)),
@@ -150,7 +151,7 @@ export function NativeCliDock({ sessionId, createNative, parentView, initialOpen
       state?.resizeError && h('small', { 'data-native-cli-resize-error': true, role: 'alert' }, `终端尺寸调整未确认：${state.resizeError}`),
       h(NativeOutput, { key: `${sessionId ?? ''}:${state?.renderEpoch ?? 'none'}:${viewKey(view)}`,
         state, outputRef, screenApiRef, view, identity: sessionId ?? '' }),
-      inventory && h(NativeInventory, { snapshot: inventoryState, sessionId, onRefresh: () => { void inventory.refresh() },
+      inventory && showInventory && h(NativeInventory, { snapshot: inventoryState, sessionId, onRefresh: () => { void inventory.refresh() },
         onOpenSession: openRelatedSession, observeTerminal, controlTerminal }),
     ),
   )
@@ -175,7 +176,7 @@ export function NativeTerminalTab({ sessionId, createNative, inventory, openRela
   }, [sessionId, createNative])
   const view = owned && owned.sessionId === sessionId && owned.createNative === createNative ? owned.lease : null
   return h('div', { 'data-native-cli-page': true, style: { padding: 12 } },
-    view && h(NativeCliDock, { sessionId, parentView: view, initialOpen: true, inventory, openRelatedSession, observeTerminal, controlTerminal }))
+    view && h(NativeCliDock, { sessionId, parentView: view, initialOpen: true, inventory, openRelatedSession, observeTerminal, controlTerminal, allowLaunch: false }))
 }
 
 let xtermStyleInstalled = false
