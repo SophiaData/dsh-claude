@@ -1,0 +1,81 @@
+{
+  "$id": "urn:sophiadata-ai:dsh-agent-runtime-proposal:v1:open-request",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "protocolVersion": {
+      "type": "number",
+      "const": 1
+    },
+    "kind": {
+      "type": "string",
+      "const": "session.open"
+    },
+    "openId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    },
+    "presetId": {
+      "type": "string",
+      "const": "proposal-runtime-claude-v1"
+    },
+    "sessionId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    },
+    "workingDirectory": {
+      "type": "string",
+      "pattern": "^[^\\u0000-\\u001f\\u007f]{1,32768}$"
+    },
+    "permissionPolicy": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "toolPolicy": {
+              "type": "string",
+              "const": "disabled"
+            }
+          },
+          "required": [
+            "toolPolicy"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "toolPolicy": {
+              "type": "string",
+              "const": "approval-required"
+            },
+            "allowedTools": {
+              "minItems": 1,
+              "maxItems": 64,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z][A-Za-z0-9_.:/-]{0,127}$"
+              }
+            }
+          },
+          "required": [
+            "toolPolicy",
+            "allowedTools"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  },
+  "required": [
+    "protocolVersion",
+    "kind",
+    "openId",
+    "presetId",
+    "sessionId",
+    "workingDirectory",
+    "permissionPolicy"
+  ],
+  "additionalProperties": false
+}

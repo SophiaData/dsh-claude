@@ -25,6 +25,30 @@ jobs:
           node-version: 22
       - run: node scripts/check-agent-governance.mjs
 
+  runtime-proposal:
+    name: Runtime proposal contract and memory fixture (Node 22)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 11.28.5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Typecheck the private non-installable proposal
+        run: pnpm exec tsc -p packages/dsh-agent-runtime-proposal/tsconfig.json --noEmit --pretty false
+      - name: Run protocol, boundary, schema and black-box conformance tests
+        run: pnpm exec vitest run --root packages/dsh-agent-runtime-proposal --reporter=verbose
+      - name: Regenerate schemas from the runtime contract
+        run: node --experimental-strip-types packages/dsh-agent-runtime-proposal/scripts/export-schemas.mjs "$RUNNER_TEMP/runtime-proposal-schemas"
+      - name: Verify committed JSON schemas match the generated documents
+        shell: bash
+        run: diff -ru packages/dsh-agent-runtime-proposal/protocol/v1 "$RUNNER_TEMP/runtime-proposal-schemas"
+
   native-cli:
     name: Native CLI check (${{ matrix.os }}, Node ${{ matrix.node }})
     strategy:
