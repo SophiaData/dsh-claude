@@ -1,6 +1,9 @@
 name: Rebuild native client (temporary)
 
 on:
+  push:
+    branches:
+      - feat/native-cli-client-build-and-smoke
   workflow_dispatch:
 
 permissions:
