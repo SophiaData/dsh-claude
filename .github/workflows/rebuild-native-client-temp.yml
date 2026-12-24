@@ -1,0 +1,33 @@
+name: Rebuild native client (temporary)
+
+on:
+  push:
+    branches:
+      - feat/native-cli-client-build-and-smoke
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rebuild-client:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 11.28.5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Install locked native package dependencies
+        run: pnpm install --dir packages/dsh-native-cli --frozen-lockfile --ignore-scripts --config.minimumReleaseAge=0 --reporter=append-only
+      - name: Regenerate the native client bundle in Actions
+        run: pnpm --dir packages/dsh-native-cli run client:build
+      - uses: actions/upload-artifact@v6
+        with:
+          name: native-client-rebuilt
+          path: packages/dsh-native-cli/lib/client.js
+          if-no-files-found: error
+          retention-days: 1
