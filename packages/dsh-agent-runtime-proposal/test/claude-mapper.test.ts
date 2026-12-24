@@ -54,6 +54,7 @@ describe('pure Claude mapper and policy gate', () => {
     const second = 'B'.repeat(20)
     const final = first + second
     const events: ClaudeEvent[] = []
+    events.push(...mapper.map(claudeStreamMessageStart('message-start')))
     events.push(...mapper.map(claudeTextDelta('partial-1', first)))
     expect(deltaText(events)).toBe('A'.repeat(8))
     expect(deltaText(events).length).toBeGreaterThan(0)
@@ -62,6 +63,7 @@ describe('pure Claude mapper and policy gate', () => {
     expect(mapper.map(claudeAssistantText('assistant-2', final))).toEqual([])
     expect(mapper.map(claudeTextDelta('subagent-partial', 'must not leak into main text', 'parent-tool'))).toEqual([])
     events.push(...mapper.map(claudeTextDelta('partial-2', second)))
+    events.push(...mapper.map(claudeStreamMessageStop('message-stop')))
     events.push(...mapper.map(claudeResultSuccess('result-1', final)))
     expect(deltaText(events)).toBe(final)
     const finished = events.filter(event => event.kind === 'turn-finished')
@@ -78,7 +80,11 @@ describe('pure Claude mapper and policy gate', () => {
     expect(onlyFinal.filter(event => event.kind === 'text-delta')).toHaveLength(1)
 
     const divergent = new ClaudeMessageMapper(1, 'turn-divergent')
-    const partial = divergent.map(claudeTextDelta('partial', 'A'.repeat(40)))
+    const partial: ClaudeEvent[] = [
+      ...divergent.map(claudeStreamMessageStart('divergent-start')),
+      ...divergent.map(claudeTextDelta('partial', 'A'.repeat(40))),
+      ...divergent.map(claudeStreamMessageStop('divergent-stop')),
+    ]
     const mismatch = divergent.map(claudeResultSuccess('result', 'B'.repeat(40)))
     expect(deltaText([...partial, ...mismatch])).toBe('A'.repeat(40))
     expect(mismatch.at(-1)).toMatchObject({ kind: 'turn-finished', outcome: 'outcome-unknown' })
@@ -89,7 +95,11 @@ describe('pure Claude mapper and policy gate', () => {
     const mapper = new ClaudeMessageMapper(1, 'turn-error')
     const fakeKey = 'sk-ant-NOTAREALKEY0123456789'
     const partial = 'partial safe output before failure '.repeat(3)
-    const before = mapper.map(claudeTextDelta('partial', partial))
+    const before: ClaudeEvent[] = [
+      ...mapper.map(claudeStreamMessageStart('error-start')),
+      ...mapper.map(claudeTextDelta('partial', partial)),
+      ...mapper.map(claudeStreamMessageStop('error-stop')),
+    ]
     const failed = mapper.map(claudeResultError('result-error', [`Bearer fakeBearerValue ${fakeKey}`]))
     expect(deltaText([...before, ...failed])).toBe(partial)
     expect(failed.at(-1)).toMatchObject({ kind: 'turn-finished', outcome: 'failed' })
@@ -113,9 +123,11 @@ describe('pure Claude mapper and policy gate', () => {
     const raw = 'x'.repeat(40) + 'Bearer fakeBearerToken123 ' + `and ${secret} plus ` + 'sk-ant-NOTAREALKEY0123456789'
     const chunks = ['x'.repeat(40) + 'Bear', 'er fakeBearerToken123 ', `and ${secret} plus sk-ant-`, 'NOTAREALKEY0123456789']
     const events: ClaudeEvent[] = []
+    events.push(...mapper.map(claudeStreamMessageStart('redact-start')))
     for (const [index, chunk] of chunks.entries()) {
       events.push(...mapper.map(claudeTextDelta(`partial-${index}`, chunk)))
     }
+    events.push(...mapper.map(claudeStreamMessageStop('redact-stop')))
     events.push(...mapper.map(claudeResultSuccess('result', raw)))
     expect(deltaText(events)).toBe(redactor.redact(raw))
     const serialized = JSON.stringify(events)
@@ -133,9 +145,6 @@ describe('pure Claude mapper and policy gate', () => {
     events.push(...mapper.map(claudeStreamMessageStart('msg1-start')))
     events.push(...mapper.map(claudeTextDelta('msg1-delta', pre)))
     events.push(...mapper.map(claudeStreamMessageStop('msg1-stop')))
-    // A tool-use-only message or a late delta after message_stop must not be
-    // appended to the closed answer segment before the next message_start.
-    expect(mapper.map(claudeTextDelta('out-of-order-after-stop', 'MUST NOT APPEAR'))).toEqual([])
     events.push(...mapper.map(claudeAssistantText('assistant-1', pre)))
     expect(deltaText(events)).toBe(pre)
 
@@ -166,5 +175,49 @@ describe('pure Claude mapper and policy gate', () => {
     const mismatch = divergent.map(claudeResultSuccess('bad-result', 'A different final answer.'))
     expect(deltaText([...partial, ...mismatch])).toBe(pre + answer)
     expect(mismatch.at(-1)).toMatchObject({ kind: 'turn-finished', outcome: 'outcome-unknown' })
+  })
+
+  it('only emits deltas inside message_start/stop and latches boundary violations as outcome-unknown', () => {
+    {
+      const mapper = new ClaudeMessageMapper(1, 'turn-orphan-before-start')
+      expect(mapper.map(claudeTextDelta('orphan-before', 'orphan before start MUST NOT APPEAR'))).toEqual([])
+      const events: ClaudeEvent[] = []
+      events.push(...mapper.map(claudeStreamMessageStart('proper-start')))
+      events.push(...mapper.map(claudeTextDelta('proper-delta', 'Valid final answer.')))
+      events.push(...mapper.map(claudeStreamMessageStop('proper-stop')))
+      events.push(...mapper.map(claudeResultSuccess('proper-result', 'Valid final answer.')))
+      expect(deltaText(events)).toBe('Valid final answer.')
+      expect(events.at(-1)).toEqual({
+        kind: 'turn-finished', generation: 1, turnId: 'turn-orphan-before-start', outcome: 'outcome-unknown',
+      })
+    }
+    {
+      const mapper = new ClaudeMessageMapper(1, 'turn-orphan-after-stop')
+      const pre = 'Bounded pre-tool prose. '
+      const answer = 'Bounded final answer.'
+      const events: ClaudeEvent[] = []
+      events.push(...mapper.map(claudeStreamMessageStart('first-start')))
+      events.push(...mapper.map(claudeTextDelta('first-delta', pre)))
+      events.push(...mapper.map(claudeStreamMessageStop('first-stop')))
+      expect(mapper.map(claudeTextDelta('orphan-after-stop', 'orphan after stop MUST NOT APPEAR'))).toEqual([])
+      events.push(...mapper.map(claudeStreamMessageStart('second-start')))
+      events.push(...mapper.map(claudeTextDelta('second-delta', answer)))
+      events.push(...mapper.map(claudeStreamMessageStop('second-stop')))
+      events.push(...mapper.map(claudeResultSuccess('second-result', answer)))
+      expect(deltaText(events)).toBe(pre + answer)
+      expect(JSON.stringify(events)).not.toContain('MUST NOT APPEAR')
+      expect(events.at(-1)).toMatchObject({ kind: 'turn-finished', outcome: 'outcome-unknown' })
+    }
+    {
+      // A result arriving while the message is still open means message_stop
+      // was missing: flush the bounded text but never report completion.
+      const mapper = new ClaudeMessageMapper(1, 'turn-missing-stop')
+      const events: ClaudeEvent[] = []
+      events.push(...mapper.map(claudeStreamMessageStart('open-start')))
+      events.push(...mapper.map(claudeTextDelta('open-delta', 'Unfinished message without stop.')))
+      events.push(...mapper.map(claudeResultSuccess('open-result', 'Unfinished message without stop.')))
+      expect(deltaText(events)).toBe('Unfinished message without stop.')
+      expect(events.at(-1)).toMatchObject({ kind: 'turn-finished', outcome: 'outcome-unknown' })
+    }
   })
 })

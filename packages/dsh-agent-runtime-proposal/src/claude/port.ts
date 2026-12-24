@@ -56,7 +56,11 @@ export type ClaudeTransportExit =
  * A future real implementation wraps one SDK query/process. `submit` resolves
  * only after delivery to the SDK input stream; rejection is ambiguous because
  * the prompt may already have been accepted. `exit` resolves only with
- * positive process-exit evidence or an explicit unknown result.
+ * positive process-exit evidence or an explicit unknown result. `exit` is the
+ * terminal fence: it must settle even when the async iterator stays open, and
+ * no frame is processed after it settles. `interrupt`, `terminate` and `close`
+ * are requests, not proof; their promises are awaited as best-effort signals
+ * only and may reject or hang without blocking exit settlement.
  */
 export interface ClaudeTransportSession extends AsyncIterable<ClaudeSdkMessage> {
   submit(prompt: string): Promise<void>

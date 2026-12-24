@@ -180,12 +180,14 @@ describe('internal Claude adapter slice with a fake transport only', () => {
     const first = 'A'.repeat(40)
     const second = 'B'.repeat(20)
     const final = first + second
+    session.push(claudeStreamMessageStart('stream-message-start'))
     session.push(claudeTextDelta('partial-1', first))
     session.push(claudeTextDelta('partial-1', first))
     session.push(claudeAssistantText('assistant-1', final))
     session.push(claudeAssistantText('assistant-2', final))
     session.push(claudeTextDelta('partial-subagent', 'subagent text must be ignored', 'parent-tool'))
     session.push(claudeTextDelta('partial-2', second))
+    session.push(claudeStreamMessageStop('stream-message-stop'))
     await eventually(() => deltaText(adapter.events).length > 0, 'streamed text delta')
     expect(ofKind(adapter.events, 'turn-finished')).toHaveLength(0)
     expect(ofKind(adapter.events, 'text-delta').length).toBeGreaterThan(0)
@@ -434,6 +436,7 @@ describe('internal Claude adapter slice with a fake transport only', () => {
       const { adapter, session } = await start()
       const command = submitCommand(adapter, 'Accepted work whose result will be lost.')
       const accepted = expectAccepted(await adapter.submit(command))
+      session.push(claudeStreamMessageStart('partial-before-loss-start'))
       session.push(claudeTextDelta('partial-before-loss', 'A'.repeat(40)))
       await eventually(() => ofKind(adapter.events, 'text-delta').length > 0)
       session.failStream(new Error('Bearer fakeTransportErrorMustNotLeak'))
@@ -630,7 +633,9 @@ describe('internal Claude adapter slice with a fake transport only', () => {
       secret.slice(10) + ' sk-ant-',
       'ADAPTERNOTREALKEY0123456789',
     ]
+    session.push(claudeStreamMessageStart('redaction-message-start'))
     for (const [index, chunk] of chunks.entries()) session.push(claudeTextDelta(`partial-${index}`, chunk))
+    session.push(claudeStreamMessageStop('redaction-message-stop'))
     session.push(claudeResultSuccess('result', raw))
     await eventually(() => ofKind(adapter.events, 'turn-finished').length === 1)
     expect(ofKind(adapter.events, 'turn-finished')[0]).toMatchObject({ outcome: 'completed' })
@@ -1020,6 +1025,192 @@ describe('internal Claude adapter slice with a fake transport only', () => {
     expect(deltaText(adapter.events)).toBe(pre + final)
     expect(ofKind(adapter.events, 'tool-started')).toHaveLength(1)
     expect(JSON.stringify(adapter.events)).not.toContain('fakeToolResultContentMustNotLeak')
+    expectCompleted(await adapter.release(releaseCommand(adapter)))
+  })
+
+  it('treats exit observation as terminal without waiting for the reader iterator to end', async() => {
+    {
+      const { adapter, session } = await start()
+      const submitted = expectAccepted(await adapter.submit(submitCommand(adapter, 'Unknown exit with iterator still open.')))
+      // Explicit unknown exit with neither endStream() nor failStream().
+      session.resolveExit('unknown')
+      expect(await adapter.waitForSettled()).toBe('cleanup-unknown')
+      await expect(adapter.waitForQuiescence()).rejects.toMatchObject({ code: 'quiescence-unknown' })
+      expect(adapter.phase).toBe('disconnected')
+      expect(ofKind(adapter.events, 'turn-finished')).toEqual([{
+        kind: 'turn-finished', generation: 1, turnId: submitted.turnId, outcome: 'outcome-unknown',
+      }])
+      expect(ofKind(adapter.events, 'quiescent')).toHaveLength(0)
+      const before = adapter.events
+      session.push(claudeTextDelta('late-after-unknown-exit', 'x'.repeat(40)))
+      session.push(claudeInit('fake-sdk-session-1', 'C:\\fixture\\after-unknown-exit'))
+      await ticks(8)
+      expect(adapter.events).toEqual(before)
+      expect(adapter.reportedWorkingDirectory).toBe(CWD)
+      expect(await adapter.waitForSettled()).toBe('cleanup-unknown')
+      await expect(adapter.waitForQuiescence()).rejects.toMatchObject({ code: 'quiescence-unknown' })
+      expect(await adapter.terminate()).toEqual({ status: 'cleanup-unknown' })
+    }
+    {
+      const { adapter, session } = await start()
+      // Confirmed exit also settles even if the iterator never closes.
+      session.resolveExit('exited')
+      await adapter.waitForQuiescence()
+      expect(adapter.phase).toBe('exited')
+      expect(ofKind(adapter.events, 'quiescent')).toHaveLength(1)
+      const before = adapter.events
+      session.push(claudeInit('fake-sdk-session-1', 'C:\\fixture\\after-confirmed-exit'))
+      await ticks(8)
+      expect(adapter.events).toEqual(before)
+      expect(adapter.reportedWorkingDirectory).toBe(CWD)
+      expect(await adapter.waitForSettled()).toBe('quiescent')
+    }
+  })
+
+  it('schedules cancellation grace before awaiting interrupt so a never-settling interrupt still escalates', async() => {
+    const { timers, scheduled } = manualTimers()
+    const { adapter, session } = await start({
+      onInterrupt: () => new Promise<void>(() => { /* never settles */ }),
+    }, { timers })
+    const submitted = expectAccepted(await adapter.submit(submitCommand(adapter, 'Interrupt promise never settles.')))
+    const commandId = cancelCommand(adapter)
+    expectAccepted(await adapter.cancel(commandId))
+    await eventually(() => session.interruptCalls === 1 && scheduled.length === 1, 'grace installed with interrupt')
+    await ticks()
+    expect(session.terminateCalls).toBe(0)
+    expect(ofKind(adapter.events, 'quiescent')).toHaveLength(0)
+    scheduled[0]!()
+    await adapter.waitForQuiescence()
+    expect(session.interruptCalls).toBe(1)
+    expect(session.terminateCalls).toBe(1)
+    expect(session.closeCalls).toBeGreaterThanOrEqual(1)
+    expect(ofKind(adapter.events, 'turn-finished')).toEqual([{
+      kind: 'turn-finished', generation: 1, turnId: submitted.turnId, outcome: 'cancelled',
+    }])
+    expect(ofKind(adapter.events, 'quiescent')).toHaveLength(1)
+  })
+
+  it('does not let hanging or rejecting teardown calls block exit settlement and shares one forced termination', async() => {
+    {
+      const { adapter, session } = await start({
+        onTerminate: () => new Promise<void>(() => { /* cleanup promise hangs forever */ }),
+        onClose: () => new Promise<void>(() => { /* cleanup promise hangs forever */ }),
+      })
+      const accepted = expectAccepted(await adapter.submit(submitCommand(adapter, 'Terminate while teardown promises hang.')))
+      const termination = adapter.terminate()
+      const terminationAgain = adapter.terminate()
+      await eventually(() => session.terminateCalls === 1 && session.closeCalls === 1, 'best-effort teardown requests')
+      // Confirmed exit arrives independently of the hanging cleanup promises.
+      session.resolveExit('exited')
+      expect(await termination).toEqual({ status: 'quiescent' })
+      expect(await terminationAgain).toEqual({ status: 'quiescent' })
+      await adapter.waitForQuiescence()
+      expect(session.terminateCalls).toBe(1)
+      expect(session.closeCalls).toBe(1)
+      expect(ofKind(adapter.events, 'turn-finished')).toEqual([{
+        kind: 'turn-finished', generation: 1, turnId: accepted.turnId, outcome: 'outcome-unknown',
+      }])
+      expect(ofKind(adapter.events, 'quiescent')).toHaveLength(1)
+    }
+    {
+      const { adapter, session } = await start({
+        onClose: () => new Promise<void>(() => { /* close hangs, exit arrives separately */ }),
+      })
+      const release = adapter.release(releaseCommand(adapter))
+      await eventually(() => session.closeCalls === 1, 'release close requested')
+      session.resolveExit('exited')
+      expectCompleted(await release)
+      expect(session.terminateCalls).toBe(0)
+      expect(ofKind(adapter.events, 'quiescent')).toHaveLength(1)
+    }
+    {
+      const { adapter, session } = await start({
+        onInterrupt: async () => { throw new Error('fake interrupt rejected') },
+        onTerminate: async () => { throw new Error('fake terminate rejected') },
+        onClose: async () => { throw new Error('fake close rejected') },
+      })
+      expectAccepted(await adapter.submit(submitCommand(adapter, 'All cleanup requests reject.')))
+      expectAccepted(await adapter.cancel(cancelCommand(adapter)))
+      await eventually(() => session.interruptCalls === 1 && session.terminateCalls === 1 && session.closeCalls === 1,
+        'rejected cleanup escalation')
+      expect(ofKind(adapter.events, 'turn-finished')).toHaveLength(0)
+      const waiting = adapter.waitForQuiescence()
+      const waitingResult = expect(waiting).rejects.toMatchObject({ code: 'quiescence-unknown' })
+      session.resolveExit('unknown')
+      expect(await adapter.waitForSettled()).toBe('cleanup-unknown')
+      await waitingResult
+      expect(ofKind(adapter.events, 'turn-finished')[0]).toMatchObject({ outcome: 'outcome-unknown' })
+      expect(ofKind(adapter.events, 'quiescent')).toHaveLength(0)
+      expect(session.terminateCalls).toBe(1)
+      expect(session.closeCalls).toBe(1)
+    }
+    {
+      const { timers, scheduled } = manualTimers()
+      let finishTerminate: (() => void) | null = null
+      const { adapter, session } = await start({
+        onInterrupt: () => new Promise<void>(() => { /* never settles */ }),
+        onTerminate: async session => {
+          await new Promise<void>(resolve => { finishTerminate = resolve })
+          session.finish('exited')
+        },
+        onClose: async () => { /* close returns without proving exit */ },
+      }, { timers })
+      const accepted = expectAccepted(await adapter.submit(
+        submitCommand(adapter, 'Escalation and explicit termination share one request.')))
+      const cancel = cancelCommand(adapter)
+      expectAccepted(await adapter.cancel(cancel))
+      await eventually(() => scheduled.length === 1 && session.interruptCalls === 1, 'interrupt pending with grace')
+      scheduled[0]!()
+      const termination = adapter.terminate()
+      const terminationAgain = adapter.terminate()
+      await eventually(() => session.terminateCalls === 1 && finishTerminate !== null, 'single escalated termination')
+      expect(session.closeCalls).toBe(1)
+      finishTerminate!()
+      expect(await termination).toEqual({ status: 'quiescent' })
+      expect(await terminationAgain).toEqual({ status: 'quiescent' })
+      expect(session.interruptCalls).toBe(1)
+      expect(session.terminateCalls).toBe(1)
+      expect(session.closeCalls).toBe(1)
+      expect(ofKind(adapter.events, 'turn-finished')).toEqual([{
+        kind: 'turn-finished', generation: 1, turnId: accepted.turnId, outcome: 'cancelled',
+      }])
+      expect(ofKind(adapter.events, 'quiescent')).toHaveLength(1)
+    }
+  })
+
+  it('propagates an unexpected work failure to concurrent same-ID callers without sending a prompt', async() => {
+    let failTurnId = true
+    let attempts = 0
+    const { adapter, session } = await start({}, {
+      idFactory: prefix => {
+        if (prefix === 'turn') {
+          attempts += 1
+          if (failTurnId) throw new Error('fake id factory failure')
+          return `turn-recovered-${attempts}`
+        }
+        return `${prefix}-fixture`
+      },
+    })
+    const command = submitCommand(adapter, 'No prompt may be sent if the turn id cannot be allocated.')
+    const first = adapter.submit(command)
+    const second = adapter.submit(command)
+    const firstRejected = expect(first).rejects.toThrow('fake id factory failure')
+    const secondRejected = expect(second).rejects.toThrow('fake id factory failure')
+    await firstRejected
+    await secondRejected
+    expect(attempts).toBe(1)
+    expect(session.prompts).toHaveLength(0)
+    expect(ofKind(adapter.events, 'turn-started')).toHaveLength(0)
+
+    failTurnId = false
+    const accepted = expectAccepted(await adapter.submit(command))
+    expect(session.prompts).toEqual([command.prompt])
+    expect(ofKind(adapter.events, 'turn-started')).toHaveLength(1)
+    session.push(claudeResultSuccess('result-after-id-recovery', 'Recovered with one send.'))
+    await eventually(() => ofKind(adapter.events, 'turn-finished').length === 1)
+    expect(ofKind(adapter.events, 'turn-finished')[0]).toMatchObject({
+      outcome: 'completed', turnId: accepted.turnId,
+    })
     expectCompleted(await adapter.release(releaseCommand(adapter)))
   })
 })

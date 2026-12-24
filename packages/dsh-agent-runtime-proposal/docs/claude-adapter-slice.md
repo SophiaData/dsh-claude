@@ -87,8 +87,11 @@ slice does not alter them.
   only the last text-bearing assistant message is reconciled with
   `result.result`. Pre-tool prose in an earlier message therefore does not
   cause a false `outcome-unknown` for a normal tool-use turn. A delta after
-  `message_stop` without a new `message_start` is ignored; a delta before any
-  `message_start` opens an implicit fixture segment.
+  `message_stop` without a new `message_start`, a delta before the first
+  `message_start`, an overlapping start, or a result while a message is still
+  open is ignored where applicable and latches a boundary violation. A success
+  result after any boundary violation finishes `outcome-unknown`; there is no
+  implicit fixture segment that could become the final answer.
 - Duplicate partial UUIDs, subagent frames (`parent_tool_use_id != null`) and
   duplicate complete assistant text are ignored. A successful final result is
   emitted once if no streamed text existed, and never appended again when it
@@ -109,18 +112,22 @@ slice does not alter them.
   closed for new callbacks/decisions and asks the transport to interrupt once.
   It does **not** synthesize a completed running tool: without an actual SDK
   tool result, process exit closes it as `outcome-unknown`.
-- If `interrupt()` rejects, or the injected grace timer (default 5000 ms)
-  expires before confirmed exit, the adapter escalates to `session.terminate()`
-  and closes the transport. A successful interrupt receipt still never emits
-  `quiescent`. The timer is injectable so tests use deterministic callbacks;
-  a callback after terminal finalization is inert. If revocation happened
-  mid-cancel, no further interrupt control write is sent to the stale
+- The bounded grace timer (default 5000 ms) is installed when interrupt is
+  issued, before awaiting its promise. If `interrupt()` rejects, never settles,
+  or the grace expires before confirmed exit, the adapter escalates to forced
+  termination and closes the transport. A successful interrupt receipt still
+  never emits `quiescent`. The timer is injectable so tests use deterministic
+  callbacks; a callback after terminal finalization is inert. If revocation
+  happened mid-cancel, no further interrupt control write is sent to the stale
   conversation, but termination of the adapter's own process remains allowed
   as cleanup.
-- Quiescence is emitted only after the transport iterator ended **and** the
-  injected transport's `exit` observation reported confirmed process exit,
-  with no remaining active turn or pending tool. A transport exception text,
-  an interrupt response or `Query.close()` alone is never treated as proof.
+- The injected transport's `exit` observation is the terminal fence. It need
+  not wait for the async iterator to end: once exit settles, finalization
+  settles the active turn/tools, and all later SDK frames (including a late
+  init or queued stream frames) are ignored even if the iterator stays open.
+  Quiescence is emitted only when `exit` reported confirmed process exit and
+  no active turn/tool remains. A transport exception text, an interrupt
+  response, `terminate()` or `Query.close()` resolution alone is never proof.
 - Confirmed exit with no result emits `turn-finished` (`cancelled` only for an
   explicit cancellation, otherwise `outcome-unknown`) before `quiescent`.
   Unknown exit evidence never emits `quiescent`.
@@ -143,15 +150,21 @@ slice does not alter them.
   receipt. Release after cleanup began is `cleanup-pending`; submit during
   release is `release-pending`.
 - `release` is refused while a turn/tool/submit is active or unresolved.
-  Otherwise it requests close and returns `completed` only if quiescence is
-  confirmed; close failure or unknown exit yields
-  `outcome-unknown / completion-unknown`.
+  Otherwise it requests close best-effort and waits for the authoritative exit
+  observation, not for the close promise to resolve. It returns `completed`
+  only if quiescence is confirmed; unknown exit yields
+  `outcome-unknown / completion-unknown`. A hanging or rejecting close promise
+  cannot block finalization once exit is observed.
 - `terminate()` is a separate idempotent cleanup API, not a command receipt.
-  It always attempts forced termination and close even when `release` is
-  refused due to an unresolved outcome or write authority was revoked. It
-  waits for the exit observation and returns `{ status: 'quiescent' }` only
-  for confirmed evidence, else `{ status: 'cleanup-unknown' }`. It never
-  clears the stored unresolved outcome or re-enables writes.
+  It and cancel escalation share one single-flight request for forced
+  termination and one for close, even when `release` is refused due to an
+  unresolved outcome or write authority was revoked. Calls are launched
+  best-effort without awaiting the cleanup promises; rejection or a promise
+  that never settles cannot block settlement of a confirmed/unknown exit.
+  `terminate()` waits only for the exit observation and returns
+  `{ status: 'quiescent' }` only for confirmed evidence, else
+  `{ status: 'cleanup-unknown' }`. It never clears the stored unresolved
+  outcome or re-enables writes.
 
 ### Redaction limits
 
@@ -167,15 +180,18 @@ credentials are never used in fixtures or stored in receipts.
 ## Evidence boundary
 
 Tests use `FakeClaudeTransport`, a `FixtureWriteAuthority` and a manual cancel
-timer only. They model duplicate/out-of-order frames, multi-segment text across
-a tool call, allow/deny/expiry, cancellation at both phases, late callbacks and
-decisions after cancel and after revocation, interrupt rejection and grace
-expiry, forced-termination failure with unknown exit, pending waiters,
-in-flight submit versus release/cleanup/revocation, unresolved cleanup,
-duplicate/revoked generations, per-turn cwd changes, exact/mismatched restore,
-malformed init and split-delta redaction. Passing proves the prototype's state
-machine and type-level compatibility with the locked declarations, not real
-SDK behavior.
+timer only. They model duplicate/out-of-order frames, strict message boundaries
+with orphan deltas and missing stops, multi-segment text across a tool call,
+allow/deny/expiry, cancellation at both phases, late callbacks and decisions
+after cancel and after revocation, interrupt rejection/hanging and grace
+expiry, hanging or rejecting terminate/close promises, single-flight escalation
+concurrent with public `terminate()`, exit observation with an iterator that
+never closes (confirmed and unknown), forced-termination failure with unknown
+exit, pending waiters, in-flight submit versus release/cleanup/revocation,
+unresolved cleanup, duplicate/revoked generations, per-turn cwd changes,
+exact/mismatched restore, malformed init, unexpected work failure and
+split-delta redaction. Passing proves the prototype's state machine and
+type-level compatibility with the locked declarations, not real SDK behavior.
 
 Still unverified and outside this slice:
 

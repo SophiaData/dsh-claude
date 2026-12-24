@@ -193,6 +193,7 @@ export class ClaudeSessionAdapter {
   #submitting = false
   #releasing = false
   #terminating = false
+  #forcedTerminationRequested = false
   #terminatePromise: Promise<ClaudeCleanupResult> | null = null
   #buffered: SDKMessage[] = []
   #unresolvedCommandId: string | null = null
@@ -297,13 +298,31 @@ export class ClaudeSessionAdapter {
       state.graceCancel = null
       state.escalated = true
     }
-    const session = this.#session
-    if (session) {
-      try { await session.terminate() } catch { /* exit observation still decides */ }
-      try { await this.#closeSession() } catch { /* exit observation still decides */ }
-    }
+    if (this.#session) this.#beginForcedCleanup()
     await this.#finalizedPromise
     return { status: this.#quiescent ? 'quiescent' : 'cleanup-unknown' }
+  }
+
+  /**
+   * Single-flight best-effort teardown shared by cancel escalation and the
+   * public terminate(). terminate() and close() are requests, not proof of
+   * exit; neither promise may block lifecycle settlement or be issued twice.
+   */
+  #beginForcedCleanup(): void {
+    this.#requestTerminateOnce()
+    this.#requestCloseOnce()
+  }
+
+  #requestTerminateOnce(): void {
+    if (this.#forcedTerminationRequested) return
+    this.#forcedTerminationRequested = true
+    const session = this.#session
+    if (!session) return
+    void Promise.resolve().then(() => session.terminate()).then(() => undefined, () => undefined)
+  }
+
+  #requestCloseOnce(): void {
+    void this.#closeSession().catch(() => undefined)
   }
 
   async submit(command: Extract<ClaudeCommand, { kind: 'command.submit' }>): Promise<ClaudeCommandReceipt> {
@@ -365,7 +384,8 @@ export class ClaudeSessionAdapter {
     } catch (error) {
       // An invalid init or early exit rejects the ready promise. Stop the
       // provider before returning the error; never emit session-ready.
-      try { await this.#closeSession() } catch { /* cleanup error cannot revoke the rejection */ }
+      // A hanging/rejecting close promise cannot block confirmed exit.
+      this.#requestCloseOnce()
       await this.#finalizedPromise
       this.#phase = 'failed'
       if (error instanceof ClaudeAdapterError) throw error
@@ -398,6 +418,9 @@ export class ClaudeSessionAdapter {
   async #runReader(session: ClaudeTransportSession): Promise<void> {
     try {
       for await (const message of session) {
+        // Exit observation is a terminal fence; frames arriving afterwards
+        // are never processed, even if the iterator remains open.
+        if (this.#exitInfo !== null || this.#finalized) return
         if (this.#submitting) {
           // Do not publish a turn/event until delivery of its submit is known.
           // If send rejects, these buffered SDK frames are discarded.
@@ -437,7 +460,9 @@ export class ClaudeSessionAdapter {
   }
 
   #maybeFinalize(): void {
-    if (this.#finalized || !this.#readerEnded || this.#exitInfo === null) return
+    // The exit observation is authoritative and terminal. Do not wait for a
+    // reader that may stay open forever after an unknown/confirmed exit.
+    if (this.#finalized || this.#exitInfo === null) return
     this.#finalized = true
     this.#stopCancelEscalation()
     const confirmedExit = this.#exitInfo.kind === 'exited'
@@ -482,6 +507,7 @@ export class ClaudeSessionAdapter {
   }
 
   #handleSdkMessage(message: SDKMessage): void {
+    if (this.#finalized || this.#exitInfo !== null) return
     if (message.type === 'system' && message.subtype === 'init') {
       this.#handleInit(message)
       return
@@ -751,12 +777,12 @@ export class ClaudeSessionAdapter {
         ? structuredClone(await inFlight.promise)
         : structuredClone(this.#rejected(command, 'command-id-reused'))
     }
-    let resolveReceipt!: (receipt: ClaudeCommandReceipt) => void
-    const promise = new Promise<ClaudeCommandReceipt>(resolve => { resolveReceipt = resolve })
+    // Store the actual work promise so concurrent same-ID callers observe the
+    // same receipt or the same unexpected failure (never a dangling waiter).
+    const promise = (async () => await work(fingerprint))()
     this.#inFlight.set(command.commandId, { fingerprint, promise })
     try {
-      const receipt = await work(fingerprint)
-      resolveReceipt(structuredClone(receipt))
+      const receipt = await promise
       return structuredClone(receipt)
     } finally {
       this.#inFlight.delete(command.commandId)
@@ -796,6 +822,10 @@ export class ClaudeSessionAdapter {
       return this.#storeReceipt(command, fingerprint, this.#rejected(command, 'turn-active'))
     }
     const session = this.#session
+    // Allocate the turn id before any transport side effect: if an injected
+    // factory throws, no prompt was delivered and concurrent same-ID callers
+    // can reject together without leaving an unrecorded send behind.
+    const turnId = this.#newId('turn')
     this.#submitting = true
     try {
       await session.submit(command.prompt)
@@ -821,7 +851,6 @@ export class ClaudeSessionAdapter {
         status: 'outcome-unknown', reason: 'completion-unknown',
       })
     }
-    const turnId = this.#newId('turn')
     const turn: ActiveTurn = {
       turnId, submitCommandId: command.commandId,
       mapper: new ClaudeMessageMapper(this.generation, turnId, this.#redactor),
@@ -910,27 +939,23 @@ export class ClaudeSessionAdapter {
 
   async #interruptForCancel(state: CancelEscalation, session: ClaudeTransportSession): Promise<void> {
     if (!this.#cancelStateActive(state) || state.interrupted) return
+    state.interrupted = true
+    // Install the bounded grace before awaiting interrupt: a promise that
+    // never resolves must still escalate to forced termination.
+    state.graceCancel = this.#timers.schedule(this.#cancelGraceMs, () => {
+      if (this.#cancelStateActive(state)) this.#escalateCancel(state)
+    })
     if (!this.#hasAuthority()) {
       // Revoked mid-cancel: do not issue further control writes to the old
       // conversation, but still terminate this adapter's owned process.
       this.#escalateCancel(state)
       return
     }
-    state.interrupted = true
-    let interrupted = true
     try {
       await session.interrupt()
     } catch {
-      interrupted = false
-    }
-    if (!this.#cancelStateActive(state)) return
-    if (!interrupted) {
-      this.#escalateCancel(state)
-      return
-    }
-    state.graceCancel = this.#timers.schedule(this.#cancelGraceMs, () => {
       if (this.#cancelStateActive(state)) this.#escalateCancel(state)
-    })
+    }
   }
 
   #cancelStateActive(state: CancelEscalation): boolean {
@@ -946,11 +971,8 @@ export class ClaudeSessionAdapter {
     if (!session) return
     // Force termination is resource cleanup of our own transport. It is valid
     // even if authority was revoked after cancellation; it grants no write
-    // authority and resolves only after the shared exit observation settles.
-    void (async () => {
-      try { await session.terminate() } catch { /* exit observation still decides */ }
-      try { await this.#closeSession() } catch { /* exit observation still decides */ }
-    })()
+    // authority. It shares one single-flight teardown with public terminate().
+    this.#beginForcedCleanup()
   }
 
   async #releaseNew(
@@ -973,16 +995,9 @@ export class ClaudeSessionAdapter {
     const session = this.#session
     if (!session) return this.#storeReceipt(command, fingerprint, this.#rejected(command, 'not-connected'))
     this.#releasing = true
-    try {
-      await this.#closeSession()
-    } catch {
-      this.#releasing = false
-      this.#unresolvedCommandId = command.commandId
-      return this.#storeReceipt(command, fingerprint, {
-        commandId: command.commandId, generation: command.generation,
-        status: 'outcome-unknown', reason: 'completion-unknown',
-      })
-    }
+    // Closing is a best-effort request. A hanging/rejecting close promise must
+    // not block settlement of the authoritative exit observation.
+    this.#requestCloseOnce()
     await this.#finalizedPromise
     this.#releasing = false
     if (this.#quiescent) {

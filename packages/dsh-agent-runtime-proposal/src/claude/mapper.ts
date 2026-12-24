@@ -96,8 +96,9 @@ interface ClaudeTextSegment {
 
 /**
  * One turn's pure message mapper. Each assistant `message_start`/`message_stop`
- * bounds its own text segment; a text delta before any message_start still
- * opens an implicit segment for minimal/partially streamed fixtures. Streamed
+ * strictly bounds its own text segment: text deltas before the first start,
+ * after a stop, or between unclosed starts are ignored and latch a boundary
+ * violation, so a success result can only finish as outcome-unknown. Streamed
  * text is emitted across all top-level assistant messages once. Only the last
  * text-bearing assistant message is reconciled with `result.result`, because
  * a tool-use turn commonly has pre-tool prose in an earlier message and the
@@ -112,7 +113,8 @@ export class ClaudeMessageMapper {
   readonly #seenPartials = new Set<string>()
   #current: ClaudeTextSegment | null = null
   #lastTextSegment: ClaudeTextSegment | null = null
-  #awaitingMessageStart = false
+  #inMessage = false
+  #boundaryViolated = false
   #finished = false
   #redactionDiverged = false
 
@@ -140,23 +142,32 @@ export class ClaudeMessageMapper {
     if (message.parent_tool_use_id !== null) return []
     const event = message.event
     if (event.type === 'message_start') {
-      // Any previous message had no stop frame; flush its bounded tail before
-      // opening a new text segment.
-      const flushed = this.#flushCurrent()
-      this.#awaitingMessageStart = false
-      return flushed
+      if (this.#inMessage) {
+        // A previous message never received message_stop: malformed ordering.
+        this.#boundaryViolated = true
+        const flushed = this.#flushCurrent()
+        this.#inMessage = true
+        return flushed
+      }
+      this.#inMessage = true
+      return []
     }
     if (event.type === 'message_stop') {
+      if (!this.#inMessage) this.#boundaryViolated = true
       const flushed = this.#flushCurrent()
-      this.#awaitingMessageStart = true
+      this.#inMessage = false
       return flushed
     }
     if (event.type !== 'content_block_delta') return []
     const delta = event.delta
     if (delta.type !== 'text_delta' || delta.text.length === 0) return []
-    // A delta after message_stop without a new message_start is out of order;
-    // do not append it to the already closed answer segment.
-    if (this.#awaitingMessageStart) return []
+    // Only deltas strictly inside one assistant message may become text.
+    // Do not open an implicit segment for out-of-bound or orphan deltas; latch
+    // the violation instead so a later success result cannot claim completion.
+    if (!this.#inMessage) {
+      this.#boundaryViolated = true
+      return []
+    }
     let segment = this.#current
     if (segment === null) {
       segment = { raw: '', emittedRedacted: '' }
@@ -200,9 +211,14 @@ export class ClaudeMessageMapper {
   }
 
   #mapResult(message: SDKResultMessage): ClaudeEvent[] {
+    // A result while a message is still open means its message_stop never
+    // arrived; treat the stream as boundary-violating as well.
+    if (this.#inMessage) this.#boundaryViolated = true
     const tail = this.#flushCurrent()
+    this.#inMessage = false
+    const anomalous = this.#redactionDiverged || this.#boundaryViolated
     if (message.subtype !== 'success' || message.is_error) {
-      return [...tail, this.#finish(this.#redactionDiverged ? 'outcome-unknown' : 'failed')]
+      return [...tail, this.#finish(anomalous ? 'outcome-unknown' : 'failed')]
     }
     const finalText = message.result
     const last = this.#lastTextSegment
@@ -213,7 +229,8 @@ export class ClaudeMessageMapper {
         this.#lastTextSegment = segment
         tail.push(...this.#flushAvailable(segment, true))
       }
-      return [...tail, this.#finish(this.#redactionDiverged ? 'outcome-unknown' : 'completed')]
+      return [...tail, this.#finish(
+        this.#redactionDiverged || this.#boundaryViolated ? 'outcome-unknown' : 'completed')]
     }
     if (!finalText.startsWith(last.raw)) {
       // Already-emitted deltas cannot be retracted; do not pretend they are
@@ -225,6 +242,7 @@ export class ClaudeMessageMapper {
       last.raw = finalText
       tail.push(...this.#flushAvailable(last, true))
     }
-    return [...tail, this.#finish(this.#redactionDiverged ? 'outcome-unknown' : 'completed')]
+    return [...tail, this.#finish(
+      this.#redactionDiverged || this.#boundaryViolated ? 'outcome-unknown' : 'completed')]
   }
 }
