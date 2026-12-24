@@ -176,9 +176,11 @@ export class ClaudeSessionAdapter {
   readonly #quiescentWaiters: Array<{ resolve: () => void; reject: (error: Error) => void }> = []
   readonly #readyPromise: Promise<void>
   readonly #finalizedPromise: Promise<void>
+  readonly #terminalSignal: Promise<void>
   #resolveReady!: () => void
   #rejectReady!: (error: Error) => void
   #resolveFinalized!: () => void
+  #signalTerminal!: () => void
   #readySettled = false
   #emittedReady = false
   #session: ClaudeTransportSession | null = null
@@ -235,6 +237,7 @@ export class ClaudeSessionAdapter {
       this.#rejectReady = reject
     })
     this.#finalizedPromise = new Promise<void>(resolve => { this.#resolveFinalized = resolve })
+    this.#terminalSignal = new Promise<void>(resolve => { this.#signalTerminal = resolve })
   }
 
   static async start(options: ClaudeAdapterOptions): Promise<ClaudeSessionAdapter> {
@@ -309,6 +312,7 @@ export class ClaudeSessionAdapter {
    * exit; neither promise may block lifecycle settlement or be issued twice.
    */
   #beginForcedCleanup(): void {
+    if (this.#finalized) return
     this.#requestTerminateOnce()
     this.#requestCloseOnce()
   }
@@ -382,10 +386,11 @@ export class ClaudeSessionAdapter {
     try {
       await this.#readyPromise
     } catch (error) {
-      // An invalid init or early exit rejects the ready promise. Stop the
-      // provider before returning the error; never emit session-ready.
-      // A hanging/rejecting close promise cannot block confirmed exit.
-      this.#requestCloseOnce()
+      // An invalid init or early exit rejects the ready promise. The caller
+      // never receives an adapter, so stop the owned process here through the
+      // same single-flight forced cleanup; never emit session-ready.
+      // A hanging/rejecting teardown promise cannot block exit settlement.
+      this.#beginForcedCleanup()
       await this.#finalizedPromise
       this.#phase = 'failed'
       if (error instanceof ClaudeAdapterError) throw error
@@ -438,6 +443,9 @@ export class ClaudeSessionAdapter {
       if (!this.#readySettled) {
         this.#rejectReadyOnce(new ClaudeAdapterError('launch-failed', 'Claude transport ended before session-ready'))
       }
+      // A pre-ready reader failure leaves the caller no adapter to clean up;
+      // force-stop the owned process here rather than only requesting close.
+      if (!this.#emittedReady) this.#beginForcedCleanup()
       this.#maybeFinalize()
     }
   }
@@ -450,6 +458,9 @@ export class ClaudeSessionAdapter {
       exit = { kind: 'unknown', reason: 'exit-observation-failed' }
     }
     this.#exitInfo = exit
+    // Wake an in-flight submit immediately so it can settle unknown and clear
+    // pending work before finalization is allowed to emit quiescent.
+    this.#signalTerminal()
     this.#maybeFinalize()
   }
 
@@ -463,6 +474,11 @@ export class ClaudeSessionAdapter {
     // The exit observation is authoritative and terminal. Do not wait for a
     // reader that may stay open forever after an unknown/confirmed exit.
     if (this.#finalized || this.#exitInfo === null) return
+    // An in-flight submit must first settle its own receipt and clear
+    // #submitting. The exit signal races that submit; finalizing before it
+    // settles would emit quiescent while pending work and a public caller
+    // remain outstanding.
+    if (this.#submitting) return
     this.#finalized = true
     this.#stopCancelEscalation()
     const confirmedExit = this.#exitInfo.kind === 'exited'
@@ -538,7 +554,7 @@ export class ClaudeSessionAdapter {
       if (!this.#hasAuthority()) {
         this.#phase = 'failed'
         this.#rejectReadyOnce(new ClaudeAdapterError('stale-generation', '初始化期间写入授权已失效'))
-        void this.#closeSession().catch(() => undefined)
+        this.#beginForcedCleanup()
         return
       }
       const resume = this.#requestedResume
@@ -553,7 +569,7 @@ export class ClaudeSessionAdapter {
           resume !== null
             ? 'SDK 初始化未返回原恢复会话 ID，拒绝继续该所有权'
             : '首次 SDK 初始化目录与请求的启动工作目录不一致'))
-        void this.#closeSession().catch(() => undefined)
+        this.#beginForcedCleanup()
         return
       }
       this.#reportedCwd = init.cwd
@@ -581,7 +597,7 @@ export class ClaudeSessionAdapter {
     }
     if (this.#phase === 'ready' || this.#phase === 'starting') {
       this.#phase = 'disconnected'
-      void this.#closeSession().catch(() => undefined)
+      this.#beginForcedCleanup()
     }
   }
 
@@ -827,16 +843,29 @@ export class ClaudeSessionAdapter {
     // can reject together without leaving an unrecorded send behind.
     const turnId = this.#newId('turn')
     this.#submitting = true
+    let sendSettled: Promise<'delivered' | 'rejected'>
     try {
-      await session.submit(command.prompt)
+      // Always attach handlers to the send promise, even if an exit signal
+      // wins the race, so a late rejection can never be unhandled.
+      sendSettled = Promise.resolve(session.submit(command.prompt)).then(
+        () => 'delivered' as const, () => 'rejected' as const)
     } catch {
+      sendSettled = Promise.resolve('rejected' as const)
+    }
+    const first = await Promise.race([sendSettled, this.#terminalSignal.then(() => 'terminal' as const)])
+    if (first === 'terminal' || first === 'rejected') {
       this.#submitting = false
       this.#buffered = []
       this.#unresolvedCommandId = command.commandId
-      return this.#storeReceipt(command, fingerprint, {
+      const receipt = this.#storeReceipt(command, fingerprint, {
         commandId: command.commandId, generation: command.generation,
-        status: 'outcome-unknown', reason: 'acceptance-unknown',
+        status: 'outcome-unknown',
+        reason: first === 'terminal' ? 'completion-unknown' : 'acceptance-unknown',
       })
+      // Exit may already be observed while submit was pending. Now that the
+      // pending work is cleared, finalization may emit quiescent.
+      this.#maybeFinalize()
+      return receipt
     }
     this.#submitting = false
     const buffered = this.#buffered.splice(0)
@@ -844,12 +873,14 @@ export class ClaudeSessionAdapter {
     // delivery that completes only after release/terminate/revocation began
     // must never publish a new turn or an accepted receipt.
     if (this.#phase !== 'ready' || this.#session !== session || this.#releasing
-      || this.#terminating || !this.#hasAuthority()) {
+      || this.#terminating || this.#exitInfo !== null || this.#finalized || !this.#hasAuthority()) {
       this.#unresolvedCommandId = command.commandId
-      return this.#storeReceipt(command, fingerprint, {
+      const receipt = this.#storeReceipt(command, fingerprint, {
         commandId: command.commandId, generation: command.generation,
         status: 'outcome-unknown', reason: 'completion-unknown',
       })
+      this.#maybeFinalize()
+      return receipt
     }
     const turn: ActiveTurn = {
       turnId, submitCommandId: command.commandId,

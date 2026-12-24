@@ -98,8 +98,10 @@ slice does not alter them.
   merely repeats streamed text.
 - If a successful result contradicts the final text segment, the mapper does
   not claim `completed`: it emits `turn-finished` with `outcome-unknown`.
-- Error results emit `turn-finished` with `failed` (or `cancelled` when the
-  Host explicitly cancelled that turn) and never copy raw error strings.
+- Error results normally emit `turn-finished` with `failed` (or `cancelled`
+  when the Host explicitly cancelled that turn). If a stream boundary
+  violation or redaction divergence was also observed, the more conservative
+  `outcome-unknown` is reported. Raw error strings are never copied.
 - All frames after a finished turn, including late deltas, duplicate results
   and late tool results, are ignored. A turn is one active writer; duplicate
   submit IDs reuse their original receipt/send, and changed payload with the
@@ -125,9 +127,13 @@ slice does not alter them.
   not wait for the async iterator to end: once exit settles, finalization
   settles the active turn/tools, and all later SDK frames (including a late
   init or queued stream frames) are ignored even if the iterator stays open.
-  Quiescence is emitted only when `exit` reported confirmed process exit and
-  no active turn/tool remains. A transport exception text, an interrupt
-  response, `terminate()` or `Query.close()` resolution alone is never proof.
+  An in-flight `submit` races this exit signal: it settles its own
+  `outcome-unknown / completion-unknown` receipt and clears pending work
+  before finalization may proceed, even if the transport send promise never
+  settles. Quiescence is emitted only when `exit` reported confirmed process
+  exit and no active turn/tool or in-flight submit remains. A transport
+  exception text, an interrupt response, `terminate()` or `Query.close()`
+  resolution alone is never proof.
 - Confirmed exit with no result emits `turn-finished` (`cancelled` only for an
   explicit cancellation, otherwise `outcome-unknown`) before `quiescent`.
   Unknown exit evidence never emits `quiescent`.
@@ -143,12 +149,16 @@ slice does not alter them.
   original receipt without another send. After confirmed exit, fresh work is
   `not-connected`.
 - An in-flight `session.submit()` counts as pending work: `release` is refused
-  with `not-quiescent` until delivery settles. After the await, submit rechecks
-  release, cleanup (`terminate`), phase, session and authority; if any changed
-  it returns `outcome-unknown / completion-unknown`, stores that receipt, sets
-  the unresolved outcome and never emits `turn-started` or an accepted
-  receipt. Release after cleanup began is `cleanup-pending`; submit during
-  release is `release-pending`.
+  with `not-quiescent` until delivery settles. Submit races the transport send
+  promise with the exit terminal signal. A rejecting send yields
+  `outcome-unknown / acceptance-unknown`; exit-first or a successful delivery
+  followed by changed release, cleanup (`terminate`), phase, session, exit or
+  authority yields `outcome-unknown / completion-unknown`. Both store the
+  receipt, set the unresolved outcome, discard buffered frames and never emit
+  `turn-started` or an accepted receipt. A late resolution/rejection of the
+  losing send promise is ignored without an unhandled rejection; retrying the
+  command ID returns the stored receipt and never sends again. Release after
+  cleanup began is `cleanup-pending`; submit during release is `release-pending`.
 - `release` is refused while a turn/tool/submit is active or unresolved.
   Otherwise it requests close best-effort and waits for the authoritative exit
   observation, not for the close promise to resolve. It returns `completed`
@@ -165,17 +175,23 @@ slice does not alter them.
   `{ status: 'quiescent' }` only for confirmed evidence, else
   `{ status: 'cleanup-unknown' }`. It never clears the stored unresolved
   outcome or re-enables writes.
+- After a launch succeeds, every failed initialization path uses the same
+  single-flight forced cleanup without waiting on its promises: fresh/resume
+  init mismatch, authority lost during initialization, reader ending before
+  `session-ready`, and a later init changing the accepted session id. This
+  matters because `start()` rejection gives the caller no adapter with which
+  to request cleanup; only `close` would leave the owned process alive when
+  close rejects, hangs or returns without exit.
 
 ### Redaction limits
 
 Known secrets explicitly supplied for redaction, common Bearer/API-key-shaped
 values and key/value credential patterns are scrubbed before events leave the
 adapter. Text deltas withhold a bounded tail so a marker split across SDK
-  chunks is not emitted in raw form; each assistant segment flushes its own
-  withheld tail at `message_stop`/`message_start`/result. This is defence in
-  depth, not a guarantee
-for arbitrary unregistered secrets or every provider encoding; real
-credentials are never used in fixtures or stored in receipts.
+chunks is not emitted in raw form; each assistant segment flushes its own
+withheld tail at `message_stop`/`message_start`/result. This is defence in
+depth, not a guarantee for arbitrary unregistered secrets or every provider
+encoding; real credentials are never used in fixtures or stored in receipts.
 
 ## Evidence boundary
 
@@ -189,7 +205,9 @@ concurrent with public `terminate()`, exit observation with an iterator that
 never closes (confirmed and unknown), forced-termination failure with unknown
 exit, pending waiters, in-flight submit versus release/cleanup/revocation,
 unresolved cleanup, duplicate/revoked generations, per-turn cwd changes,
-exact/mismatched restore, malformed init, unexpected work failure and
+exact/mismatched restore, malformed init, initialization failure with hanging
+or rejecting close and terminating exit, delayed/never-settling submit raced
+by confirmed/unknown exit, late send resolution, unexpected work failure and
 split-delta redaction. Passing proves the prototype's state machine and
 type-level compatibility with the locked declarations, not real SDK behavior.
 

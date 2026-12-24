@@ -1213,4 +1213,156 @@ describe('internal Claude adapter slice with a fake transport only', () => {
     })
     expectCompleted(await adapter.release(releaseCommand(adapter)))
   })
+
+  it('settles an in-flight submit as outcome-unknown before exit may emit quiescent', async() => {
+    {
+      let releaseSubmit: (() => void) | null = null
+      const { adapter, session } = await start({
+        onSubmit: async () => { await new Promise<void>(resolve => { releaseSubmit = resolve }) },
+      })
+      const command = submitCommand(adapter, 'Send promise never resolves before confirmed exit.')
+      const pending = adapter.submit(command)
+      await eventually(() => session.prompts.length === 1 && releaseSubmit !== null, 'in-flight submit before exit')
+      expect(ofKind(adapter.events, 'quiescent')).toHaveLength(0)
+      session.resolveExit('exited')
+      const receipt = await pending
+      expect(receipt).toEqual({
+        commandId: command.commandId, generation: 1, status: 'outcome-unknown', reason: 'completion-unknown',
+      })
+      expect(ofKind(adapter.events, 'turn-started')).toHaveLength(0)
+      expect(ofKind(adapter.events, 'quiescent')).toHaveLength(1)
+      await adapter.waitForQuiescence()
+      expect(await adapter.waitForSettled()).toBe('quiescent')
+      expect(adapter.phase).toBe('exited')
+      // The transport send promise is still pending; its late resolution must
+      // not publish a turn, a second receipt or another quiet event.
+      expect(session.prompts).toHaveLength(1)
+      releaseSubmit!()
+      await ticks(6)
+      expect(ofKind(adapter.events, 'quiescent')).toHaveLength(1)
+      expect(ofKind(adapter.events, 'turn-started')).toHaveLength(0)
+      expect(await adapter.submit(command)).toEqual(receipt)
+      expect(session.prompts).toHaveLength(1)
+      expectRejected(await adapter.submit(submitCommand(adapter, 'new work after terminal submit')), 'unresolved-outcome')
+    }
+    {
+      let releaseSubmit: (() => void) | null = null
+      const { adapter, session } = await start({
+        onSubmit: async () => { await new Promise<void>(resolve => { releaseSubmit = resolve }) },
+      })
+      const command = submitCommand(adapter, 'Send promise never resolves before unknown exit.')
+      const pending = adapter.submit(command)
+      await eventually(() => session.prompts.length === 1 && releaseSubmit !== null, 'in-flight submit before unknown exit')
+      const waiting = adapter.waitForQuiescence()
+      const waitingResult = expect(waiting).rejects.toMatchObject({ code: 'quiescence-unknown' })
+      session.resolveExit('unknown')
+      const receipt = await pending
+      expect(receipt).toEqual({
+        commandId: command.commandId, generation: 1, status: 'outcome-unknown', reason: 'completion-unknown',
+      })
+      expect(await adapter.waitForSettled()).toBe('cleanup-unknown')
+      await waitingResult
+      expect(ofKind(adapter.events, 'turn-started')).toHaveLength(0)
+      expect(ofKind(adapter.events, 'quiescent')).toHaveLength(0)
+      expect(session.prompts).toHaveLength(1)
+      releaseSubmit!()
+      await ticks(6)
+      expect(ofKind(adapter.events, 'quiescent')).toHaveLength(0)
+      expect(ofKind(adapter.events, 'turn-started')).toHaveLength(0)
+      expect(await adapter.submit(command)).toEqual(receipt)
+      expect(session.prompts).toHaveLength(1)
+      await expect(adapter.waitForQuiescence()).rejects.toMatchObject({ code: 'quiescence-unknown' })
+    }
+  })
+
+  it('force-terminates its owned process on every pre-ready initialization failure and later identity breach', async() => {
+    {
+      const transport = new FakeClaudeTransport({
+        init: { cwd: 'C:\\fixture\\wrong-init-cwd' },
+        onClose: () => new Promise<void>(() => { /* close hangs after init mismatch */ }),
+        onTerminate: async session => { session.finish('exited') },
+      })
+      await expect(ClaudeSessionAdapter.start({
+        transport, workingDirectory: CWD, permissionPolicy: disabled,
+        generation: 1, writeAuthority: new FixtureWriteAuthority(1),
+      })).rejects.toMatchObject({ code: 'init-mismatch' })
+      const session = transport.sessions[0]!
+      expect(session.terminateCalls).toBe(1)
+      expect(session.closeCalls).toBe(1)
+      expect(transport.launches).toHaveLength(1)
+    }
+    {
+      const ref: ClaudeSessionRef = {
+        sessionId: 'fixture-persisted-session', workingDirectory: CWD, permissionPolicy: disabled,
+      }
+      const transport = new FakeClaudeTransport({
+        init: { sessionId: 'different-session-id' },
+        onClose: async () => { throw new Error('fake init close rejected') },
+        onTerminate: async session => { session.resolveExit('unknown') },
+      })
+      await expect(ClaudeSessionAdapter.start({
+        transport, workingDirectory: CWD, permissionPolicy: disabled,
+        generation: 2, writeAuthority: new FixtureWriteAuthority(2), resume: ref,
+      })).rejects.toMatchObject({ code: 'resume-mismatch' })
+      const session = transport.sessions[0]!
+      expect(session.terminateCalls).toBe(1)
+      expect(session.closeCalls).toBe(1)
+      expect(transport.launches).toHaveLength(1)
+    }
+    {
+      const authority = new FixtureWriteAuthority(1)
+      const transport = new FakeClaudeTransport({
+        autoInit: false,
+        onClose: () => new Promise<void>(() => { /* close hangs after authority loss */ }),
+        onTerminate: async session => { session.finish('exited') },
+      })
+      const starting = ClaudeSessionAdapter.start({
+        transport, workingDirectory: CWD, permissionPolicy: disabled, generation: 1, writeAuthority: authority,
+      })
+      await eventually(() => transport.sessions.length === 1, 'launched session awaits init')
+      const session = transport.sessions[0]!
+      authority.grant(2)
+      session.push(claudeInit('fake-sdk-session-1', CWD))
+      await expect(starting).rejects.toMatchObject({ code: 'stale-generation' })
+      expect(session.terminateCalls).toBe(1)
+      expect(session.closeCalls).toBe(1)
+    }
+    {
+      const transport = new FakeClaudeTransport({
+        autoInit: false,
+        onClose: () => new Promise<void>(() => { /* close hangs after early reader end */ }),
+        onTerminate: async session => { session.finish('exited') },
+      })
+      const starting = ClaudeSessionAdapter.start({
+        transport, workingDirectory: CWD, permissionPolicy: disabled,
+        generation: 1, writeAuthority: new FixtureWriteAuthority(1),
+      })
+      await eventually(() => transport.sessions.length === 1, 'launched session awaits init')
+      const session = transport.sessions[0]!
+      session.endStream()
+      await expect(starting).rejects.toMatchObject({ code: 'launch-failed' })
+      expect(session.terminateCalls).toBe(1)
+      expect(session.closeCalls).toBe(1)
+    }
+    {
+      const transport = new FakeClaudeTransport({
+        onClose: () => new Promise<void>(() => { /* close hangs after identity breach */ }),
+        onTerminate: async session => { session.finish('exited') },
+      })
+      const adapter = await ClaudeSessionAdapter.start({
+        transport, workingDirectory: CWD, permissionPolicy: disabled,
+        generation: 1, writeAuthority: new FixtureWriteAuthority(1),
+      })
+      const session = transport.sessions[0]!
+      session.push(claudeInit('fake-sdk-session-1', 'C:\\fixture\\workspace\\changed-cwd'))
+      await ticks()
+      expect(adapter.phase).toBe('ready')
+      session.push(claudeInit('different-session-after-ready', 'C:\\fixture\\workspace\\changed-cwd'))
+      await adapter.waitForQuiescence()
+      expect(session.terminateCalls).toBe(1)
+      expect(session.closeCalls).toBe(1)
+      expect(ofKind(adapter.events, 'session-ready')).toHaveLength(1)
+      expect(ofKind(adapter.events, 'quiescent')).toHaveLength(1)
+    }
+  })
 })
