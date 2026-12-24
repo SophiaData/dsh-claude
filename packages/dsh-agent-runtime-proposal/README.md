@@ -254,9 +254,28 @@ CI runs these checks in the separate `runtime-proposal` job, on Ubuntu Node 22
 after installing the locked root graph. It typechecks with the root TypeScript,
 runs the package-root Vitest config, regenerates schema documents into
 `$RUNNER_TEMP`, and diffs them against the committed files. No Host/Desktop,
-real CLI turn, real SDK mapping, process cleanup or model credentials are
+real CLI turn, real SDK execution, process cleanup or model credentials are
 exercised by this job. No npm publication, bundle installation or merge is
 authorized by it.
+
+## Internal Claude adapter prototype (M2 slice; not integrated)
+
+The package now also contains an unexported `src/claude/` slice:
+`port.ts` defines an injected `ClaudeTransport`/session reference and internal
+structured commands/events; `mapper.ts` is a pure SDK-frame mapper and
+permission gate; `adapter.ts` coordinates ownership, approvals, cancel,
+unknown delivery/completion and quiescent evidence over that fake-able port.
+It is not a `RuntimeProvider` or a Host API. There is no preset, UI, runtime
+export, SDK runtime import, CLI binary lookup or subprocess; type-only
+compatibility is checked against the locked
+`@anthropic-ai/claude-agent-sdk@0.3.247`. CI drives only a fake transport.
+
+This is an internal prototype, not live Claude evidence. Actual SDK frame
+variants, whether all tool executions actually traverse the permission
+callback, interrupt timing, process cleanup and durable resume remain
+unverified. Restore mismatch closes/refuses rather than silently falling back
+to a different conversation. See [the M2 slice boundaries](docs/claude-adapter-slice.md)
+for the exact invariants, redaction limits and remaining live-evidence work.
 
 ## Required upstream Host work
 
@@ -288,6 +307,6 @@ Until those upstream changes are available and verified, this package must not
 be wired into a preset, treated as a production provider, or used as evidence
 that the original “native CLI owns the DSH session” requirement is complete.
 The next implementation milestone after this contract is an upstream Host
-adapter PR plus one Claude structured adapter prototype, then authorized live
-evidence for text, an approval refusal, cancel/quiescence, resume/fencing and
-no duplicate model loop.
+adapter PR plus the remaining real I/O Claude transport/process ownership,
+isolated authorized live evidence for text, an approval refusal,
+cancel/quiescence, resume/fencing and no duplicate model loop.
