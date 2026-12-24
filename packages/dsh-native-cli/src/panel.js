@@ -2,7 +2,10 @@
 import React from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
-import { isRawModeExitShortcut, presets, terminalClipboardShortcut, terminalKeyData } from './panel-core.js'
+import {
+  isRawModeExitShortcut, presets, terminalClipboardShortcut, terminalFindShortcut, terminalKeyData,
+} from './panel-core.js'
+import { findTerminalMatch } from './terminal-find.js'
 import { xtermCss } from './xterm-style.js'
 
 const h = React.createElement
@@ -273,7 +276,7 @@ async function pasteTerminalClipboard(target, view, screenApiRef, onClipboardNot
 
 /** Read-only observation by default. The explicit native-surface path forwards
  *  the emulator's own keyboard data to this session's PTY. */
-function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef, onNotice, onClipboardNotice, interactive = false, onInput }) {
+function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef, onNotice, onClipboardNotice, onFindRequested, interactive = false, onInput }) {
   const hostRef = React.useRef(null)
   const inputRef = React.useRef(null)
   inputRef.current = interactive ? onInput : null
@@ -308,7 +311,7 @@ function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef, onNotic
         terminal.attachCustomKeyEventHandler(() => false)
       } else {
         terminal.attachCustomKeyEventHandler(event => {
-          const action = terminalClipboardShortcut(event)
+          const action = terminalClipboardShortcut(event) ?? (terminalFindShortcut(event) ? 'find' : null)
           if (!action) return true
           if (event.type === 'keydown') {
             // Returning false stops xterm from also encoding this chord into
@@ -317,7 +320,8 @@ function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef, onNotic
             event.stopPropagation()
             if (!event.repeat) {
               if (action === 'copy') void copyTerminalSelection(target, screenApiRef, onClipboardNotice)
-              else void pasteTerminalClipboard(target, view, screenApiRef, onClipboardNotice)
+              else if (action === 'paste') void pasteTerminalClipboard(target, view, screenApiRef, onClipboardNotice)
+              else onFindRequested?.()
             }
           }
           return false
@@ -362,7 +366,7 @@ function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef, onNotic
     return () => {
       disposeApi(current)
     }
-  }, [view, epoch, screenApiRef, onNotice, onClipboardNotice, interactive])
+  }, [view, epoch, screenApiRef, onNotice, onClipboardNotice, onFindRequested, interactive])
   React.useEffect(() => {
     const api = screenApiRef.current
     if (!api?.sync || api.disposed || api.source !== view || api.epoch !== epoch) return
@@ -374,7 +378,7 @@ function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef, onNotic
     if (terminal.cols !== cols || terminal.rows !== rows) terminal.resize(cols, rows)
   }, [cols, rows, screenApiRef])
   return h('div', { ref: hostRef, 'aria-label': interactive ? '原生 CLI 交互终端' : '只读终端画面', role: 'group',
-    title: interactive ? '复制选区：Ctrl+Shift+C 或 Ctrl+Insert（macOS ⌘C）；粘贴：Ctrl+Shift+V 或 Shift+Insert（macOS ⌘V）' : undefined,
+    title: interactive ? '查找：Ctrl+Shift+F（macOS ⌘F）；复制选区：Ctrl+Shift+C 或 Ctrl+Insert（macOS ⌘C）；粘贴：Ctrl+Shift+V 或 Shift+Insert（macOS ⌘V）' : undefined,
     style: interactive ? { height: '100%', minHeight: 0, width: '100%' } : { minHeight: '100%', width: '100%' } })
 }
 
@@ -542,16 +546,108 @@ function NativeRemoteInput({ view, state }) {
 function NativeOutput({ state, outputRef, screenApiRef, view, identity, interactive = false }) {
   const [notice, setNotice] = React.useState('')
   const [clipboardNotice, setClipboardNotice] = React.useState('')
+  const [findOpen, setFindOpen] = React.useState(false)
+  const [findQuery, setFindQuery] = React.useState('')
+  const [findStatus, setFindStatus] = React.useState('')
+  const findInputRef = React.useRef(null)
+  const findAnchorRef = React.useRef(null)
+  const openFind = React.useCallback(() => {
+    const input = findInputRef.current
+    if (input) { input.focus(); input.select() } else setFindOpen(true)
+  }, [])
+  React.useEffect(() => {
+    if (!findOpen) return
+    const input = findInputRef.current
+    input?.focus()
+    input?.select()
+  }, [findOpen])
+  React.useEffect(() => {
+    setClipboardNotice('')
+    findAnchorRef.current = null
+    setFindStatus('')
+  }, [identity, state?.renderEpoch])
   if (!state) return null
   const sendTypedKeys = interactive && state.phase === 'running' && !state.inputPaused
     ? data => { void Promise.resolve(view?.input(data)).catch(() => {}) }
     : null
   const phaseText = { idle: '未启动', starting: '正在启动', clearing: '正在等待宿主确认进程回收', running: '原生终端运行中', exited: `CLI 已退出：${state.exitCode ?? '未知'}`, closed: '终端已关闭（退出码未确认）', failed: '操作未完成或失败，确认后方可重新操作' }[state.phase] ?? state.phase
   const showsScreen = !(!state.text && ['idle', 'starting'].includes(state.phase))
+  const positionFindMatch = (terminal, match) => {
+    if (!match) {
+      findAnchorRef.current = null
+      terminal.clearSelection()
+      setFindStatus('未找到')
+      return
+    }
+    const baseY = terminal.buffer.active.baseY
+    const target = Math.max(0, Math.min(baseY, match.row - Math.floor(terminal.rows / 2)))
+    terminal.scrollToLine(target)
+    terminal.select(match.col, match.row, match.length)
+    findAnchorRef.current = match
+    setFindStatus('')
+  }
+  const searchFind = (query, direction = 'next') => {
+    const api = screenApiRef.current
+    if (!api || api.disposed) return
+    if (!query) {
+      findAnchorRef.current = null
+      api.terminal.clearSelection()
+      setFindStatus('')
+      return
+    }
+    const terminal = api.terminal
+    const match = findTerminalMatch(terminal.buffer.active, terminal.cols, query, direction, findAnchorRef.current)
+    positionFindMatch(terminal, match)
+  }
+  const changeFindQuery = value => {
+    findAnchorRef.current = null
+    setFindQuery(value)
+    setFindStatus('')
+    const api = screenApiRef.current
+    if (!api || api.disposed) return
+    api.terminal.clearSelection()
+    if (!value) return
+    const terminal = api.terminal
+    positionFindMatch(terminal, findTerminalMatch(terminal.buffer.active, terminal.cols, value, 'next', null))
+  }
+  const closeFind = () => {
+    findAnchorRef.current = null
+    setFindOpen(false)
+    setFindStatus('')
+    screenApiRef.current?.terminal?.focus()
+  }
   return h('div', { 'data-native-cli-surface': true, 'data-native-cli-phase': state.phase,
     'data-native-cli-input-paused': interactive && state.phase === 'running' && state.inputPaused ? 'true' : undefined },
     h('p', { role: 'status' }, state.error ?? (state.phase === 'running' && state.inputPaused
       ? `输入已暂停：${state.inputError ?? '终端写入未确认'}` : phaseText)),
+    findOpen && h('div', { 'data-native-cli-find': true, role: 'search',
+      style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px', padding: '6px 10px',
+        background: '#1f2430', color: '#e6e6e6', flex: '0 0 auto',
+        font: '12px/1.4 Consolas, "Cascadia Mono", monospace' } },
+      h('input', {
+        ref: findInputRef, type: 'search', value: findQuery, placeholder: '查找当前终端输出',
+        'aria-label': '查找当前终端输出', 'data-native-cli-find-input': true, autoComplete: 'off', spellCheck: false,
+        style: { flex: '0 1 260px', minWidth: 0, padding: '3px 6px', color: '#e6e6e6',
+          background: '#15171c', border: '1px solid #44536b', outline: 'none' },
+        onChange: event => changeFindQuery(event.target.value),
+        onKeyDown: event => {
+          const native = event.nativeEvent ?? event
+          if (native.isComposing || native.keyCode === 229) return
+          if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeFind(); return }
+          if (event.key === 'Enter') {
+            event.preventDefault(); event.stopPropagation()
+            if (findQuery) searchFind(findQuery, event.shiftKey ? 'previous' : 'next')
+            return
+          }
+          if (terminalFindShortcut(native)) {
+            event.preventDefault(); event.stopPropagation()
+            findInputRef.current?.focus(); findInputRef.current?.select()
+          }
+        },
+      }),
+      h('span', { 'data-native-cli-find-status': true, role: 'status', style: { color: '#a9b1bf' } },
+        findStatus || 'Enter 下一个 · Shift+Enter 上一个 · Esc 关闭'),
+    ),
     // The emulator keeps the Host's confirmed grid. The shared sidebar layout
     // grows with every row and lets the page scroll. The main-canvas stylesheet
     // overrides the 220px floor/overflow there so a short viewport scrolls
@@ -564,10 +660,11 @@ function NativeOutput({ state, outputRef, screenApiRef, view, identity, interact
         : h(NativeScreen, { key: `${identity}:${state.renderEpoch}`, view, epoch: state.renderEpoch,
           revision: state.outputRevision, cols: state.cols, rows: state.rows, screenApiRef,
           onNotice: setNotice, onClipboardNotice: setClipboardNotice,
+          onFindRequested: openFind,
           interactive, onInput: sendTypedKeys })),
     showsScreen && notice && h('p', { 'data-native-cli-render-notice': true, role: 'note',
       style: { color: '#8a5a00', margin: '6px 0 0', whiteSpace: 'normal' } }, notice),
-    showsScreen && clipboardNotice && h('p', { 'data-native-cli-clipboard-notice': true, role: 'status',
+    showsScreen && clipboardNotice && h('p', { 'data-native-cli-clipboard-notice': true, role: 'alert',
       style: { color: '#f5c276', margin: '6px 0 0', whiteSpace: 'normal', overflowWrap: 'anywhere' } }, clipboardNotice),
   )
 }

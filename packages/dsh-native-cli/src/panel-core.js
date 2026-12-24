@@ -88,6 +88,14 @@ export function terminalClipboardShortcut(event) {
   return null
 }
 
+/** Ctrl+Shift+F (or Command+F on macOS) opens local search in the terminal. */
+export function terminalFindShortcut(event) {
+  if (!event || event.isComposing || event.keyCode === 229 || event.altKey
+    || typeof event.key !== 'string' || event.key.toLowerCase() !== 'f') return false
+  return (event.ctrlKey === true && event.shiftKey === true && !event.metaKey)
+    || (event.metaKey === true && !event.ctrlKey && !event.shiftKey)
+}
+
 function outputParser(value, expectedId) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('非法原生终端流数据')
   if (typeof expectedId !== 'string' || value.id !== expectedId) throw new Error('终端流事件不属于当前终端')

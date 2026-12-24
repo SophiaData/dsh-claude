@@ -781,6 +781,7 @@ it('shows generic clipboard errors without leaking selected or pasted text and n
   })
   await vi.waitFor(() => expect(host!.querySelector('[data-native-cli-clipboard-notice]')?.textContent)
     .toContain('无法复制终端选区'))
+  expect(host!.querySelector('[data-native-cli-clipboard-notice]')?.getAttribute('role')).toBe('alert')
   let notice = host!.querySelector('[data-native-cli-clipboard-notice]')!.textContent!
   expect(notice).not.toContain(secret)
   expect(notice).not.toContain('denied')
@@ -803,5 +804,57 @@ it('shows generic clipboard errors without leaking selected or pasted text and n
   await vi.waitFor(() => expect(host!.querySelector('[data-native-cli-clipboard-notice]')?.textContent)
     .toContain('没有可用的剪贴板读取权限'))
   expect(view.input).not.toHaveBeenCalled()
+  await act(async () => root.unmount())
+})
+
+it('opens local terminal search without PTY input and returns focus and typing to the terminal on Escape', async () => {
+  const writeText = vi.fn(async (_text: string) => {})
+  installClipboard({ writeText, readText: vi.fn(async () => '') })
+  const { view, publish, root } = await mountScreen({ nativeSurface: true })
+  await publish({ append: '\x1b[2J\x1b[Halpha needle omega\r\nbeta needle delta' })
+  await vi.waitFor(() => expect(host!.querySelector('.xterm-rows')?.textContent).toContain('needle'), { timeout: 2500 })
+  const helper = host!.querySelector('.xterm-helper-textarea') as HTMLTextAreaElement
+  expect(host!.querySelector('[data-native-cli-find]')).toBeNull()
+  const open = new KeyboardEvent('keydown', {
+    key: 'F', code: 'KeyF', keyCode: 70, ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true,
+  })
+  await act(async () => { helper.dispatchEvent(open); await tick(20) })
+  expect(open.defaultPrevented).toBe(true)
+  await vi.waitFor(() => expect(host!.querySelector('[data-native-cli-find]')).not.toBeNull())
+  const input = host!.querySelector('[data-native-cli-find-input]') as HTMLInputElement
+  expect(document.activeElement).toBe(input)
+  expect(view.input).not.toHaveBeenCalled()
+
+  const type = (value: string) => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+    setter.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  }
+  await act(async () => { type('missing'); await tick(20) })
+  expect(host!.querySelector('[data-native-cli-find-status]')?.textContent).toBe('未找到')
+  await act(async () => { type('needle'); await tick(20) })
+  expect(host!.querySelector('[data-native-cli-find-status]')?.textContent).not.toBe('未找到')
+  expect(view.input).not.toHaveBeenCalled()
+
+  const escape = new KeyboardEvent('keydown', {
+    key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true, cancelable: true,
+  })
+  await act(async () => { input.dispatchEvent(escape); await tick(20) })
+  expect(escape.defaultPrevented).toBe(true)
+  expect(host!.querySelector('[data-native-cli-find]')).toBeNull()
+  expect(document.activeElement).toBe(helper)
+  expect(view.input).not.toHaveBeenCalled()
+
+  const copy = new KeyboardEvent('keydown', {
+    key: 'C', code: 'KeyC', keyCode: 67, ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true,
+  })
+  await act(async () => { helper.dispatchEvent(copy); await tick(20) })
+  await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith('needle'))
+  await act(async () => {
+    helper.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true, cancelable: true }))
+    helper.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true, cancelable: true }))
+    await tick(20)
+  })
+  await vi.waitFor(() => expect(view.input).toHaveBeenLastCalledWith('\r'))
   await act(async () => root.unmount())
 })
