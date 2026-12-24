@@ -20,7 +20,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Generate protocol schemas in the isolated runner workspace
         run: node --experimental-strip-types packages/dsh-agent-runtime-proposal/scripts/export-schemas.mjs
-      - name: Typecheck proposal
+      - name: Typecheck the private proposal contract
         run: pnpm exec tsc -p packages/dsh-agent-runtime-proposal/tsconfig.json --noEmit --pretty false
       - name: Run proposal tests
         run: pnpm exec vitest run --root packages/dsh-agent-runtime-proposal --reporter=verbose

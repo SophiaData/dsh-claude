@@ -7,8 +7,9 @@ import {
   parseRuntimeEvent,
   parseRuntimeReceipt,
   runtimeCommandFingerprint,
-  runtimeOpenRequestSchema,
   runtimePermissionPolicySchema,
+  openRuntimeRequestSchema,
+  runtimeReceiptSchema,
   runtimeSubmitCommandSchema,
 } from '../src/contract.ts'
 
@@ -31,7 +32,7 @@ describe('v1 wire contract rejects malformed or silently extended messages', () 
       workingDirectory: 'C:\\fixture\\workspace',
       permissionPolicy: { toolPolicy: 'disabled' },
     }).presetId).toBe('proposal-runtime-claude-v1')
-    expect(runtimeOpenRequestSchema.safeParse({
+    expect(openRuntimeRequestSchema.safeParse({
       protocolVersion: 1,
       kind: 'session.open',
       presetId: 'claude',
@@ -112,7 +113,7 @@ describe('v1 wire contract rejects malformed or silently extended messages', () 
       protocolVersion: 1, kind: 'command.approval-decide', commandId: 'cmd-approve', sessionId: 'session-1',
       generation: 1, approvalId: 'approval-1', decision: 'deny',
     } as const
-    expect(runtimeCommandFingerprint(approval)).not.toBe(runtimeCommandFingerprint({ ...approval, decision: 'approve' } as typeof approval))
+    expect(runtimeCommandFingerprint(approval)).not.toBe(runtimeCommandFingerprint({ ...approval, decision: 'approve' }))
   })
 })
 

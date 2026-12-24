@@ -1,0 +1,111 @@
+{
+  "$id": "urn:sophiadata-ai:dsh-agent-runtime-proposal:v1:binding",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "protocolVersion": {
+      "type": "number",
+      "const": 1
+    },
+    "kind": {
+      "type": "string",
+      "const": "runtime.binding"
+    },
+    "providerId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9._-]{2,127}$"
+    },
+    "presetId": {
+      "type": "string",
+      "const": "proposal-runtime-claude-v1"
+    },
+    "bindingId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    },
+    "sessionId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    },
+    "generation": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "resumeRef": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._~-]{0,255}$"
+    },
+    "workingDirectory": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 32768,
+      "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+    },
+    "permissionPolicy": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "toolPolicy": {
+              "type": "string",
+              "const": "disabled"
+            }
+          },
+          "required": [
+            "toolPolicy"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "toolPolicy": {
+              "type": "string",
+              "const": "approval-required"
+            },
+            "allowedTools": {
+              "minItems": 1,
+              "maxItems": 64,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z][A-Za-z0-9_.:/-]{0,127}$"
+              }
+            }
+          },
+          "required": [
+            "toolPolicy",
+            "allowedTools"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "minCursor": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "headCursor": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    }
+  },
+  "required": [
+    "protocolVersion",
+    "kind",
+    "providerId",
+    "presetId",
+    "bindingId",
+    "sessionId",
+    "generation",
+    "resumeRef",
+    "workingDirectory",
+    "permissionPolicy",
+    "minCursor",
+    "headCursor"
+  ],
+  "additionalProperties": false
+}

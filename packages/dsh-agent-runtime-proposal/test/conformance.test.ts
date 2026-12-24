@@ -76,7 +76,7 @@ describe('black-box runtime conformance', () => {
     const report = await runRuntimeConformance(configuredFixture(), {
       workingDirectory: fullOptions.workingDirectory,
       prompts: { text: CONFORMANCE_PROMPTS.text },
-      timeoutMs: fullOptions.timeoutMs,
+      timeoutMs: 1_000,
     })
     expect(report.passed).toBe(true)
     const skipped = report.checks.filter(check => check.status === 'skipped')
