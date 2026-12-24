@@ -75,8 +75,5 @@ jobs:
       - name: Verify exact npm package allowlist and bundle syntax
         run: pnpm run pack:verify
 
-      - name: Install npm CLI with trusted publishing support
-        run: npm install --global npm@11.15.0
-
       - name: Publish to npm
-        run: npm publish --access public --provenance --tag "${{ steps.verify.outputs.dist_tag }}" --registry https://registry.npmjs.org/
+        run: pnpm dlx npm@11.15.0 publish --access public --provenance --tag "${{ steps.verify.outputs.dist_tag }}" --registry https://registry.npmjs.org/
