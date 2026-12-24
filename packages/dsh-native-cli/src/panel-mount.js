@@ -6,6 +6,8 @@ import { nativeClientContribution, nativePanelTransport } from './client-remote.
 import { nativeInventoryState } from './inventory-core.js'
 import { NATIVE_MAIN_PANEL_ID, createNativeCliVisibility } from './session-cli-mode.js'
 import { createNativePresetDriver, createNativePresetFailures } from './preset-cli-driver.js'
+import { createConversationSurfaceLayout, createNativeConversationSurface } from './native-conversation-surface.js'
+import { createNativeFilesSidebar } from './native-files-sidebar.js'
 
 // Injected by the official Client Cordis composition. browser-entry.js only
 // defines the loopback transport for an authenticated disposable preview.
@@ -95,22 +97,40 @@ export async function apply(ctx) {
     const inventory = nativeInventoryState({ list: request => transport.list(request) })
     disposers.push(ctx.effect(() => () => inventory.dispose(), 'native-cli: release inventory'))
     const failures = createNativePresetFailures()
+    const renderNative = props => React.createElement(NativeMainWorkspace, {
+      useSessions: props.useSessions,
+      createNative,
+      inventory,
+      failures,
+      retryTransition: () => { presetDriver?.retry() },
+    })
     let visibility
     const revealNativeSession = sessionId => visibility ? visibility.admit(sessionId) : false
     // Only the session's own content is contributed. Selection belongs to
     // DSH's official preset control; there is no plugin picker or sidebar row.
     disposers.push(ctx.slots.inject('main', () => ctx.slots.register({
       name: 'main', key: NATIVE_MAIN_PANEL_ID,
-    }, props => React.createElement(NativeMainWorkspace, {
-      useSessions: props.useSessions,
-      createNative,
-      inventory,
-      failures,
-      retryTransition: () => { presetDriver?.retry() },
-    }))))
+    }, renderNative)))
     const sessions = ctx.sessions ?? ctx.get?.('sessions')
     const layout = ctx.get('layout')
-    visibility = createNativeCliVisibility({ sessions, inventory, layout, failures })
+    const sidebarRight = ctx.get?.('sidebarRight')
+    let surface
+    let filesSidebar
+    if (typeof ctx.slots?.register === 'function' && sidebarRight && typeof sidebarRight.openTab === 'function'
+      && typeof sidebarRight.mounted?.getSnapshot === 'function' && typeof sidebarRight.mounted?.subscribe === 'function'
+      && layout && typeof layout.panelInfo?.getSnapshot === 'function' && typeof layout.panelInfo.subscribe === 'function') {
+      // Keep DSH's Conversation main key selected so its official right Sidebar
+      // remains session-bound. Only the native session shadows that key.
+      surface = createNativeConversationSurface({ slots: ctx.slots, render: renderNative,
+        onShow: () => filesSidebar?.attempt() })
+      filesSidebar = createNativeFilesSidebar({ sidebarRight, sessions, layout, isActive: () => surface.isShown() })
+      visibility = createNativeCliVisibility({ sessions, inventory, layout: createConversationSurfaceLayout(surface), failures })
+      disposers.push(ctx.effect(() => () => filesSidebar.dispose(), 'native-cli: release official files sidebar'))
+      disposers.push(ctx.effect(() => () => surface.dispose(), 'native-cli: release conversation surface'))
+    } else {
+      // Older DSH versions without the official right Sidebar keep the standalone panel.
+      visibility = createNativeCliVisibility({ sessions, inventory, layout, failures })
+    }
     disposers.push(ctx.effect(() => () => visibility.dispose(), 'native-cli: follow the owning session'))
     presetDriver = createNativePresetDriver({ sessions, inventory, createNative, revealNative: revealNativeSession, failures })
     disposers.push(ctx.effect(() => () => presetDriver.dispose(), 'native-cli: follow the official preset'))
