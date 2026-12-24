@@ -100,7 +100,10 @@ describe('v1 wire contract rejects malformed or silently extended messages', () 
     for (const event of events) expect(parseRuntimeEvent(event).kind).toBe(event.kind)
     expect(runtimeEventSchemaSafeParse({ ...events[0], extra: 'unexpected' })).toBe(false)
     expect(runtimeEventSchemaSafeParse({ ...events[2], seq: 0 })).toBe(false)
-    expect(runtimeEventSchemaSafeParse({ ...events[3], kind: 'tool.started' })).toBe(false)
+    expect(runtimeEventSchemaSafeParse({
+      protocolVersion: 1, seq: 1, sessionId: 'session-1', generation: 1,
+      kind: 'tool.started', turnId: 'turn-1', toolCallId: 'tool-1', toolName: 'fixture.read',
+    })).toBe(false)
     expect(runtimeEventSchemaSafeParse({ ...events[6], decision: 'allowed-by-screenshot' })).toBe(false)
   })
 

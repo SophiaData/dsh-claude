@@ -40,6 +40,6 @@ describe('proposal stays outside production surfaces', () => {
     expect(fixture).not.toMatch(/@deepseek-ai|node:child_process|node-pty|spawn\(|execFile|createRequire/)
     expect(contract).not.toMatch(/@deepseek-ai|node:child_process|node-pty|createRequire/)
     expect(fixture).toContain('implements RuntimeProvider')
-    expect(contract).toContain('not imported by any DSH component')
+    expect(contract).toMatch(/not\s+\*?\s*imported by any DSH component/)
   })
 })
