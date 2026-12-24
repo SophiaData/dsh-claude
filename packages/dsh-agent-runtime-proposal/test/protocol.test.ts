@@ -136,9 +136,11 @@ describe('v1 wire contract rejects malformed or silently extended messages', () 
     expect(runtimeOpenRequestFingerprint(reordered)).toBe(runtimeOpenRequestFingerprint(request))
     for (const changed of [
       { ...request, openId: 'open-2' }, { ...request, sessionId: 'session-2' },
-      { ...request, presetId: 'claude' }, { ...request, workingDirectory: '/fixture/other' },
+      { ...request, workingDirectory: '/fixture/other' },
       { ...request, permissionPolicy: { toolPolicy: 'approval-required', allowedTools: ['fixture.read'] } },
     ]) expect(runtimeOpenRequestFingerprint(changed as unknown as typeof request)).not.toBe(runtimeOpenRequestFingerprint(request))
+    expect(() => runtimeOpenRequestFingerprint({ ...request, presetId: 'claude' } as unknown as typeof request))
+      .toThrow(/session\.open 无效 \(presetId\)/)
     const allow: import('../src/contract.ts').RuntimeOpenRequest = {
       ...request, permissionPolicy: { toolPolicy: 'approval-required', allowedTools: ['fixture.read'] },
     }

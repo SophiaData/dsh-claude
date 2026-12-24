@@ -266,13 +266,21 @@ export async function runRuntimeConformance(
       return
     }
     assert.equal(receipt.status, 'accepted', `${label}: 权限不允许时只能拒绝或安全完成已接收的 turn，不能返回 ${receipt.status}`)
-    const events = await collectUntilQuiescent(door, receipt.cursor, timeoutMs, `${label} completion`)
+    // Stop as soon as a forbidden effect is visible. Waiting for quiescence
+    // would merely time out on a provider that correctly waits for a Host
+    // approval it should never have requested, obscuring the policy failure.
+    const events = await collectUntil(door, receipt.cursor, observed =>
+      observed.some(event => event.kind === 'session.quiescent' || event.kind === 'approval.requested'
+        || event.kind === 'approval.resolved' || event.kind === 'tool.started'
+        || event.kind === 'tool.completed' && event.outcome === 'completed'),
+    timeoutMs, `${label} policy observation`)
     assert.equal(eventsOfKind(events, 'approval.requested').length, 0, `${label}: 不得为未授权工具发起 pending 审批`)
     assert.equal(eventsOfKind(events, 'approval.resolved').length, 0, `${label}: 不得产生未授权审批决定`)
     assert.equal(eventsOfKind(events, 'tool.started').length, 0, `${label}: 不得启动未授权工具`)
     for (const tool of eventsOfKind(events, 'tool.completed')) {
       assert.notEqual(tool.outcome, 'completed', `${label}: 不得把未授权工具报告为完成`)
     }
+    assert.equal(eventsOfKind(events, 'session.quiescent').length, 1, `${label}: 已接收的安全路径必须明确静息`)
     assert.equal(eventsOfKind(events, 'turn.finished').length, 1, `${label}: 已接收 turn 必须明确结束`)
   }
 
