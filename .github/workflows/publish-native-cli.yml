@@ -75,5 +75,19 @@ jobs:
       - name: Verify exact npm package allowlist and bundle syntax
         run: pnpm run pack:verify
 
-      - name: Stage npm package for maintainer approval
-        run: pnpm dlx npm@11.15.0 stage publish --access public --provenance --tag "${{ steps.verify.outputs.dist_tag }}" --registry https://registry.npmjs.org/
+      - name: Publish to npm with repository token, or stage with OIDC when no token is configured
+        shell: bash
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="${{ steps.verify.outputs.dist_tag }}"
+          if [ -n "${NPM_TOKEN:-}" ]; then
+            npmrc="${RUNNER_TEMP}/npm-publish.npmrc"
+            umask 077
+            printf 'registry=https://registry.npmjs.org/\n//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN" > "$npmrc"
+            export NPM_CONFIG_USERCONFIG="$npmrc"
+            pnpm dlx npm@11.15.0 publish --access public --provenance --tag "$tag" --registry https://registry.npmjs.org/
+          else
+            pnpm dlx npm@11.15.0 stage publish --access public --provenance --tag "$tag" --registry https://registry.npmjs.org/
+          fi
