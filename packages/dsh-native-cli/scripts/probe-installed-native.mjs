@@ -14,7 +14,9 @@ assert.ok(installedRoot.startsWith(realpathSync(process.cwd()) + sep), 'package 
 
 const manifest = parseManifestJson(readFileSync(manifestPath, 'utf8'))
 assert.equal(manifest.name, specifier)
-assert.equal(manifest.private, true)
+assert.notEqual(manifest.private, true)
+assert.deepEqual(manifest.publishConfig, { access: 'public', registry: 'https://registry.npmjs.org/' })
+assert.equal(manifest.dsh?.bundle?.patch, './cordis.patch.yml')
 assert.equal(manifest.main, './lib/index.mjs')
 
 const host = await import(specifier)
@@ -49,7 +51,8 @@ assert.deepEqual(requiredModules, ['react'])
 
 console.log(`INSTALLED_NATIVE_SMOKE_OK ${JSON.stringify({
   package: manifest.name,
-  private: manifest.private,
+  private: manifest.private ?? false,
+  bundlePatch: manifest.dsh.bundle.patch,
   hostExports,
   clientRegistration: registration.id,
   clientExports: Object.keys(client).sort(),
