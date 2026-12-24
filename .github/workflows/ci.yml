@@ -26,7 +26,7 @@ jobs:
       - run: node scripts/check-agent-governance.mjs
 
   runtime-proposal:
-    name: Runtime proposal contract and memory fixture (Node 22)
+    name: Runtime proposal and Claude adapter slice (Node 22)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -39,9 +39,9 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Typecheck the private non-installable proposal
+      - name: Typecheck the private non-installable proposal and type-only SDK slice
         run: pnpm exec tsc -p packages/dsh-agent-runtime-proposal/tsconfig.json --noEmit --pretty false
-      - name: Run protocol, boundary, schema and black-box conformance tests
+      - name: Run protocol, schema, conformance and fake-transport adapter tests
         run: pnpm exec vitest run --root packages/dsh-agent-runtime-proposal --reporter=verbose
       - name: Regenerate schemas from the runtime contract
         run: node --experimental-strip-types packages/dsh-agent-runtime-proposal/scripts/export-schemas.mjs "$RUNNER_TEMP/runtime-proposal-schemas"

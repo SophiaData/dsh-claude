@@ -42,4 +42,23 @@ describe('proposal stays outside production surfaces', () => {
     expect(fixture).toContain('implements RuntimeProvider')
     expect(contract).toMatch(/not\s+\*?\s*imported by any DSH component/)
   })
+
+  it('keeps the Claude adapter slice type-only against the SDK and free of process execution', () => {
+    const root = join(packageDir, 'src', 'claude')
+    for (const name of ['port.ts', 'mapper.ts', 'adapter.ts']) {
+      const source = readFileSync(join(root, name), 'utf8')
+      const runtimeSdkImports = source.split(/\r?\n/)
+        .filter(line => /^import\s+(?!type\b).*from\s+['"]@anthropic-ai\/claude-agent-sdk['"]/.test(line))
+      expect(runtimeSdkImports, `${name} must not load the SDK at runtime`).toEqual([])
+      expect(source).not.toMatch(/node:child_process|node-pty|\bspawn\s*\(|\bexecFile\b|\bcreateRequire\b|\bfetch\s*\(/)
+    }
+    const adapter = readFileSync(join(root, 'adapter.ts'), 'utf8')
+    const mapper = readFileSync(join(root, 'mapper.ts'), 'utf8')
+    expect(adapter).not.toMatch(/from\s+['"]\.\.\/\.\.\/|from\s+['"]@deepseek-ai/)
+    expect(mapper).not.toMatch(/node:fs|node:child_process|node:crypto|node:net|node:http|\bprocess\./)
+    expect(packageJson).not.toHaveProperty('dependencies')
+    expect(packageJson).not.toHaveProperty('optionalDependencies')
+    expect(adapter).toContain('ClaudeSessionAdapter')
+    expect(adapter).not.toMatch(/implements\s+RuntimeProvider\b/)
+  })
 })
