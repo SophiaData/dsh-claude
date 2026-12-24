@@ -1,12 +1,14 @@
 {
   "name": "@sophiadata-ai/dsh-native-cli",
   "version": "0.1.0",
-  "private": true,
   "type": "module",
   "files": [
     "package.json",
     "lib/",
-    "THIRD_PARTY_NOTICES.md"
+    "THIRD_PARTY_NOTICES.md",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE"
   ],
   "main": "./lib/index.mjs",
   "exports": {
@@ -15,6 +17,9 @@
     "./package.json": "./package.json"
   },
   "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
     "client": {
       "platform": "web",
       "inject": [
@@ -26,6 +31,15 @@
     }
   },
   "description": "Experimental Windows native CLI TUI preview for DSH Web. Its Host registers an empty native-cli-claude, native-cli-codex or native-cli-agy official preset only when that local CLI resolves, to open a real terminal preview; no DSH Agent runtime, tools, shared history or approval audit",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/SophiaData/dsh-claude.git",
+    "directory": "packages/dsh-native-cli"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
   "scripts": {
     "client:build": "tsdown --config tsdown.config.ts",
     "host:build": "tsdown --config tsdown.host.config.ts",

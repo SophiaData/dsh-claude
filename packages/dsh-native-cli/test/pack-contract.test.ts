@@ -15,9 +15,12 @@ const manifest = { main: './lib/index.mjs' }
 
 describe('native package allowlist contract', () => {
   it('deduplicates normalized required paths before counting them', () => {
-    expect(EXPECTED_PACKED_FILES).toEqual(['THIRD_PARTY_NOTICES.md', 'lib/client.js', 'lib/index.mjs', 'package.json'])
+    expect(EXPECTED_PACKED_FILES).toEqual([
+      'LICENSE', 'README.md', 'THIRD_PARTY_NOTICES.md', 'cordis.patch.yml',
+      'lib/client.js', 'lib/index.mjs', 'package.json',
+    ])
     expect(requiredPackedFiles(manifest)).toEqual(EXPECTED_PACKED_FILES)
-    expect(new Set(requiredPackedFiles(manifest)).size).toBe(4)
+    expect(new Set(requiredPackedFiles(manifest)).size).toBe(7)
     expect(normalizePackedPath('./lib/index.mjs')).toBe('lib/index.mjs')
     expect(Object.values(EXPECTED_EXPORTS)).toContain('./lib/client.js')
   })
@@ -47,6 +50,23 @@ describe('native package allowlist contract', () => {
     expect(exportsMatchContract(manifest)).toBe(true)
     expect(parseManifestJson('{"items":[{"key":1},{"key":2}],"text":"\\\"][}{\\\\","nested":{"key":3}}'))
       .toEqual({ items: [{ key: 1 }, { key: 2 }], text: '"][}{\\', nested: { key: 3 } })
+  })
+
+  it('declares a public npm package with the DSH bundle patch installed by its manifest', () => {
+    const manifest = parseManifestJson(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+    expect(manifest.private).not.toBe(true)
+    expect(manifest.publishConfig).toEqual({ access: 'public', registry: 'https://registry.npmjs.org/' })
+    expect(manifest.repository).toEqual({
+      type: 'git',
+      url: 'git+https://github.com/SophiaData/dsh-claude.git',
+      directory: 'packages/dsh-native-cli',
+    })
+    expect(manifest.dsh.bundle.patch).toBe('./cordis.patch.yml')
+    expect(manifest.dsh.client.platform).toBe('web')
+    expect(manifest.files).toEqual(expect.arrayContaining(['package.json', 'lib/', 'THIRD_PARTY_NOTICES.md',
+      'cordis.patch.yml', 'README.md', 'LICENSE']))
+    const patch = readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
+    expect(patch).toMatch(/- insert:\s*\n\s*- id: dsh-native-cli\s*\n\s*name: '@sophiadata-ai\/dsh-native-cli'\s*\n\s*config: \{\}/)
   })
 
   it('rejects raw duplicate keys and escape-spelled keys that decode to the same name', () => {

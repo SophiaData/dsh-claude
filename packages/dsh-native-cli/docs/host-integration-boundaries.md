@@ -21,6 +21,6 @@
 | Agent 生命周期 | Host 注册 `NativeTerminalService`；`agents` / `agent/disposed` 回收该 Agent 的终端。清理未确认时保留记录，不释放进程归属。原生终端预设是空组合，不向 Agent 注入模型、工具、历史或审批能力。 |
 | 进程后端 | 本包的可选 `node-pty` 适配、`NativeTerminalService`、输出环和确认回收。没有替换 DSH 官方内置终端或终端控制器。 |
 | 客户端注册 | 只有 `main` 和该会话终端视图。旧的共享清单、右栏标签、只读观察、跨会话接管和自定义启动控件源码不是当前入口。 |
-| 打包 | `private: true`，只交付 `package.json`、`THIRD_PARTY_NOTICES.md`、`lib/index.mjs`、`lib/client.js` 四个文件；未发布 npm、未安装主 Desktop、未替换官方 Chat 或内置终端。 |
+| 打包 | 可公开 npm 发布；只交付 `package.json`、`THIRD_PARTY_NOTICES.md`、`README.md`、`LICENSE`、`cordis.patch.yml`、`lib/index.mjs`、`lib/client.js` 七个文件；`dsh.bundle.patch` 指向随包的 Host 插件行。正式交付只走 npm registry 与 tag 驱动的 Actions 发布 workflow；不替换官方 Chat 或内置终端。 |
 
 [![](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)

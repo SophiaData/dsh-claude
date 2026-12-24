@@ -2,8 +2,9 @@
 /** Offline, read-only package preflight for @sophiadata-ai/dsh-native-cli.
  * `npm pack --dry-run --json --ignore-scripts --offline` reports the real
  * allowlisted tarball manifest without creating a tarball, installing
- * dependencies, authenticating to a registry, or publishing (private stays
- * true). Syntax checks run only on the committed lib bundles during CI. */
+ * dependencies, authenticating to a registry, or publishing. Publication is
+ * a separate tag-gated workflow. Syntax checks run only on the committed lib
+ * bundles during CI. */
 import { readFileSync, existsSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
@@ -47,7 +48,14 @@ function run(command, args) {
 }
 
 if (manifest.name !== PACKAGE_NAME) fail(`unexpected package name: ${String(manifest.name)}`)
-if (manifest.private !== true) fail('package.json must keep "private": true until separately authorized to publish')
+if (manifest.private === true) fail('package.json must not be private when prepared for npm publication')
+if (manifest.publishConfig?.access !== 'public'
+  || manifest.publishConfig?.registry !== 'https://registry.npmjs.org/') {
+  fail('publishConfig must declare public access on the npm registry')
+}
+if (manifest.dsh?.bundle?.patch !== './cordis.patch.yml') {
+  fail('dsh.bundle.patch must point to ./cordis.patch.yml')
+}
 if (typeof manifest.version !== 'string' || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u.test(manifest.version)) {
   fail('invalid package version')
 }
@@ -112,5 +120,5 @@ for (const bundle of RUNTIME_BUNDLES) {
   }
 }
 console.log(
-  `Verified native package preflight: ${manifest.name}@${manifest.version} (private, ${packed.size} packed files, ${REQUIRED_FILES.length} required entries, ${RUNTIME_BUNDLES.length} syntax-checked bundles; dry-run only)`,
+  `Verified native package preflight: ${manifest.name}@${manifest.version} (publishable, ${packed.size} packed files, ${REQUIRED_FILES.length} required entries, ${RUNTIME_BUNDLES.length} syntax-checked bundles; dry-run only)`,
 )

@@ -1,0 +1,5 @@
+# Experimental native terminal preview bundle for DSH Web.
+- insert:
+    - id: dsh-native-cli
+      name: '@sophiadata-ai/dsh-native-cli'
+      config: {}

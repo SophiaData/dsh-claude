@@ -19,7 +19,7 @@
 - `test/session-cli-mode.test.ts`：公开 mainView、同预设终端归属、非原生/不同预设立即归还 Conversation、待确认归属不跨预设，以及会话切换回归。其余 `new-session-cli.test.ts` 等旧模块测试保留用于基础函数回归，不代表这些 UI 仍被注册。
 - `test/terminal-screen.test.ts`：实际 jsdom + xterm 画面回放/重建、按键转发、输入暂停、严格模式生命周期与跨会话不串画面等基础回归；覆盖剪贴板选区复制、多行粘贴、`Ctrl+C`/`Ctrl+V` 不被劫持、读取等待期间暂停或卸载不发送，以及复制/粘贴失败只显示通用提示；还验证 `Ctrl+Shift+F` 打开查找、输入命中与未命中、Esc 关闭后焦点和后续输入归还终端，以及查找全程不调用 `view.input`。后段另保留只读清单/显式接管输入的独立观察面回归，不代表当前主入口注册了旧工作台界面。
 - `test/terminal-find.test.ts` / `test/terminal-shortcuts.test.ts`：纯本地查找的用例、宽字符列映射、自动折行跨行命中与选区范围、视口起点和前后循环；快捷键映射直接覆盖 Shift/Insert/Command、Ctrl+C/V 保留、IME/AltGr/未知键不误劫持。
-- `lib/client.js` 与 `lib/index.mjs` 分别由锁定 tsdown 的 Client/Host 配置生成，均在云端重建后提交；`native-cli` CI 对两者分别做目录精确性、原始字节 drift、四文件包校验，并在 Windows 跑 tarball 安装烟测。完整生成物不等于真实运行证据。
+- `lib/client.js` 与 `lib/index.mjs` 分别由锁定 tsdown 的 Client/Host 配置生成，均在云端重建后提交；`native-cli` CI 对两者分别做目录精确性、原始字节 drift、七文件包校验，并在 Windows 跑隔离消费目录的 tarball 安装烟测。完整生成物不等于真实运行证据；该烟测只验证打包/导入边界，不是 Desktop 实机验收，也不是交付安装方式。
 
 ## 尚未验证
 

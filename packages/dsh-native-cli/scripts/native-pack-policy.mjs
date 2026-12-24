@@ -9,6 +9,11 @@ export const EXPECTED_EXPORTS = Object.freeze({
 
 export const RUNTIME_BUNDLES = Object.freeze(['lib/index.mjs', 'lib/client.js'])
 
+/** Non-runtime files required for a public, installable DSH npm package. */
+export const REQUIRED_PACKAGE_FILES = Object.freeze([
+  'LICENSE', 'README.md', 'THIRD_PARTY_NOTICES.md', 'cordis.patch.yml',
+])
+
 /**
  * Scan raw JSON with an explicit stack to reject object keys that decode to
  * the same property before JSON.parse can silently keep only the last one.
@@ -162,13 +167,13 @@ export const normalizePackedPath = value =>
 export function requiredPackedFiles(manifest) {
   return Object.freeze([...new Set([
     'package.json',
-    'THIRD_PARTY_NOTICES.md',
+    ...REQUIRED_PACKAGE_FILES,
     manifest.main,
     ...Object.values(EXPECTED_EXPORTS),
   ].map(normalizePackedPath))].sort())
 }
 
-/** The package consists only of its manifest, notice, and two runtime bundles. */
+/** The package consists only of its manifest, docs, bundle patch and two runtime bundles. */
 export const EXPECTED_PACKED_FILES = requiredPackedFiles({ main: EXPECTED_EXPORTS['.'] })
 
 export function isAllowedPackedFile(path, manifest) {
