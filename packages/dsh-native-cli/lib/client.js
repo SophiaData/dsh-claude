@@ -122,6 +122,29 @@ function terminalKeyData(event) {
 function isRawModeExitShortcut(event) {
 	return Boolean(event) && !event.isComposing && event.keyCode !== 229 && event.ctrlKey === true && event.shiftKey === true && !event.altKey && !event.metaKey && event.key === "Backspace";
 }
+/**
+* Clipboard shortcuts for the native terminal. Ctrl+C and Ctrl+V stay with
+* the CLI; copy/paste uses the terminal-style shifted combinations (or the
+* platform Command/Insert equivalents). Only an explicit keydown is acted on.
+*/
+function terminalClipboardShortcut(event) {
+	if (!event || event.isComposing || event.keyCode === 229 || typeof event.key !== "string" || !event.key || event.altKey) return null;
+	const key = event.key.toLowerCase();
+	if (event.metaKey) {
+		if (event.ctrlKey || event.shiftKey) return null;
+		if (key === "c") return "copy";
+		if (key === "v") return "paste";
+		return null;
+	}
+	if (event.ctrlKey) {
+		if (event.shiftKey && key === "c") return "copy";
+		if (event.shiftKey && key === "v") return "paste";
+		if (!event.shiftKey && event.key === "Insert") return "copy";
+		return null;
+	}
+	if (event.shiftKey && event.key === "Insert") return "paste";
+	return null;
+}
 function outputParser(value, expectedId) {
 	if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("非法原生终端流数据");
 	if (typeof expectedId !== "string" || value.id !== expectedId) throw new Error("终端流事件不属于当前终端");
@@ -14038,9 +14061,67 @@ function installXtermStyle() {
 	document.head.appendChild(style);
 	xtermStyleInstalled = true;
 }
+function isActiveScreen(screenApiRef, target) {
+	return !target.disposed && screenApiRef.current === target;
+}
+function browserClipboard() {
+	try {
+		return typeof navigator === "undefined" ? void 0 : navigator.clipboard;
+	} catch {
+		return;
+	}
+}
+function canPasteToView(view) {
+	try {
+		const latest = typeof view?.getSnapshot === "function" ? view.getSnapshot() : void 0;
+		return latest?.phase === "running" && !latest.inputPaused;
+	} catch {
+		return false;
+	}
+}
+async function copyTerminalSelection(target, screenApiRef, onClipboardNotice) {
+	let selection;
+	try {
+		selection = target.terminal.getSelection();
+	} catch {
+		return;
+	}
+	if (typeof selection !== "string" || !selection) return;
+	const clipboard = browserClipboard();
+	if (typeof clipboard?.writeText !== "function") {
+		if (isActiveScreen(screenApiRef, target)) onClipboardNotice("无法复制终端选区：当前窗口没有可用的剪贴板写入权限");
+		return;
+	}
+	try {
+		await clipboard.writeText(selection);
+	} catch {
+		if (isActiveScreen(screenApiRef, target)) onClipboardNotice("无法复制终端选区：请检查浏览器或桌面窗口的剪贴板权限");
+		return;
+	}
+	if (isActiveScreen(screenApiRef, target)) onClipboardNotice("");
+}
+async function pasteTerminalClipboard(target, view, screenApiRef, onClipboardNotice) {
+	if (!canPasteToView(view)) return;
+	const clipboard = browserClipboard();
+	if (typeof clipboard?.readText !== "function") {
+		if (isActiveScreen(screenApiRef, target)) onClipboardNotice("无法粘贴到终端：当前窗口没有可用的剪贴板读取权限");
+		return;
+	}
+	let text;
+	try {
+		text = await clipboard.readText();
+	} catch {
+		if (isActiveScreen(screenApiRef, target)) onClipboardNotice("无法粘贴到终端：请检查浏览器或桌面窗口的剪贴板权限");
+		return;
+	}
+	if (!isActiveScreen(screenApiRef, target) || typeof text !== "string" || !text) return;
+	if (!canPasteToView(view)) return;
+	target.terminal.paste(text);
+	if (isActiveScreen(screenApiRef, target)) onClipboardNotice("");
+}
 /** Read-only observation by default. The explicit native-surface path forwards
 *  the emulator's own keyboard data to this session's PTY. */
-function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef, onNotice, interactive = false, onInput }) {
+function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef, onNotice, onClipboardNotice, interactive = false, onInput }) {
 	const hostRef = react.default.useRef(null);
 	const inputRef = react.default.useRef(null);
 	inputRef.current = interactive ? onInput : null;
@@ -14087,11 +14168,6 @@ function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef, onNotic
 			});
 			const fit = new import_addon_fit.FitAddon();
 			terminal.loadAddon(fit);
-			if (!interactive) terminal.attachCustomKeyEventHandler(() => false);
-			else terminal.onData((data) => inputRef.current?.(data));
-			terminal.open(host);
-			if (terminal.textarea) terminal.textarea.tabIndex = interactive ? 0 : -1;
-			if (interactive) terminal.focus();
 			const target = {
 				terminal,
 				fit,
@@ -14102,6 +14178,26 @@ function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef, onNotic
 				epoch,
 				sync: void 0
 			};
+			if (!interactive) terminal.attachCustomKeyEventHandler(() => false);
+			else {
+				terminal.attachCustomKeyEventHandler((event) => {
+					const action = terminalClipboardShortcut(event);
+					if (!action) return true;
+					if (event.type === "keydown") {
+						event.preventDefault();
+						event.stopPropagation();
+						if (!event.repeat) {
+							if (action === "copy") copyTerminalSelection(target, screenApiRef, onClipboardNotice);
+							else pasteTerminalClipboard(target, view, screenApiRef, onClipboardNotice);
+						}
+					}
+					return false;
+				});
+				terminal.onData((data) => inputRef.current?.(data));
+			}
+			terminal.open(host);
+			if (terminal.textarea) terminal.textarea.tabIndex = interactive ? 0 : -1;
+			if (interactive) terminal.focus();
 			target.sync = () => pump(target, false);
 			current = target;
 			screenApiRef.current = target;
@@ -14140,6 +14236,7 @@ function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef, onNotic
 		epoch,
 		screenApiRef,
 		onNotice,
+		onClipboardNotice,
 		interactive
 	]);
 	react.default.useEffect(() => {
@@ -14165,6 +14262,7 @@ function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef, onNotic
 		ref: hostRef,
 		"aria-label": interactive ? "原生 CLI 交互终端" : "只读终端画面",
 		role: "group",
+		title: interactive ? "复制选区：Ctrl+Shift+C 或 Ctrl+Insert（macOS ⌘C）；粘贴：Ctrl+Shift+V 或 Shift+Insert（macOS ⌘V）" : void 0,
 		style: interactive ? {
 			height: "100%",
 			minHeight: 0,
@@ -14381,6 +14479,7 @@ function NativeRemoteInput({ view, state }) {
 }
 function NativeOutput({ state, outputRef, screenApiRef, view, identity, interactive = false }) {
 	const [notice, setNotice] = react.default.useState("");
+	const [clipboardNotice, setClipboardNotice] = react.default.useState("");
 	if (!state) return null;
 	const sendTypedKeys = interactive && state.phase === "running" && !state.inputPaused ? (data) => {
 		Promise.resolve(view?.input(data)).catch(() => {});
@@ -14420,6 +14519,7 @@ function NativeOutput({ state, outputRef, screenApiRef, view, identity, interact
 		rows: state.rows,
 		screenApiRef,
 		onNotice: setNotice,
+		onClipboardNotice: setClipboardNotice,
 		interactive,
 		onInput: sendTypedKeys
 	})), showsScreen && notice && h$1("p", {
@@ -14430,7 +14530,16 @@ function NativeOutput({ state, outputRef, screenApiRef, view, identity, interact
 			margin: "6px 0 0",
 			whiteSpace: "normal"
 		}
-	}, notice));
+	}, notice), showsScreen && clipboardNotice && h$1("p", {
+		"data-native-cli-clipboard-notice": true,
+		role: "status",
+		style: {
+			color: "#f5c276",
+			margin: "6px 0 0",
+			whiteSpace: "normal",
+			overflowWrap: "anywhere"
+		}
+	}, clipboardNotice));
 }
 
 /** Native TUI fills the session's content area. Only the terminal and error/status text are rendered. */
