@@ -29313,6 +29313,103 @@ function createNativePresetDriver({ sessions, inventory, createNative, revealNat
 	};
 }
 
+/** Session content rendered through DSH's own Conversation main entry, so the official right Sidebar stays bound. */
+/**
+* Shadow DSH's shipped `main/conversation` cell only while a native preset owns the view.
+* The lower priority wins the keyed cell; disposing this entry restores the shipped panel.
+*/
+function createNativeConversationSurface({ slots, render, onShow }) {
+	if (typeof slots?.register !== "function" || typeof render !== "function") throw new TypeError("原生终端的主区呈现缺少 slot 注册或渲染入口");
+	let stop;
+	return {
+		show() {
+			if (stop) return;
+			const dispose = slots.register({
+				name: "main",
+				key: "conversation",
+				priority: -1
+			}, render);
+			if (typeof dispose !== "function") throw new TypeError("原生终端主区注册没有返回释放函数");
+			stop = dispose;
+			try {
+				onShow?.();
+			} catch (error) {
+				console.error("原生终端未能打开 DSH 官方文件侧边栏", error);
+			}
+		},
+		hide() {
+			if (!stop) return;
+			const dispose = stop;
+			stop = void 0;
+			dispose();
+		},
+		isShown() {
+			return stop !== void 0;
+		},
+		dispose() {
+			this.hide();
+		}
+	};
+}
+/**
+* Adapt the surface to the existing Conversation/global-panel visibility state machine.
+* The real DSH layout keeps `activePanelId === null`, which its right Sidebar requires.
+*/
+function createConversationSurfaceLayout(surface) {
+	return {
+		panelInfo: {
+			getSnapshot: () => ({ activePanelId: surface.isShown() ? NATIVE_MAIN_PANEL_ID : null }),
+			subscribe: () => () => {}
+		},
+		selectPanel(panelId) {
+			if (panelId === "native-cli") surface.show();
+			else if (panelId === null) surface.hide();
+			else throw new TypeError(`原生终端不接管其他主面板：${String(panelId)}`);
+		}
+	};
+}
+
+/** Reveal DSH's own files page beside a native terminal; this owns no file tree, filesystem API or files. */
+/**
+* Open the official `files` page at most once per native Session. User collapse is respected:
+* subsequent layout changes do not reopen it, and ordinary DSH controls/shortcuts remain authoritative.
+*/
+function createNativeFilesSidebar({ sidebarRight, sessions, layout, isActive, onError = console.error }) {
+	const offered = /* @__PURE__ */ new Set();
+	let disposed = false;
+	if (typeof sidebarRight?.openTab !== "function" || typeof sidebarRight.mounted?.getSnapshot !== "function" || typeof sidebarRight.mounted?.subscribe !== "function" || typeof sessions?.list?.getSnapshot !== "function" || typeof sessions.list.subscribe !== "function" || typeof layout?.panelInfo?.getSnapshot !== "function" || typeof layout.panelInfo.subscribe !== "function" || typeof isActive !== "function") throw new TypeError("原生终端文件侧边栏缺少 DSH 公开的右侧栏、会话或文件栏入口");
+	const attempt = () => {
+		if (disposed || !isActive()) return;
+		if ((layout.panelInfo.getSnapshot()?.activePanelId ?? null) !== null) return;
+		const snapshot = sessions.list.getSnapshot();
+		const sessionId = mainViewSessionId(snapshot);
+		if (!sessionId || nativePresetOfSession(snapshot, sessionId) === null) return;
+		if (sidebarRight.mounted.getSnapshot() !== sessionId) return;
+		if (offered.has(sessionId)) return;
+		offered.add(sessionId);
+		try {
+			sidebarRight.openTab("files");
+		} catch (error) {
+			onError("原生终端未能打开 DSH 官方文件侧边栏", error);
+		}
+	};
+	const offMounted = sidebarRight.mounted.subscribe(attempt);
+	const offPanel = layout.panelInfo.subscribe(attempt);
+	const offSessions = sessions.list.subscribe(attempt);
+	attempt();
+	return {
+		attempt,
+		dispose() {
+			if (disposed) return;
+			disposed = true;
+			offMounted();
+			offPanel();
+			offSessions();
+			offered.clear();
+		}
+	};
+}
+
 /** Client UI assembly. The terminal is owned by its session; no new shell or terminal API. */
 const inject = [
 	"slots",
@@ -29417,12 +29514,7 @@ async function apply(ctx) {
 		const inventory = nativeInventoryState({ list: (request) => transport.list(request) });
 		disposers.push(ctx.effect(() => () => inventory.dispose(), "native-cli: release inventory"));
 		const failures = createNativePresetFailures();
-		let visibility;
-		const revealNativeSession = (sessionId) => visibility ? visibility.admit(sessionId) : false;
-		disposers.push(ctx.slots.inject("main", () => ctx.slots.register({
-			name: "main",
-			key: NATIVE_MAIN_PANEL_ID
-		}, (props) => react.default.createElement(NativeMainWorkspace, {
+		const renderNative = (props) => react.default.createElement(NativeMainWorkspace, {
 			useSessions: props.useSessions,
 			createNative,
 			inventory,
@@ -29430,10 +29522,39 @@ async function apply(ctx) {
 			retryTransition: () => {
 				presetDriver?.retry();
 			}
-		}))));
+		});
+		let visibility;
+		const revealNativeSession = (sessionId) => visibility ? visibility.admit(sessionId) : false;
+		disposers.push(ctx.slots.inject("main", () => ctx.slots.register({
+			name: "main",
+			key: NATIVE_MAIN_PANEL_ID
+		}, renderNative)));
 		const sessions = ctx.sessions ?? ctx.get?.("sessions");
 		const layout = ctx.get("layout");
-		visibility = createNativeCliVisibility({
+		const sidebarRight = ctx.get?.("sidebarRight");
+		let surface;
+		let filesSidebar;
+		if (typeof ctx.slots?.register === "function" && sidebarRight && typeof sidebarRight.openTab === "function" && typeof sidebarRight.mounted?.getSnapshot === "function" && typeof sidebarRight.mounted?.subscribe === "function" && layout && typeof layout.panelInfo?.getSnapshot === "function" && typeof layout.panelInfo.subscribe === "function") {
+			surface = createNativeConversationSurface({
+				slots: ctx.slots,
+				render: renderNative,
+				onShow: () => filesSidebar?.attempt()
+			});
+			filesSidebar = createNativeFilesSidebar({
+				sidebarRight,
+				sessions,
+				layout,
+				isActive: () => surface.isShown()
+			});
+			visibility = createNativeCliVisibility({
+				sessions,
+				inventory,
+				layout: createConversationSurfaceLayout(surface),
+				failures
+			});
+			disposers.push(ctx.effect(() => () => filesSidebar.dispose(), "native-cli: release official files sidebar"));
+			disposers.push(ctx.effect(() => () => surface.dispose(), "native-cli: release conversation surface"));
+		} else visibility = createNativeCliVisibility({
 			sessions,
 			inventory,
 			layout,
