@@ -141,7 +141,8 @@ slice does not alter them.
 - Confirmed exit with no result emits `turn-finished` (`cancelled` only for an
   explicit cancellation, otherwise `outcome-unknown`) before `quiescent`.
   Unknown exit evidence never emits `quiescent`.
-- `waitForSettled()` always settles to `'quiescent'` or `'cleanup-unknown'`.
+- Once `exit` is observed, `waitForSettled()` always settles to `'quiescent'`
+  or `'cleanup-unknown'`; without any exit observation it may stay pending.
   `waitForQuiescence()` resolves only with confirmed exit; once finalization
   ends with unknown exit, current and future callers reject with
   `ClaudeAdapterError('quiescence-unknown')` instead of waiting forever.

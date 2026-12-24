@@ -261,9 +261,10 @@ export class ClaudeSessionAdapter {
   }
 
   /**
-   * Always-settling observation of terminal cleanup: 'quiescent' only after
-   * confirmed exit with no pending work, otherwise 'cleanup-unknown'. Unlike
-   * waitForQuiescence it never rejects on unknown exit evidence.
+   * Terminal-cleanup observation that, once `exit` is observed, always settles
+   * to 'quiescent' (confirmed exit with no pending work) or 'cleanup-unknown'
+   * (including unknown exit). Unlike waitForQuiescence it never rejects on
+   * unknown exit evidence. Without any exit observation it may stay pending.
    */
   async waitForSettled(): Promise<'quiescent' | 'cleanup-unknown'> {
     if (this.#quiescent) return 'quiescent'
