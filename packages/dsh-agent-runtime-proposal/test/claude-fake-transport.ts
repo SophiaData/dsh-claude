@@ -17,6 +17,7 @@ export interface FakeClaudeBehavior {
   readonly init?: { readonly sessionId?: string; readonly cwd?: string }
   readonly onSubmit?: (session: FakeClaudeSession, prompt: string) => void | Promise<void>
   readonly onInterrupt?: (session: FakeClaudeSession) => void | Promise<void>
+  readonly onTerminate?: (session: FakeClaudeSession) => void | Promise<void>
   readonly onClose?: (session: FakeClaudeSession) => void | Promise<void>
 }
 
@@ -25,6 +26,7 @@ export class FakeClaudeSession implements ClaudeTransportSession {
   readonly prompts: string[] = []
   readonly abortController = new AbortController()
   interruptCalls = 0
+  terminateCalls = 0
   closeCalls = 0
   readonly exit: Promise<ClaudeTransportExit>
   readonly #behavior: FakeClaudeBehavior
@@ -79,6 +81,15 @@ export class FakeClaudeSession implements ClaudeTransportSession {
     this.interruptCalls += 1
     await this.#behavior.onInterrupt?.(this)
     return undefined
+  }
+
+  async terminate(): Promise<void> {
+    this.terminateCalls += 1
+    if (this.#behavior.onTerminate) {
+      await this.#behavior.onTerminate(this)
+    } else {
+      this.finish('exited')
+    }
   }
 
   async close(): Promise<void> {
@@ -165,6 +176,20 @@ export function claudeAssistantText(uuid: string, text: string): SDKMessage {
       content: [{ type: 'text', text, citations: null }], stop_reason: null, stop_sequence: null,
       usage: { input_tokens: 0, output_tokens: 0 },
     },
+  } as unknown as SDKMessage
+}
+
+export function claudeStreamMessageStart(uuid: string): SDKMessage {
+  return {
+    type: 'stream_event', uuid, session_id: 'fake-sdk-session', parent_tool_use_id: null,
+    event: { type: 'message_start', message: { id: `fake-message-${uuid}`, role: 'assistant' } },
+  } as unknown as SDKMessage
+}
+
+export function claudeStreamMessageStop(uuid: string): SDKMessage {
+  return {
+    type: 'stream_event', uuid, session_id: 'fake-sdk-session', parent_tool_use_id: null,
+    event: { type: 'message_stop' },
   } as unknown as SDKMessage
 }
 

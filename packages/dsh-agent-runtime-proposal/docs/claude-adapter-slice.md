@@ -15,9 +15,9 @@ typecheck plus a fake-transport matrix only.
 
 | File | Responsibility |
 | --- | --- |
-| `src/claude/port.ts` | Internal `ClaudeTransport`, `ClaudeTransportSession`, `ClaudeSessionRef`, structured control commands, receipts and events. |
+| `src/claude/port.ts` | Internal `ClaudeTransport`, `ClaudeTransportSession` (including `terminate()`), injected `ClaudeWriteAuthority`, `ClaudeSessionRef`, structured control commands, receipts and events. |
 | `src/claude/mapper.ts` | Pure permission gate, SDK `system/init` and tool-result readers, secret redactor and per-turn message mapper. No I/O or clock. |
-| `src/claude/adapter.ts` | Stateful coordinator driven only by an injected `ClaudeTransport`. It tracks the session generation, one active turn, approvals, tools and command idempotency. |
+| `src/claude/adapter.ts` | Stateful coordinator driven only by an injected `ClaudeTransport`, required explicit generation, injected Host `ClaudeWriteAuthority` and optional bounded cancel timer. It tracks one active turn, approvals, tools, command idempotency and independent cleanup. |
 
 These are prototype boundaries, not new DSH APIs. The M1 wire contract and
 implementation were already reviewed and frozen in its own draft PR; this
@@ -27,19 +27,32 @@ slice does not alter them.
 
 ### Session identity and restore
 
-- Only an SDK `system/init` establishes `sessionId`, `cwd` and the frozen
-  policy. `session-ready` is emitted once; a repeated identical init is
-  ignored, while changed identity closes the transport without another ready.
+- `system/init` is per-turn metadata, not a process-start handshake. The Query
+  launch directory is the immutable session binding and permission root in
+  `sessionRef.workingDirectory`; CLI-reported cwd may change after a foreground
+  Bash `cd`, including on a resumed session. Such a change updates only
+  `adapter.reportedWorkingDirectory` and never replaces the launch cwd.
+- The first fresh init must report the requested launch cwd. The first resume
+  init must report the persisted `sessionId`; its reported cwd is metadata
+  only. Every later init must keep the session id accepted by that Query's
+  first init; a different/malformed identity closes the transport without
+  another `session-ready`. `session-ready` is emitted exactly once.
 - A requested restore is checked before any launch: original `sessionId`,
-  working directory and complete permission policy must match exactly.
-  Mismatch rejects with `resume-mismatch` and performs zero transport launches.
-- A restore launch must return the original SDK session ID and directory in
-  init. A wrong ID/directory rejects and closes the launched transport without
-  emitting `session-ready`. A fresh session with the wrong directory is
-  likewise refused.
+  requested launch working directory and complete permission policy must match
+  exactly. Mismatch rejects with `resume-mismatch` and performs zero transport
+  launches.
 - A rejected or mismatched restore never silently falls back to another
   conversation. Starting fresh is an explicit separate adapter with a new
-  caller-supplied generation.
+  caller-supplied generation and authority.
+- Generation and `ClaudeWriteAuthority` are mandatory; there is no default
+  generation. The adapter consults the Host-injected authority before
+  transport launch, submit, allowing a tool and issuing cancel interrupt. Once
+  revoked, old adapters reject commands as `stale-generation` and deny late
+  permission callbacks even if their local generation label still matches.
+  Events remain generation-tagged; the Host must discard events from a
+  non-current generation. This injected synchronous port is **not** a durable
+  DSH lease: real persistence across windows/restarts and Host enforcement
+  remain upstream work.
 
 ### Permissions and tool lifecycle
 
@@ -50,6 +63,12 @@ slice does not alter them.
   `approval-resolved` and then exactly one `tool-started`; only then is the
   SDK permission callback resolved `allow`. `deny`, expiry and cancellation
   never start the tool and resolve the callback `deny`.
+- Approval allow also re-checks the same generation's authority, ready state,
+  release/cleanup state and that the turn was not cancelled. A callback that
+  arrives after an accepted cancel is denied before any pending approval is
+  created; late decisions and fabricated IDs are rejected without an allow or
+  new tool lifecycle event. While cancellation is pending, new submits are
+  refused as `cancellation-pending`.
 - An approval decision must match the active `turnId` and `approvalId` in the
   same generation. Wrong-turn, late and malformed decisions have no effect.
   Duplicate callback while pending reuses one decision; duplicate pending
@@ -63,13 +82,19 @@ slice does not alter them.
 
 ### Text and result mapping
 
-- Only a successful `result` or a stream `content_block_delta` text delta is
-  emitted as `text-delta`. Duplicate partial UUIDs, subagent frames
-  (`parent_tool_use_id != null`) and duplicate complete assistant text are
-  ignored. A successful final result is emitted once if no streamed text
-  existed, and never appended again when it merely repeats streamed text.
-- If a successful result contradicts already streamed raw text, the mapper
-  does not claim `completed`: it emits `turn-finished` with `outcome-unknown`.
+- Streamed text is bounded by assistant `message_start`/`message_stop` events.
+  All top-level assistant text segments may be emitted as `text-delta`, while
+  only the last text-bearing assistant message is reconciled with
+  `result.result`. Pre-tool prose in an earlier message therefore does not
+  cause a false `outcome-unknown` for a normal tool-use turn. A delta after
+  `message_stop` without a new `message_start` is ignored; a delta before any
+  `message_start` opens an implicit fixture segment.
+- Duplicate partial UUIDs, subagent frames (`parent_tool_use_id != null`) and
+  duplicate complete assistant text are ignored. A successful final result is
+  emitted once if no streamed text existed, and never appended again when it
+  merely repeats streamed text.
+- If a successful result contradicts the final text segment, the mapper does
+  not claim `completed`: it emits `turn-finished` with `outcome-unknown`.
 - Error results emit `turn-finished` with `failed` (or `cancelled` when the
   Host explicitly cancelled that turn) and never copy raw error strings.
 - All frames after a finished turn, including late deltas, duplicate results
@@ -80,10 +105,18 @@ slice does not alter them.
 ### Cancellation, loss and quiescence
 
 - `command.cancel` returns `accepted` and emits `cancel-observed`; neither is
-  quiescence. Cancel resolves a still-pending approval as cancelled and asks
-  the transport to interrupt. It does **not** synthesize a completed running
-  tool: without an actual SDK tool result, process exit closes it as
-  `outcome-unknown`.
+  quiescence. Cancel resolves a still-pending approval as cancelled, fails
+  closed for new callbacks/decisions and asks the transport to interrupt once.
+  It does **not** synthesize a completed running tool: without an actual SDK
+  tool result, process exit closes it as `outcome-unknown`.
+- If `interrupt()` rejects, or the injected grace timer (default 5000 ms)
+  expires before confirmed exit, the adapter escalates to `session.terminate()`
+  and closes the transport. A successful interrupt receipt still never emits
+  `quiescent`. The timer is injectable so tests use deterministic callbacks;
+  a callback after terminal finalization is inert. If revocation happened
+  mid-cancel, no further interrupt control write is sent to the stale
+  conversation, but termination of the adapter's own process remains allowed
+  as cleanup.
 - Quiescence is emitted only after the transport iterator ended **and** the
   injected transport's `exit` observation reported confirmed process exit,
   with no remaining active turn or pending tool. A transport exception text,
@@ -91,6 +124,10 @@ slice does not alter them.
 - Confirmed exit with no result emits `turn-finished` (`cancelled` only for an
   explicit cancellation, otherwise `outcome-unknown`) before `quiescent`.
   Unknown exit evidence never emits `quiescent`.
+- `waitForSettled()` always settles to `'quiescent'` or `'cleanup-unknown'`.
+  `waitForQuiescence()` resolves only with confirmed exit; once finalization
+  ends with unknown exit, current and future callers reject with
+  `ClaudeAdapterError('quiescence-unknown')` instead of waiting forever.
 - If `transport.submit` rejects, delivery is ambiguous: the receipt is
   `outcome-unknown / acceptance-unknown`, no turn is published, buffered SDK
   frames are discarded, the command ID is never resent, and new commands are
@@ -98,26 +135,47 @@ slice does not alter them.
   later lost, completion becomes `outcome-unknown` and retries return the
   original receipt without another send. After confirmed exit, fresh work is
   `not-connected`.
-- `release` is refused while a turn/tool is active or unresolved. Otherwise
-  it requests close and returns `completed` only if quiescence is confirmed;
-  close failure or unknown exit yields `outcome-unknown / completion-unknown`.
+- An in-flight `session.submit()` counts as pending work: `release` is refused
+  with `not-quiescent` until delivery settles. After the await, submit rechecks
+  release, cleanup (`terminate`), phase, session and authority; if any changed
+  it returns `outcome-unknown / completion-unknown`, stores that receipt, sets
+  the unresolved outcome and never emits `turn-started` or an accepted
+  receipt. Release after cleanup began is `cleanup-pending`; submit during
+  release is `release-pending`.
+- `release` is refused while a turn/tool/submit is active or unresolved.
+  Otherwise it requests close and returns `completed` only if quiescence is
+  confirmed; close failure or unknown exit yields
+  `outcome-unknown / completion-unknown`.
+- `terminate()` is a separate idempotent cleanup API, not a command receipt.
+  It always attempts forced termination and close even when `release` is
+  refused due to an unresolved outcome or write authority was revoked. It
+  waits for the exit observation and returns `{ status: 'quiescent' }` only
+  for confirmed evidence, else `{ status: 'cleanup-unknown' }`. It never
+  clears the stored unresolved outcome or re-enables writes.
 
 ### Redaction limits
 
 Known secrets explicitly supplied for redaction, common Bearer/API-key-shaped
 values and key/value credential patterns are scrubbed before events leave the
 adapter. Text deltas withhold a bounded tail so a marker split across SDK
-chunks is not emitted in raw form. This is defence in depth, not a guarantee
+  chunks is not emitted in raw form; each assistant segment flushes its own
+  withheld tail at `message_stop`/`message_start`/result. This is defence in
+  depth, not a guarantee
 for arbitrary unregistered secrets or every provider encoding; real
 credentials are never used in fixtures or stored in receipts.
 
 ## Evidence boundary
 
-Tests use `FakeClaudeTransport` only. They model duplicate/out-of-order frames,
-allow/deny/expiry, cancellation at both phases, stream/send loss, late frames,
-confirmed and unknown exit, exact/mismatched restore, malformed init and
-split-delta redaction. Passing proves the prototype's state machine and
-type-level compatibility with the locked declarations, not real SDK behavior.
+Tests use `FakeClaudeTransport`, a `FixtureWriteAuthority` and a manual cancel
+timer only. They model duplicate/out-of-order frames, multi-segment text across
+a tool call, allow/deny/expiry, cancellation at both phases, late callbacks and
+decisions after cancel and after revocation, interrupt rejection and grace
+expiry, forced-termination failure with unknown exit, pending waiters,
+in-flight submit versus release/cleanup/revocation, unresolved cleanup,
+duplicate/revoked generations, per-turn cwd changes, exact/mismatched restore,
+malformed init and split-delta redaction. Passing proves the prototype's state
+machine and type-level compatibility with the locked declarations, not real
+SDK behavior.
 
 Still unverified and outside this slice:
 
@@ -126,7 +184,8 @@ Still unverified and outside this slice:
 - whether production SDK settings route every executed tool through the
   permission callback, and whether tool execution can start before it;
 - real interrupt timing, termination, process-tree/orphan cleanup and durable
-  resume across OS process boundaries;
+  resume across OS process boundaries, and a durable Host-owned write lease
+  that fences old windows/processes (the injected authority here is a port);
 - a real DSH Host choosing this executor, persisting ownership/cursors,
   rendering structured events, suppressing its own native model loop, and
   preventing a second model call. No Host/UI/preset integration is included.

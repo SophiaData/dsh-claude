@@ -14,6 +14,8 @@ import {
   claudePlainUser,
   claudeResultError,
   claudeResultSuccess,
+  claudeStreamMessageStart,
+  claudeStreamMessageStop,
   claudeTextDelta,
   claudeToolResult,
 } from './claude-fake-transport.ts'
@@ -121,5 +123,48 @@ describe('pure Claude mapper and policy gate', () => {
     expect(serialized).not.toContain('fakeBearerToken123')
     expect(serialized).not.toContain('NOTAREALKEY0123456789')
     expect(events.at(-1)).toMatchObject({ kind: 'turn-finished', outcome: 'completed' })
+  })
+
+  it('bounds streamed text by assistant message and reconciles only the last text-bearing segment', () => {
+    const mapper = new ClaudeMessageMapper(2, 'turn-segmented')
+    const pre = 'Checking the fixture before the tool call. '
+    const answer = 'The tool finished; here is the final answer.'
+    const events: ClaudeEvent[] = []
+    events.push(...mapper.map(claudeStreamMessageStart('msg1-start')))
+    events.push(...mapper.map(claudeTextDelta('msg1-delta', pre)))
+    events.push(...mapper.map(claudeStreamMessageStop('msg1-stop')))
+    // A tool-use-only message or a late delta after message_stop must not be
+    // appended to the closed answer segment before the next message_start.
+    expect(mapper.map(claudeTextDelta('out-of-order-after-stop', 'MUST NOT APPEAR'))).toEqual([])
+    events.push(...mapper.map(claudeAssistantText('assistant-1', pre)))
+    expect(deltaText(events)).toBe(pre)
+
+    events.push(...mapper.map(claudeStreamMessageStart('msg2-start')))
+    events.push(...mapper.map(claudeTextDelta('msg2-delta', answer)))
+    events.push(...mapper.map(claudeStreamMessageStop('msg2-stop')))
+    events.push(...mapper.map(claudeAssistantText('assistant-2', answer)))
+    // result.result carries only the final assistant message, not pre-tool
+    // prose from the earlier message.
+    events.push(...mapper.map(claudeResultSuccess('result-segmented', answer)))
+    expect(deltaText(events)).toBe(pre + answer)
+    expect(events.at(-1)).toEqual({
+      kind: 'turn-finished', generation: 2, turnId: 'turn-segmented', outcome: 'completed',
+    })
+    expect(mapper.finished).toBe(true)
+    expect(mapper.map(claudeResultSuccess('result-duplicate', 'ignored'))).toEqual([])
+
+    // A contradiction in the final segment is still outcome-unknown even when
+    // the pre-tool segment was emitted earlier.
+    const divergent = new ClaudeMessageMapper(1, 'turn-segmented-divergent')
+    const partial: ClaudeEvent[] = []
+    partial.push(...divergent.map(claudeStreamMessageStart('bad-start-1')))
+    partial.push(...divergent.map(claudeTextDelta('bad-pre', pre)))
+    partial.push(...divergent.map(claudeStreamMessageStop('bad-stop-1')))
+    partial.push(...divergent.map(claudeStreamMessageStart('bad-start-2')))
+    partial.push(...divergent.map(claudeTextDelta('bad-answer', answer)))
+    partial.push(...divergent.map(claudeStreamMessageStop('bad-stop-2')))
+    const mismatch = divergent.map(claudeResultSuccess('bad-result', 'A different final answer.'))
+    expect(deltaText([...partial, ...mismatch])).toBe(pre + answer)
+    expect(mismatch.at(-1)).toMatchObject({ kind: 'turn-finished', outcome: 'outcome-unknown' })
   })
 })

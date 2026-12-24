@@ -61,12 +61,32 @@ export type ClaudeTransportExit =
 export interface ClaudeTransportSession extends AsyncIterable<ClaudeSdkMessage> {
   submit(prompt: string): Promise<void>
   interrupt(): Promise<unknown>
+  /**
+   * Force-stop the owned process tree. Resolving proves only that a stop was
+   * requested, never that the process exited. A refusal or missing exit
+   * observation must surface through `exit` as unknown; `exit` must settle
+   * with confirmed exit or explicit unknown rather than hang forever.
+   */
+  terminate(): Promise<unknown>
   close(): void | Promise<void>
   readonly exit: Promise<ClaudeTransportExit>
 }
 
 export interface ClaudeTransport {
   launch(input: ClaudeTransportLaunch): Promise<ClaudeTransportSession>
+}
+
+/**
+ * Synchronous, Host-supplied single-writer fence for this internal slice.
+ * `isCurrent(g)` must be false for every older generation after a new owner is
+ * granted. It is an injected test port, not a durable DSH lease: production
+ * use requires a Host-owned authority that persists the current generation
+ * across windows and process restarts. The adapter consults it before
+ * conversational side effects (launch, submit, allowing a tool, interrupt).
+ * Explicit `terminate()` cleanup is still allowed after revocation.
+ */
+export interface ClaudeWriteAuthority {
+  isCurrent(generation: number): boolean
 }
 
 /** Structured internal control commands; not the M1 wire protocol or a Host RPC. */
@@ -96,6 +116,7 @@ export type ClaudeRejectCode =
   | 'no-active-turn'
   | 'cancellation-pending'
   | 'release-pending'
+  | 'cleanup-pending'
   | 'approval-not-found'
   | 'approval-already-resolved'
   | 'not-quiescent'

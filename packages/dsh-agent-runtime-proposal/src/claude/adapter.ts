@@ -26,12 +26,15 @@ import type {
   ClaudeTransport,
   ClaudeTransportExit,
   ClaudeTransportSession,
+  ClaudeWriteAuthority,
 } from './port.ts'
 
 export type ClaudeAdapterErrorCode =
   | 'launch-failed'
   | 'resume-mismatch'
   | 'init-mismatch'
+  | 'stale-generation'
+  | 'quiescence-unknown'
   | 'approval-not-found'
   | 'approval-already-resolved'
 
@@ -49,12 +52,28 @@ export interface ClaudeAdapterOptions {
   readonly transport: ClaudeTransport
   readonly workingDirectory: string
   readonly permissionPolicy: RuntimePermissionPolicy
-  readonly generation?: number
+  /** Must be supplied explicitly; there is no implicit generation 1. */
+  readonly generation: number
+  /** Host-injected single-writer fence consulted before conversational effects. */
+  readonly writeAuthority: ClaudeWriteAuthority
   /** Present only when restoring this exact external session, directory and policy. */
   readonly resume?: ClaudeSessionRef
   /** Optional explicitly supplied values to scrub from mapped output; never persisted. */
   readonly redactSecrets?: readonly string[]
   readonly idFactory?: (prefix: string) => string
+  /** Grace after an interrupt request before escalating to terminate. Default 5000 ms. */
+  readonly cancelGraceMs?: number
+  /** Injectable bounded timer used only for cancel escalation tests/embedding. */
+  readonly timers?: ClaudeCancelTimers
+}
+
+export interface ClaudeCancelTimers {
+  schedule(delayMs: number, callback: () => void): () => void
+}
+
+/** Cleanup result. It never clears an unresolved business outcome or grants write authority. */
+export interface ClaudeCleanupResult {
+  readonly status: 'quiescent' | 'cleanup-unknown'
 }
 
 type Phase = 'starting' | 'ready' | 'disconnected' | 'exited' | 'released' | 'failed'
@@ -89,6 +108,22 @@ interface StoredCommand {
 interface InFlightCommand {
   readonly fingerprint: string
   readonly promise: Promise<ClaudeCommandReceipt>
+}
+
+interface CancelEscalation {
+  readonly turnId: string
+  readonly cancelCommandId: string
+  graceCancel: (() => void) | null
+  interrupted: boolean
+  escalated: boolean
+}
+
+const defaultTimers: ClaudeCancelTimers = {
+  schedule(delayMs, callback) {
+    const handle = setTimeout(callback, delayMs)
+    ;(handle as { unref?: () => void }).unref?.()
+    return () => clearTimeout(handle)
+  },
 }
 
 export function claudeCommandFingerprint(command: ClaudeCommand): string {
@@ -127,6 +162,9 @@ export class ClaudeSessionAdapter {
   readonly #transport: ClaudeTransport
   readonly #workingDirectory: string
   readonly #policy: RuntimePermissionPolicy
+  readonly #writeAuthority: ClaudeWriteAuthority
+  readonly #cancelGraceMs: number
+  readonly #timers: ClaudeCancelTimers
   readonly #requestedResume: ClaudeSessionRef | null
   readonly #redactor: ClaudeRedactor
   readonly #newId: (prefix: string) => string
@@ -135,7 +173,7 @@ export class ClaudeSessionAdapter {
   readonly #approvals = new Map<string, ToolRecord>()
   readonly #commands = new Map<string, StoredCommand>()
   readonly #inFlight = new Map<string, InFlightCommand>()
-  readonly #quiescentWaiters: Array<() => void> = []
+  readonly #quiescentWaiters: Array<{ resolve: () => void; reject: (error: Error) => void }> = []
   readonly #readyPromise: Promise<void>
   readonly #finalizedPromise: Promise<void>
   #resolveReady!: () => void
@@ -145,6 +183,7 @@ export class ClaudeSessionAdapter {
   #emittedReady = false
   #session: ClaudeTransportSession | null = null
   #ref: ClaudeSessionRef | null = null
+  #reportedCwd: string | null = null
   #phase: Phase = 'starting'
   #turn: ActiveTurn | null = null
   #exitInfo: ClaudeTransportExit | null = null
@@ -153,20 +192,33 @@ export class ClaudeSessionAdapter {
   #quiescent = false
   #submitting = false
   #releasing = false
+  #terminating = false
+  #terminatePromise: Promise<ClaudeCleanupResult> | null = null
   #buffered: SDKMessage[] = []
   #unresolvedCommandId: string | null = null
   #closePromise: Promise<void> | null = null
+  #cancelEscalation: CancelEscalation | null = null
 
   private constructor(options: ClaudeAdapterOptions) {
     if (options.workingDirectory.length === 0) throw new ClaudeAdapterError('launch-failed', 'workingDirectory 不能为空')
-    const generation = options.generation ?? 1
+    const generation = options.generation
     if (!Number.isSafeInteger(generation) || generation < 1) {
-      throw new ClaudeAdapterError('launch-failed', 'generation 必须为正整数')
+      throw new ClaudeAdapterError('launch-failed', 'generation 必须显式提供且为正整数')
+    }
+    if (typeof options.writeAuthority?.isCurrent !== 'function') {
+      throw new ClaudeAdapterError('launch-failed', '必须注入宿主提供的 writeAuthority，generation 不是本地默认标签')
+    }
+    const cancelGraceMs = options.cancelGraceMs ?? 5000
+    if (!Number.isFinite(cancelGraceMs) || cancelGraceMs < 0) {
+      throw new ClaudeAdapterError('launch-failed', 'cancelGraceMs 必须为非负有限数')
     }
     this.generation = generation
     this.#transport = options.transport
     this.#workingDirectory = options.workingDirectory
     this.#policy = clonePolicy(options.permissionPolicy)
+    this.#writeAuthority = options.writeAuthority
+    this.#cancelGraceMs = cancelGraceMs
+    this.#timers = options.timers ?? defaultTimers
     this.#redactor = new ClaudeRedactor(options.redactSecrets ?? [])
     this.#newId = options.idFactory ?? (prefix => `${prefix}-${randomUUID()}`)
     this.#requestedResume = options.resume ? cloneRef(options.resume) : null
@@ -193,10 +245,65 @@ export class ClaudeSessionAdapter {
   get phase(): string { return this.#phase }
   get events(): readonly ClaudeEvent[] { return structuredClone(this.#events) }
   get sessionRef(): ClaudeSessionRef | null { return this.#ref ? cloneRef(this.#ref) : null }
+  /** Last CLI-reported cwd (per-turn metadata). Never replaces the launch cwd or policy root. */
+  get reportedWorkingDirectory(): string | null { return this.#reportedCwd }
 
   async waitForQuiescence(): Promise<void> {
     if (this.#quiescent) return
-    await new Promise<void>(resolve => { this.#quiescentWaiters.push(resolve) })
+    if (this.#finalized) throw this.#quiescenceUnknownError()
+    await new Promise<void>((resolve, reject) => {
+      this.#quiescentWaiters.push({ resolve, reject })
+    })
+  }
+
+  /**
+   * Always-settling observation of terminal cleanup: 'quiescent' only after
+   * confirmed exit with no pending work, otherwise 'cleanup-unknown'. Unlike
+   * waitForQuiescence it never rejects on unknown exit evidence.
+   */
+  async waitForSettled(): Promise<'quiescent' | 'cleanup-unknown'> {
+    if (this.#quiescent) return 'quiescent'
+    if (this.#finalized) return 'cleanup-unknown'
+    await this.#finalizedPromise
+    return this.#quiescent ? 'quiescent' : 'cleanup-unknown'
+  }
+
+  #quiescenceUnknownError(): ClaudeAdapterError {
+    return new ClaudeAdapterError('quiescence-unknown',
+      'Claude transport reached a terminal state without confirmed process exit; quiescence is unknown')
+  }
+
+  /**
+   * Independent resource cleanup for the current owner. It is intentionally
+   * not a ClaudeCommand/release receipt: it still runs when a prior outcome is
+   * unresolved or the write authority was revoked, and it never clears that
+   * unresolved outcome. It force-terminates and closes the transport, then
+   * reports quiescence only from the exit observation. Idempotent.
+   */
+  async terminate(): Promise<ClaudeCleanupResult> {
+    if (this.#terminatePromise !== null) return this.#terminatePromise
+    this.#terminatePromise = this.#terminateNow()
+    return this.#terminatePromise
+  }
+
+  async #terminateNow(): Promise<ClaudeCleanupResult> {
+    if (this.#finalized) {
+      return { status: this.#quiescent ? 'quiescent' : 'cleanup-unknown' }
+    }
+    this.#terminating = true
+    const state = this.#cancelEscalation
+    if (state) {
+      state.graceCancel?.()
+      state.graceCancel = null
+      state.escalated = true
+    }
+    const session = this.#session
+    if (session) {
+      try { await session.terminate() } catch { /* exit observation still decides */ }
+      try { await this.#closeSession() } catch { /* exit observation still decides */ }
+    }
+    await this.#finalizedPromise
+    return { status: this.#quiescent ? 'quiescent' : 'cleanup-unknown' }
   }
 
   async submit(command: Extract<ClaudeCommand, { kind: 'command.submit' }>): Promise<ClaudeCommandReceipt> {
@@ -230,6 +337,11 @@ export class ClaudeSessionAdapter {
   }
 
   async #startTransport(): Promise<void> {
+    if (!this.#hasAuthority()) {
+      this.#phase = 'failed'
+      this.#readySettled = true
+      throw new ClaudeAdapterError('stale-generation', '该 generation 不持有当前写入授权，未启动 transport')
+    }
     let session: ClaudeTransportSession
     try {
       session = await this.#transport.launch({
@@ -263,6 +375,14 @@ export class ClaudeSessionAdapter {
 
   #errorText(error: unknown): string {
     return this.#redactor.redact(error instanceof Error ? error.message : String(error))
+  }
+
+  #hasAuthority(): boolean {
+    try {
+      return this.#writeAuthority.isCurrent(this.generation) === true
+    } catch {
+      return false
+    }
   }
 
   #closeSession(): Promise<void> {
@@ -319,6 +439,7 @@ export class ClaudeSessionAdapter {
   #maybeFinalize(): void {
     if (this.#finalized || !this.#readerEnded || this.#exitInfo === null) return
     this.#finalized = true
+    this.#stopCancelEscalation()
     const confirmedExit = this.#exitInfo.kind === 'exited'
     if (!this.#readySettled) {
       this.#rejectReadyOnce(new ClaudeAdapterError('launch-failed',
@@ -341,9 +462,23 @@ export class ClaudeSessionAdapter {
     if (confirmedExit && this.#emittedReady && !this.#quiescent) {
       this.#quiescent = true
       this.#emit({ kind: 'quiescent', generation: this.generation })
-      for (const resolve of this.#quiescentWaiters.splice(0)) resolve()
+      for (const waiter of this.#quiescentWaiters.splice(0)) waiter.resolve()
+    } else if (!this.#quiescent) {
+      // Exit is already terminal but unconfirmed: no future evidence can turn
+      // it into quiescence. Wake every waiter with a typed error.
+      const error = this.#quiescenceUnknownError()
+      for (const waiter of this.#quiescentWaiters.splice(0)) waiter.reject(error)
     }
     this.#resolveFinalized()
+  }
+
+  #stopCancelEscalation(): void {
+    const state = this.#cancelEscalation
+    if (state === null) return
+    state.graceCancel?.()
+    state.graceCancel = null
+    state.escalated = true
+    this.#cancelEscalation = null
   }
 
   #handleSdkMessage(message: SDKMessage): void {
@@ -374,21 +509,33 @@ export class ClaudeSessionAdapter {
     const init = readClaudeSessionInit(message)
     if (!this.#emittedReady) {
       if (this.#phase !== 'starting') return
+      if (!this.#hasAuthority()) {
+        this.#phase = 'failed'
+        this.#rejectReadyOnce(new ClaudeAdapterError('stale-generation', '初始化期间写入授权已失效'))
+        void this.#closeSession().catch(() => undefined)
+        return
+      }
       const resume = this.#requestedResume
-      const mismatch = init === null || init.cwd !== this.#workingDirectory
-        || (resume !== null && (init.sessionId !== resume.sessionId || init.cwd !== resume.workingDirectory))
+      // system/init is per-turn metadata. A fresh launch checks its initial
+      // cwd against the immutable launch root; a resume checks the persisted
+      // Claude session id, because a foreground `cd` can change reported cwd.
+      const mismatch = init === null
+        || (resume !== null ? init.sessionId !== resume.sessionId : init.cwd !== this.#workingDirectory)
       if (mismatch) {
         this.#phase = 'failed'
         this.#rejectReadyOnce(new ClaudeAdapterError(resume !== null ? 'resume-mismatch' : 'init-mismatch',
           resume !== null
-            ? 'SDK 初始化未返回原恢复会话与目录，拒绝继续该所有权'
-            : 'SDK 初始化目录与请求的工作目录不一致'))
+            ? 'SDK 初始化未返回原恢复会话 ID，拒绝继续该所有权'
+            : '首次 SDK 初始化目录与请求的启动工作目录不一致'))
         void this.#closeSession().catch(() => undefined)
         return
       }
+      this.#reportedCwd = init.cwd
       const ref: ClaudeSessionRef = {
         sessionId: init.sessionId,
-        workingDirectory: init.cwd,
+        // The launch root stays immutable even if a resumed CLI reports a
+        // different per-turn cwd after `cd`.
+        workingDirectory: this.#workingDirectory,
         permissionPolicy: clonePolicy(this.#policy),
       }
       this.#ref = ref
@@ -399,10 +546,14 @@ export class ClaudeSessionAdapter {
       this.#resolveReady()
       return
     }
-    // The SDK may repeat init on reconnect; only an identical identity is benign.
-    if (init !== null && this.#ref !== null && init.sessionId === this.#ref.sessionId
-      && init.cwd === this.#ref.workingDirectory) return
-    if (this.#phase === 'ready') {
+    if (this.#ref === null) return
+    // Every later init must keep the accepted session id. Its reported cwd is
+    // only display/binding metadata and may legitimately change after `cd`.
+    if (init !== null && init.sessionId === this.#ref.sessionId) {
+      this.#reportedCwd = init.cwd
+      return
+    }
+    if (this.#phase === 'ready' || this.#phase === 'starting') {
       this.#phase = 'disconnected'
       void this.#closeSession().catch(() => undefined)
     }
@@ -410,7 +561,12 @@ export class ClaudeSessionAdapter {
 
   readonly #onPermissionRequest: ClaudePermissionHandler = async (toolName, _input, options) => {
     const turn = this.#turn
-    if (!turn || this.#phase !== 'ready') {
+    // Fail closed once cancellation was accepted, cleanup/release began, or
+    // this generation lost write authority. This check precedes duplicate
+    // lookup so a callback arriving after cancellation cannot reuse or create
+    // a pending approval that could later be approved.
+    if (!turn || this.#phase !== 'ready' || turn.cancelCommandId !== null
+      || this.#releasing || this.#terminating || !this.#hasAuthority()) {
       return { behavior: 'deny', message: 'Runtime is not accepting tool execution for this turn.' }
     }
     const existing = this.#tools.get(options.toolUseID)
@@ -469,6 +625,11 @@ export class ClaudeSessionAdapter {
     if (record.status !== 'awaiting-approval' || record.approvalId === null) return
     const turn = this.#turn
     if (!turn || turn.turnId !== record.turnId) return
+    if (decision === 'approved') {
+      const canAllow = turn.cancelCommandId === null && this.#phase === 'ready'
+        && !this.#releasing && !this.#terminating && this.#hasAuthority()
+      if (!canAllow) decision = 'cancelled'
+    }
     record.cleanupAbort?.()
     record.cleanupAbort = null
     const approvalId = record.approvalId
@@ -549,6 +710,9 @@ export class ClaudeSessionAdapter {
   }
 
   #hasPendingWork(): boolean {
+    // An in-flight session.submit() is not yet a turn, but it may still create
+    // one. Release must neither race it nor let it publish a late accepted turn.
+    if (this.#submitting) return true
     if (this.#turn !== null) return true
     for (const record of this.#tools.values()) {
       if (record.status !== 'terminal') return true
@@ -602,7 +766,11 @@ export class ClaudeSessionAdapter {
   #validateCommon(command: ClaudeCommand, fingerprint: string): ClaudeCommandReceipt | null {
     if (command.generation !== this.generation) return this.#storeReceipt(command, fingerprint,
       this.#rejected(command, 'stale-generation'))
-    if (command.generation === this.generation && this.#phase === 'released') {
+    // The injected Host authority can revoke this adapter even though its own
+    // immutable label still matches command.generation.
+    if (!this.#hasAuthority()) return this.#storeReceipt(command, fingerprint,
+      this.#rejected(command, 'stale-generation'))
+    if (this.#phase === 'released') {
       return this.#storeReceipt(command, fingerprint, this.#rejected(command, 'released'))
     }
     if (this.#unresolvedCommandId !== null) {
@@ -620,6 +788,10 @@ export class ClaudeSessionAdapter {
       return this.#storeReceipt(command, fingerprint, this.#rejected(command, 'not-connected'))
     }
     if (this.#releasing) return this.#storeReceipt(command, fingerprint, this.#rejected(command, 'release-pending'))
+    if (this.#terminating) return this.#storeReceipt(command, fingerprint, this.#rejected(command, 'cleanup-pending'))
+    if (this.#cancelEscalation !== null) {
+      return this.#storeReceipt(command, fingerprint, this.#rejected(command, 'cancellation-pending'))
+    }
     if (this.#turn || this.#submitting) {
       return this.#storeReceipt(command, fingerprint, this.#rejected(command, 'turn-active'))
     }
@@ -638,7 +810,11 @@ export class ClaudeSessionAdapter {
     }
     this.#submitting = false
     const buffered = this.#buffered.splice(0)
-    if (this.#phase !== 'ready' || this.#session !== session) {
+    // Re-check every ownership/cleanup condition after the await. A transport
+    // delivery that completes only after release/terminate/revocation began
+    // must never publish a new turn or an accepted receipt.
+    if (this.#phase !== 'ready' || this.#session !== session || this.#releasing
+      || this.#terminating || !this.#hasAuthority()) {
       this.#unresolvedCommandId = command.commandId
       return this.#storeReceipt(command, fingerprint, {
         commandId: command.commandId, generation: command.generation,
@@ -670,7 +846,13 @@ export class ClaudeSessionAdapter {
     if (early) return early
     if (this.#phase !== 'ready') return this.#storeReceipt(command, fingerprint, this.#rejected(command, 'not-connected'))
     if (this.#releasing) return this.#storeReceipt(command, fingerprint, this.#rejected(command, 'release-pending'))
+    if (this.#terminating) return this.#storeReceipt(command, fingerprint, this.#rejected(command, 'cleanup-pending'))
     const turn = this.#turn
+    // Access to a stale approval ID must never revive or approve it after the
+    // accepted cancel, even before the SDK confirms interruption.
+    if (turn && turn.cancelCommandId !== null) {
+      return this.#storeReceipt(command, fingerprint, this.#rejected(command, 'approval-already-resolved'))
+    }
     const record = this.#approvals.get(command.approvalId)
     if (!turn || turn.turnId !== command.turnId || !record || record.turnId !== command.turnId) {
       return this.#storeReceipt(command, fingerprint, this.#rejected(command, 'approval-not-found'))
@@ -694,6 +876,7 @@ export class ClaudeSessionAdapter {
       return this.#storeReceipt(command, fingerprint, this.#rejected(command, 'not-connected'))
     }
     if (this.#releasing) return this.#storeReceipt(command, fingerprint, this.#rejected(command, 'release-pending'))
+    if (this.#terminating) return this.#storeReceipt(command, fingerprint, this.#rejected(command, 'cleanup-pending'))
     const turn = this.#turn
     if (!turn) return this.#storeReceipt(command, fingerprint, this.#rejected(command, 'no-active-turn'))
     if (turn.cancelCommandId !== null) {
@@ -711,12 +894,63 @@ export class ClaudeSessionAdapter {
         this.#settleApproval(record, 'cancelled', undefined)
       }
     }
+    // Cancellation receipt/observation is not quiescence. Interrupt the SDK
+    // once, then escalate to forced termination if it fails or the bounded
+    // grace expires without confirmed exit. Only exit observation plus no
+    // pending work can ever emit quiescent.
+    const state: CancelEscalation = {
+      turnId: turn.turnId, cancelCommandId: command.commandId, graceCancel: null,
+      interrupted: false, escalated: false,
+    }
+    this.#cancelEscalation = state
     const session = this.#session
-    // Cancellation receipt/observation is not quiescence. Only exit evidence
-    // plus no pending tool can cause a quiescent event later.
-    void Promise.resolve().then(() => session.interrupt())
-      .then(() => undefined, () => undefined)
+    void this.#interruptForCancel(state, session).catch(() => undefined)
     return receipt
+  }
+
+  async #interruptForCancel(state: CancelEscalation, session: ClaudeTransportSession): Promise<void> {
+    if (!this.#cancelStateActive(state) || state.interrupted) return
+    if (!this.#hasAuthority()) {
+      // Revoked mid-cancel: do not issue further control writes to the old
+      // conversation, but still terminate this adapter's owned process.
+      this.#escalateCancel(state)
+      return
+    }
+    state.interrupted = true
+    let interrupted = true
+    try {
+      await session.interrupt()
+    } catch {
+      interrupted = false
+    }
+    if (!this.#cancelStateActive(state)) return
+    if (!interrupted) {
+      this.#escalateCancel(state)
+      return
+    }
+    state.graceCancel = this.#timers.schedule(this.#cancelGraceMs, () => {
+      if (this.#cancelStateActive(state)) this.#escalateCancel(state)
+    })
+  }
+
+  #cancelStateActive(state: CancelEscalation): boolean {
+    return !this.#finalized && !state.escalated && this.#cancelEscalation === state
+  }
+
+  #escalateCancel(state: CancelEscalation): void {
+    if (!this.#cancelStateActive(state)) return
+    state.escalated = true
+    state.graceCancel?.()
+    state.graceCancel = null
+    const session = this.#session
+    if (!session) return
+    // Force termination is resource cleanup of our own transport. It is valid
+    // even if authority was revoked after cancellation; it grants no write
+    // authority and resolves only after the shared exit observation settles.
+    void (async () => {
+      try { await session.terminate() } catch { /* exit observation still decides */ }
+      try { await this.#closeSession() } catch { /* exit observation still decides */ }
+    })()
   }
 
   async #releaseNew(
@@ -728,6 +962,7 @@ export class ClaudeSessionAdapter {
       return this.#storeReceipt(command, fingerprint, this.#rejected(command, 'not-connected'))
     }
     if (this.#releasing) return this.#storeReceipt(command, fingerprint, this.#rejected(command, 'release-pending'))
+    if (this.#terminating) return this.#storeReceipt(command, fingerprint, this.#rejected(command, 'cleanup-pending'))
     if (this.#hasPendingWork()) return this.#storeReceipt(command, fingerprint, this.#rejected(command, 'not-quiescent'))
     if (this.#quiescent) {
       this.#phase = 'released'

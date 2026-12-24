@@ -1,8 +1,10 @@
 /**
  * Pure Claude message mapping for the internal M2 slice. No I/O, clock, SDK
  * execution or subprocess import. The mapper never stores tool input or tool
- * result content, never turns an assistant `tool_use` into execution evidence,
- * and treats a text stream / final result mismatch as outcome-unknown.
+ * result content and never turns an assistant `tool_use` into execution
+ * evidence. Text is reconciled per assistant message: only the final answer
+ * segment must match `result.result`, while pre-tool text in earlier messages
+ * is kept. A mismatch in the final segment is still outcome-unknown.
  */
 import type {
   SDKMessage,
@@ -87,19 +89,30 @@ export class ClaudeRedactor {
   }
 }
 
+interface ClaudeTextSegment {
+  raw: string
+  emittedRedacted: string
+}
+
 /**
- * One turn's pure message mapper. Emits streamed text deltas once; ignores the
- * duplicate complete assistant text and duplicate result text. If a turn had
- * no streamed text, a successful result text is emitted once. After a result,
- * every late duplicate/out-of-order frame is ignored.
+ * One turn's pure message mapper. Each assistant `message_start`/`message_stop`
+ * bounds its own text segment; a text delta before any message_start still
+ * opens an implicit segment for minimal/partially streamed fixtures. Streamed
+ * text is emitted across all top-level assistant messages once. Only the last
+ * text-bearing assistant message is reconciled with `result.result`, because
+ * a tool-use turn commonly has pre-tool prose in an earlier message and the
+ * final answer in the last message. Complete `assistant` frames are ignored
+ * because they repeat streamed text. After a result all late frames are
+ * ignored, including duplicate and out-of-order deltas.
  */
 export class ClaudeMessageMapper {
   readonly #generation: number
   readonly #turnId: string
   readonly #redactor: ClaudeRedactor
   readonly #seenPartials = new Set<string>()
-  #rawStreamed = ''
-  #emittedRedacted = ''
+  #current: ClaudeTextSegment | null = null
+  #lastTextSegment: ClaudeTextSegment | null = null
+  #awaitingMessageStart = false
   #finished = false
   #redactionDiverged = false
 
@@ -126,26 +139,55 @@ export class ClaudeMessageMapper {
     this.#seenPartials.add(message.uuid)
     if (message.parent_tool_use_id !== null) return []
     const event = message.event
+    if (event.type === 'message_start') {
+      // Any previous message had no stop frame; flush its bounded tail before
+      // opening a new text segment.
+      const flushed = this.#flushCurrent()
+      this.#awaitingMessageStart = false
+      return flushed
+    }
+    if (event.type === 'message_stop') {
+      const flushed = this.#flushCurrent()
+      this.#awaitingMessageStart = true
+      return flushed
+    }
     if (event.type !== 'content_block_delta') return []
     const delta = event.delta
     if (delta.type !== 'text_delta' || delta.text.length === 0) return []
-    this.#rawStreamed += delta.text
-    return this.#flushAvailable(false)
+    // A delta after message_stop without a new message_start is out of order;
+    // do not append it to the already closed answer segment.
+    if (this.#awaitingMessageStart) return []
+    let segment = this.#current
+    if (segment === null) {
+      segment = { raw: '', emittedRedacted: '' }
+      this.#current = segment
+      this.#lastTextSegment = segment
+    }
+    segment.raw += delta.text
+    return this.#flushAvailable(segment, false)
   }
 
-  #flushAvailable(force: boolean): ClaudeEvent[] {
+  /** Flush and close the active segment, if any. Never drops its withheld tail. */
+  #flushCurrent(): ClaudeEvent[] {
+    const segment = this.#current
+    if (segment === null) return []
+    this.#current = null
+    return this.#flushAvailable(segment, true)
+  }
+
+  #flushAvailable(segment: ClaudeTextSegment, force: boolean): ClaudeEvent[] {
     if (this.#redactionDiverged) return []
-    const redacted = this.#redactor.redact(this.#rawStreamed)
-    if (!redacted.startsWith(this.#emittedRedacted)) {
+    const redacted = this.#redactor.redact(segment.raw)
+    if (!redacted.startsWith(segment.emittedRedacted)) {
       this.#redactionDiverged = true
       return []
     }
     const safeEnd = force
       ? redacted.length
-      : Math.max(this.#emittedRedacted.length, redacted.length - this.#redactor.holdback)
-    if (safeEnd <= this.#emittedRedacted.length) return []
-    const delta = redacted.slice(this.#emittedRedacted.length, safeEnd)
-    this.#emittedRedacted = redacted.slice(0, safeEnd)
+      : Math.max(segment.emittedRedacted.length, redacted.length - this.#redactor.holdback)
+    if (safeEnd <= segment.emittedRedacted.length) return []
+    const delta = redacted.slice(segment.emittedRedacted.length, safeEnd)
+    segment.emittedRedacted = redacted.slice(0, safeEnd)
     if (delta.length === 0) return []
     return [{
       kind: 'text-delta', generation: this.#generation, turnId: this.#turnId, delta,
@@ -158,29 +200,31 @@ export class ClaudeMessageMapper {
   }
 
   #mapResult(message: SDKResultMessage): ClaudeEvent[] {
-    if (message.subtype !== 'success') {
-      const flushed = this.#flushAvailable(true)
-      return [...flushed, this.#finish(this.#redactionDiverged ? 'outcome-unknown' : 'failed')]
-    }
-    if (message.is_error) {
-      const flushed = this.#flushAvailable(true)
-      return [...flushed, this.#finish(this.#redactionDiverged ? 'outcome-unknown' : 'failed')]
+    const tail = this.#flushCurrent()
+    if (message.subtype !== 'success' || message.is_error) {
+      return [...tail, this.#finish(this.#redactionDiverged ? 'outcome-unknown' : 'failed')]
     }
     const finalText = message.result
-    if (this.#rawStreamed.length === 0) {
-      this.#rawStreamed = finalText
-      const emitted = this.#flushAvailable(true)
-      return [...emitted, this.#finish(this.#redactionDiverged ? 'outcome-unknown' : 'completed')]
+    const last = this.#lastTextSegment
+    if (last === null) {
+      // No streamed text at all: surface the successful result exactly once.
+      if (finalText.length > 0) {
+        const segment: ClaudeTextSegment = { raw: finalText, emittedRedacted: '' }
+        this.#lastTextSegment = segment
+        tail.push(...this.#flushAvailable(segment, true))
+      }
+      return [...tail, this.#finish(this.#redactionDiverged ? 'outcome-unknown' : 'completed')]
     }
-    if (!finalText.startsWith(this.#rawStreamed)) {
+    if (!finalText.startsWith(last.raw)) {
       // Already-emitted deltas cannot be retracted; do not pretend they are
-      // the final text. Keep the buffered safe prefix flush if stable, but
-      // never claim a completed response.
-      const flushed = this.#flushAvailable(true)
-      return [...flushed, this.#finish('outcome-unknown')]
+      // the final answer. Earlier pre-tool segments are not compared here.
+      return [...tail, this.#finish('outcome-unknown')]
     }
-    this.#rawStreamed = finalText
-    const emitted = this.#flushAvailable(true)
-    return [...emitted, this.#finish(this.#redactionDiverged ? 'outcome-unknown' : 'completed')]
+    if (finalText.length > last.raw.length) {
+      // The result carries an unstreamed tail of the final assistant message.
+      last.raw = finalText
+      tail.push(...this.#flushAvailable(last, true))
+    }
+    return [...tail, this.#finish(this.#redactionDiverged ? 'outcome-unknown' : 'completed')]
   }
 }

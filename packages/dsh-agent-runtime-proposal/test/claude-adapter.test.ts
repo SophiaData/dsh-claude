@@ -4,12 +4,14 @@ import {
   ClaudeAdapterError,
   ClaudeSessionAdapter,
   type ClaudeAdapterOptions,
+  type ClaudeCancelTimers,
 } from '../src/claude/adapter.ts'
 import type {
   ClaudeCommand,
   ClaudeCommandReceipt,
   ClaudeEvent,
   ClaudeSessionRef,
+  ClaudeWriteAuthority,
 } from '../src/claude/port.ts'
 import { ClaudeRedactor } from '../src/claude/mapper.ts'
 import {
@@ -18,6 +20,8 @@ import {
   claudeAssistantToolUse,
   claudeResultError,
   claudeResultSuccess,
+  claudeStreamMessageStart,
+  claudeStreamMessageStop,
   claudeTextDelta,
   claudeToolResult,
   type FakeClaudeBehavior,
@@ -28,7 +32,37 @@ const CWD = 'C:\\fixture\\workspace'
 const disabled: RuntimePermissionPolicy = { toolPolicy: 'disabled' }
 const allowRead: RuntimePermissionPolicy = { toolPolicy: 'approval-required', allowedTools: ['fixture.read'] }
 type ExtraOptions = Partial<Pick<ClaudeAdapterOptions,
-  'generation' | 'resume' | 'redactSecrets' | 'idFactory' | 'permissionPolicy' | 'workingDirectory'>>
+  'generation' | 'writeAuthority' | 'resume' | 'redactSecrets' | 'idFactory' | 'permissionPolicy'
+  | 'workingDirectory' | 'cancelGraceMs' | 'timers'>>
+
+/** Test-only shared single-writer authority; the real lease belongs to a Host. */
+class FixtureWriteAuthority implements ClaudeWriteAuthority {
+  #current: number
+
+  constructor(current: number) { this.#current = current }
+
+  isCurrent(generation: number): boolean { return generation === this.#current }
+
+  grant(generation: number): void {
+    if (!Number.isSafeInteger(generation) || generation <= this.#current) {
+      throw new Error('fixture authority must advance monotonically')
+    }
+    this.#current = generation
+  }
+}
+
+function manualTimers(): { timers: ClaudeCancelTimers; scheduled: Array<() => void> } {
+  const scheduled: Array<() => void> = []
+  return {
+    scheduled,
+    timers: {
+      schedule(_delayMs, callback) {
+        scheduled.push(callback)
+        return () => { /* state guards make a stale callback inert */ }
+      },
+    },
+  }
+}
 
 let commandCounter = 0
 type SubmitCommand = Extract<ClaudeCommand, { kind: 'command.submit' }>
@@ -112,9 +146,13 @@ async function start(
 ): Promise<{ adapter: ClaudeSessionAdapter; transport: FakeClaudeTransport; session: FakeClaudeSession }> {
   const transport = new FakeClaudeTransport(behavior)
   let nextId = 0
+  const generation = options.generation ?? 1
+  const writeAuthority = options.writeAuthority ?? new FixtureWriteAuthority(generation)
   const adapter = await ClaudeSessionAdapter.start({
     transport, workingDirectory: CWD, permissionPolicy: disabled,
     idFactory: prefix => `${prefix}-${++nextId}`,
+    generation,
+    writeAuthority,
     ...options,
   })
   const session = transport.sessions[0]
@@ -432,6 +470,14 @@ describe('internal Claude adapter slice with a fake transport only', () => {
       expect(release).toMatchObject({ status: 'outcome-unknown', reason: 'completion-unknown' })
       expect(ofKind(adapter.events, 'quiescent')).toHaveLength(0)
       expectRejected(await adapter.submit(submitCommand(adapter, 'another submission')), 'unresolved-outcome')
+      // Unknown exit is terminal. Waiting must settle as unknown rather than
+      // hang forever, and a later terminate must not invent quiescence.
+      expect(await adapter.waitForSettled()).toBe('cleanup-unknown')
+      await expect(adapter.waitForQuiescence()).rejects.toMatchObject({
+        name: 'ClaudeAdapterError', code: 'quiescence-unknown',
+      })
+      expect(await adapter.terminate()).toEqual({ status: 'cleanup-unknown' })
+      expect(ofKind(adapter.events, 'quiescent')).toHaveLength(0)
     }
   })
 
@@ -463,10 +509,20 @@ describe('internal Claude adapter slice with a fake transport only', () => {
       expectRejected(await adapter.release(releaseCommand(adapter)), 'unresolved-outcome')
       expect(JSON.stringify(adapter.events)).not.toContain('fakeSubmitErrorMustNotLeak')
       expect(JSON.stringify(first)).not.toContain('fakeSubmitErrorMustNotLeak')
-      session.finish('exited')
+      // Resource cleanup is independent of the refused release and must not
+      // erase the unresolved business outcome.
+      expect(await adapter.terminate()).toEqual({ status: 'quiescent' })
+      expect(await adapter.terminate()).toEqual({ status: 'quiescent' })
+      expect(session.terminateCalls).toBe(1)
+      expect(session.closeCalls).toBeGreaterThanOrEqual(1)
       await adapter.waitForQuiescence()
+      expect(await adapter.waitForSettled()).toBe('quiescent')
       expect(ofKind(adapter.events, 'quiescent')).toHaveLength(1)
       expect(ofKind(adapter.events, 'turn-started')).toHaveLength(0)
+      expect(await adapter.submit(command)).toEqual(first)
+      expectRejected(await adapter.submit(submitCommand(adapter, 'new work after cleanup')), 'unresolved-outcome')
+      expectRejected(await adapter.release(releaseCommand(adapter)), 'unresolved-outcome')
+      expect(session.prompts).toEqual([command.prompt])
     }
     {
       let releaseSubmit: (() => void) | null = null
@@ -498,21 +554,33 @@ describe('internal Claude adapter slice with a fake transport only', () => {
     await first.adapter.waitForQuiescence()
     const ref: ClaudeSessionRef = original!
 
-    const resumedTransport = new FakeClaudeTransport()
+    // A resumed CLI may report a per-turn cwd changed by a foreground `cd`.
+    // Restore checks the persisted Claude session id, not that metadata.
+    const resumedTransport = new FakeClaudeTransport({ init: { cwd: 'C:\\fixture\\elsewhere' } })
     const resumed = await ClaudeSessionAdapter.start({
       transport: resumedTransport, workingDirectory: CWD, permissionPolicy: disabled, generation: 2, resume: ref,
+      writeAuthority: new FixtureWriteAuthority(2),
     })
     expect(resumedTransport.launches[0]?.mode).toEqual({ kind: 'resume', ref })
     expect(resumed.events[0]).toEqual({
       kind: 'session-ready', generation: 2, resumed: true, session: ref,
     })
     expect(resumed.sessionRef).toEqual(ref)
+    expect(resumed.reportedWorkingDirectory).toBe('C:\\fixture\\elsewhere')
+    resumedTransport.sessions[0]!.push(claudeInit(ref.sessionId, 'C:\\fixture\\even-further'))
+    await ticks()
+    expect(resumed.phase).toBe('ready')
+    expect(resumed.reportedWorkingDirectory).toBe('C:\\fixture\\even-further')
+    // Launch cwd remains the immutable binding/permission root.
+    expect(resumed.sessionRef).toEqual(ref)
+    expect(ofKind(resumed.events, 'session-ready')).toHaveLength(1)
     resumedTransport.sessions[0]!.finish('exited')
     await resumed.waitForQuiescence()
 
     const freshTransport = new FakeClaudeTransport()
     const fresh = await ClaudeSessionAdapter.start({
       transport: freshTransport, workingDirectory: CWD, permissionPolicy: disabled, generation: 3,
+      writeAuthority: new FixtureWriteAuthority(3),
     })
     expect(freshTransport.launches[0]?.mode).toEqual({ kind: 'fresh' })
     expect(fresh.events[0]).toMatchObject({ kind: 'session-ready', generation: 3, resumed: false })
@@ -522,19 +590,21 @@ describe('internal Claude adapter slice with a fake transport only', () => {
     const wrongDirectoryTransport = new FakeClaudeTransport()
     await expect(ClaudeSessionAdapter.start({
       transport: wrongDirectoryTransport, workingDirectory: 'C:\\fixture\\other', permissionPolicy: disabled,
-      generation: 4, resume: ref,
+      generation: 4, resume: ref, writeAuthority: new FixtureWriteAuthority(4),
     })).rejects.toMatchObject({ code: 'resume-mismatch' })
     expect(wrongDirectoryTransport.launches).toHaveLength(0)
 
     const wrongPolicyTransport = new FakeClaudeTransport()
     await expect(ClaudeSessionAdapter.start({
       transport: wrongPolicyTransport, workingDirectory: CWD, permissionPolicy: allowRead, generation: 4, resume: ref,
+      writeAuthority: new FixtureWriteAuthority(4),
     })).rejects.toMatchObject({ code: 'resume-mismatch' })
     expect(wrongPolicyTransport.launches).toHaveLength(0)
 
     const wrongIdentityTransport = new FakeClaudeTransport({ init: { sessionId: 'other-sdk-session' } })
     await expect(ClaudeSessionAdapter.start({
       transport: wrongIdentityTransport, workingDirectory: CWD, permissionPolicy: disabled, generation: 4, resume: ref,
+      writeAuthority: new FixtureWriteAuthority(4),
     })).rejects.toMatchObject({ code: 'resume-mismatch' })
     expect(wrongIdentityTransport.launches).toHaveLength(1)
     expect(wrongIdentityTransport.sessions[0]?.closeCalls).toBeGreaterThanOrEqual(1)
@@ -543,6 +613,7 @@ describe('internal Claude adapter slice with a fake transport only', () => {
     const wrongCwdTransport = new FakeClaudeTransport({ init: { cwd: 'C:\\fixture\\wrong-cwd' } })
     await expect(ClaudeSessionAdapter.start({
       transport: wrongCwdTransport, workingDirectory: CWD, permissionPolicy: disabled, generation: 1,
+      writeAuthority: new FixtureWriteAuthority(1),
     })).rejects.toMatchObject({ code: 'init-mismatch' })
     expect(wrongCwdTransport.sessions[0]?.closeCalls).toBeGreaterThanOrEqual(1)
   })
@@ -567,6 +638,387 @@ describe('internal Claude adapter slice with a fake transport only', () => {
     expect(serialized).not.toContain(secret)
     expect(serialized).not.toContain('fakeAdapterBearerToken123')
     expect(serialized).not.toContain('ADAPTERNOTREALKEY0123456789')
+    expectCompleted(await adapter.release(releaseCommand(adapter)))
+  })
+
+  it('fails closed for new permission callbacks and late approval decisions after accepted cancel', async() => {
+    const { timers, scheduled } = manualTimers()
+    const { adapter, session } = await start({}, { permissionPolicy: allowRead, timers })
+    const submitted = expectAccepted(await adapter.submit(submitCommand(adapter, 'Request one read, then cancel.')))
+    const pending = session.requestPermission('fixture.read', 'tool-before-cancel')
+    await eventually(() => ofKind(adapter.events, 'approval-requested').length === 1, 'pre-cancel approval')
+    const originalApproval = ofKind(adapter.events, 'approval-requested')[0]!
+    const cancel = cancelCommand(adapter)
+    expectAccepted(await adapter.cancel(cancel))
+    expect(await pending).toMatchObject({ behavior: 'deny' })
+    await eventually(() => session.interruptCalls === 1 && scheduled.length === 1, 'interrupt and grace')
+
+    // New callback arriving while interrupt has not taken effect is denied
+    // immediately and leaves no pending approval or tool-started event.
+    expect(await session.requestPermission('fixture.read', 'tool-late-after-cancel')).toMatchObject({ behavior: 'deny' })
+    expect(await session.requestPermission('fixture.read', 'tool-before-cancel')).toMatchObject({ behavior: 'deny' })
+    await ticks()
+    expect(ofKind(adapter.events, 'approval-requested')).toHaveLength(1)
+    expect(ofKind(adapter.events, 'tool-started')).toHaveLength(0)
+    expect(ofKind(adapter.events, 'tool-completed')).toEqual([{
+      kind: 'tool-completed', generation: 1, turnId: submitted.turnId,
+      toolUseId: 'tool-before-cancel', outcome: 'cancelled',
+    }])
+
+    expectRejected(await adapter.decideApproval(decideCommand(adapter, submitted.turnId!, originalApproval.approvalId, 'approve')),
+      'approval-already-resolved')
+    expectRejected(await adapter.decideApproval(decideCommand(adapter, submitted.turnId!, 'approval-fabricated', 'approve')),
+      'approval-already-resolved')
+    expectRejected(await adapter.submit(submitCommand(adapter, 'new work while cancellation pending')), 'cancellation-pending')
+    await ticks()
+    expect(ofKind(adapter.events, 'approval-resolved')).toHaveLength(1)
+    expect(ofKind(adapter.events, 'tool-started')).toHaveLength(0)
+    expect(session.interruptCalls).toBe(1)
+    expect(session.terminateCalls).toBe(0)
+    expectRejected(await adapter.release(releaseCommand(adapter)), 'not-quiescent')
+
+    session.finish('exited')
+    await adapter.waitForQuiescence()
+    expect(scheduled).toHaveLength(1)
+    expect(ofKind(adapter.events, 'turn-finished')).toEqual([{
+      kind: 'turn-finished', generation: 1, turnId: submitted.turnId, outcome: 'cancelled',
+    }])
+    expect(ofKind(adapter.events, 'quiescent')).toHaveLength(1)
+    expect(session.terminateCalls).toBe(0)
+    expectCompleted(await adapter.release(releaseCommand(adapter)))
+  })
+
+  it('escalates cancellation to forced termination after interrupt rejection or grace expiry', async() => {
+    {
+      const { adapter, session } = await start({
+        onInterrupt: async () => { throw new Error('fake interrupt failed') },
+      }, { permissionPolicy: allowRead })
+      const submitted = expectAccepted(await adapter.submit(submitCommand(adapter, 'Interrupt will fail.')))
+      const pending = session.requestPermission('fixture.read', 'tool-cancel-interrupt-failure')
+      await eventually(() => ofKind(adapter.events, 'approval-requested').length === 1)
+      expectAccepted(await adapter.cancel(cancelCommand(adapter)))
+      expect(await pending).toMatchObject({ behavior: 'deny' })
+      await adapter.waitForQuiescence()
+      expect(session.interruptCalls).toBe(1)
+      expect(session.terminateCalls).toBe(1)
+      expect(session.closeCalls).toBeGreaterThanOrEqual(1)
+      expect(ofKind(adapter.events, 'tool-started')).toHaveLength(0)
+      expect(ofKind(adapter.events, 'turn-finished')).toEqual([{
+        kind: 'turn-finished', generation: 1, turnId: submitted.turnId, outcome: 'cancelled',
+      }])
+      expect(ofKind(adapter.events, 'quiescent')).toHaveLength(1)
+    }
+    {
+      const { timers, scheduled } = manualTimers()
+      const { adapter, session } = await start({}, { timers })
+      const submitted = expectAccepted(await adapter.submit(submitCommand(adapter, 'Interrupt succeeds but nothing happens.')))
+      const cancel = cancelCommand(adapter)
+      expectAccepted(await adapter.cancel(cancel))
+      await eventually(() => session.interruptCalls === 1 && scheduled.length === 1, 'bounded cancellation grace')
+      await ticks()
+      expect(session.terminateCalls).toBe(0)
+      expect(ofKind(adapter.events, 'turn-finished')).toHaveLength(0)
+      expect(ofKind(adapter.events, 'quiescent')).toHaveLength(0)
+      expectRejected(await adapter.release(releaseCommand(adapter)), 'not-quiescent')
+
+      scheduled[0]!()
+      await adapter.waitForQuiescence()
+      expect(session.interruptCalls).toBe(1)
+      expect(session.terminateCalls).toBe(1)
+      expect(session.closeCalls).toBeGreaterThanOrEqual(1)
+      expect(ofKind(adapter.events, 'turn-finished')).toEqual([{
+        kind: 'turn-finished', generation: 1, turnId: submitted.turnId, outcome: 'cancelled',
+      }])
+      expect(ofKind(adapter.events, 'quiescent')).toHaveLength(1)
+    }
+    {
+      const { timers, scheduled } = manualTimers()
+      const { adapter, session } = await start({}, { timers })
+      expectAccepted(await adapter.submit(submitCommand(adapter, 'Cancelled turn ends but process must still exit.')))
+      expectAccepted(await adapter.cancel(cancelCommand(adapter)))
+      await eventually(() => session.interruptCalls === 1 && scheduled.length === 1)
+      session.push(claudeResultError('result-cancelled'))
+      await eventually(() => ofKind(adapter.events, 'turn-finished').length === 1)
+      expect(ofKind(adapter.events, 'turn-finished')[0]).toMatchObject({ outcome: 'cancelled' })
+      expectCompleted(await adapter.release(releaseCommand(adapter)))
+      // A grace callback that fires after finalization is inert.
+      scheduled[0]!()
+      await ticks()
+      expect(session.terminateCalls).toBe(0)
+      expect(ofKind(adapter.events, 'quiescent')).toHaveLength(1)
+    }
+    {
+      const { adapter, session } = await start({
+        onInterrupt: async () => { throw new Error('fake interrupt failed') },
+        onTerminate: async session => { session.resolveExit('unknown'); session.endStream() },
+        onClose: async session => { session.endStream() },
+      })
+      expectAccepted(await adapter.submit(submitCommand(adapter, 'Forced termination still cannot prove exit.')))
+      expectAccepted(await adapter.cancel(cancelCommand(adapter)))
+      const waiting = adapter.waitForQuiescence()
+      const waitingResult = expect(waiting).rejects.toMatchObject({
+        name: 'ClaudeAdapterError', code: 'quiescence-unknown',
+      })
+      expect(await adapter.waitForSettled()).toBe('cleanup-unknown')
+      await waitingResult
+      expect(session.interruptCalls).toBe(1)
+      expect(session.terminateCalls).toBe(1)
+      expect(ofKind(adapter.events, 'turn-finished')).toHaveLength(1)
+      expect(ofKind(adapter.events, 'turn-finished')[0]).toMatchObject({ outcome: 'outcome-unknown' })
+      expect(ofKind(adapter.events, 'quiescent')).toHaveLength(0)
+    }
+  })
+
+  it('refuses release while submit is in flight and never accepts a late delivery after cleanup began', async () => {
+    {
+      let releaseSubmit: (() => void) | null = null
+      const { adapter, session } = await start({
+        onSubmit: async () => { await new Promise<void>(resolve => { releaseSubmit = resolve }) },
+      })
+      const pending = adapter.submit(submitCommand(adapter, 'In-flight delivery blocks release.'))
+      await eventually(() => session.prompts.length === 1 && releaseSubmit !== null, 'in-flight submit')
+      expectRejected(await adapter.release(releaseCommand(adapter)), 'not-quiescent')
+      expect(session.closeCalls).toBe(0)
+      expect(ofKind(adapter.events, 'turn-started')).toHaveLength(0)
+      releaseSubmit!()
+      const accepted = expectAccepted(await pending)
+      expect(session.closeCalls).toBe(0)
+      session.push(claudeResultSuccess('result-after-submit', 'Completed after release was refused.'))
+      await eventually(() => ofKind(adapter.events, 'turn-finished').length === 1)
+      expect(ofKind(adapter.events, 'turn-finished')[0]).toMatchObject({
+        outcome: 'completed', turnId: accepted.turnId,
+      })
+      expectCompleted(await adapter.release(releaseCommand(adapter)))
+    }
+    {
+      let releaseSubmit: (() => void) | null = null
+      const { adapter, session } = await start({
+        onSubmit: async () => { await new Promise<void>(resolve => { releaseSubmit = resolve }) },
+      })
+      const command = submitCommand(adapter, 'Delivery completes only after cleanup began.')
+      const pending = adapter.submit(command)
+      await eventually(() => session.prompts.length === 1 && releaseSubmit !== null, 'in-flight submit')
+      expect(await adapter.terminate()).toEqual({ status: 'quiescent' })
+      releaseSubmit!()
+      const late = await pending
+      expect(late).toEqual({
+        commandId: command.commandId, generation: 1, status: 'outcome-unknown', reason: 'completion-unknown',
+      })
+      expect(await adapter.submit(command)).toEqual(late)
+      expect(session.prompts).toHaveLength(1)
+      expect(ofKind(adapter.events, 'turn-started')).toHaveLength(0)
+      expectRejected(await adapter.submit(submitCommand(adapter, 'no new turn after late delivery')), 'unresolved-outcome')
+    }
+    {
+      let finishClose: (() => void) | null = null
+      const { adapter, session } = await start({
+        onClose: async session => {
+          await new Promise<void>(resolve => { finishClose = resolve })
+          session.finish('exited')
+        },
+      })
+      const release = adapter.release(releaseCommand(adapter))
+      await eventually(() => finishClose !== null, 'release close in progress')
+      expectRejected(await adapter.submit(submitCommand(adapter, 'submit during release')), 'release-pending')
+      expect(session.prompts).toHaveLength(0)
+      finishClose!()
+      expectCompleted(await release)
+      expect(session.closeCalls).toBe(1)
+    }
+  })
+
+  it('requires explicit generation and write authority, and fences old adapters through shared authority', async() => {
+    {
+      const missingGeneration = new FakeClaudeTransport()
+      await expect(ClaudeSessionAdapter.start({
+        transport: missingGeneration, workingDirectory: CWD, permissionPolicy: disabled,
+      } as unknown as ClaudeAdapterOptions)).rejects.toMatchObject({ code: 'launch-failed' })
+      const missingAuthority = new FakeClaudeTransport()
+      await expect(ClaudeSessionAdapter.start({
+        transport: missingAuthority, workingDirectory: CWD, permissionPolicy: disabled, generation: 1,
+      } as unknown as ClaudeAdapterOptions)).rejects.toMatchObject({ code: 'launch-failed' })
+      expect(missingGeneration.launches).toHaveLength(0)
+      expect(missingAuthority.launches).toHaveLength(0)
+      const revoked = new FakeClaudeTransport()
+      await expect(ClaudeSessionAdapter.start({
+        transport: revoked, workingDirectory: CWD, permissionPolicy: disabled,
+        generation: 1, writeAuthority: new FixtureWriteAuthority(7),
+      })).rejects.toMatchObject({ code: 'stale-generation' })
+      expect(revoked.launches).toHaveLength(0)
+    }
+    {
+      const authority = new FixtureWriteAuthority(1)
+      const first = await start({}, { generation: 1, writeAuthority: authority, permissionPolicy: allowRead })
+      const submitted = expectAccepted(await first.adapter.submit(submitCommand(first.adapter, 'Generation one prompt.')))
+      const pending = first.session.requestPermission('fixture.read', 'gen1-pending-tool')
+      await eventually(() => ofKind(first.adapter.events, 'approval-requested').length === 1, 'gen1 pending approval')
+      const approval = ofKind(first.adapter.events, 'approval-requested')[0]!
+      const ref = first.adapter.sessionRef!
+
+      // Host advances the sole writer lease; the still-live old adapter must
+      // no longer write to its transport or be allowed to approve a tool.
+      authority.grant(2)
+      const secondTransport = new FakeClaudeTransport()
+      let secondId = 0
+      const second = await ClaudeSessionAdapter.start({
+        transport: secondTransport, workingDirectory: CWD, permissionPolicy: allowRead,
+        generation: 2, writeAuthority: authority, resume: ref,
+        idFactory: prefix => `gen2-${prefix}-${++secondId}`,
+      })
+      expect(second.events[0]).toMatchObject({ kind: 'session-ready', generation: 2, resumed: true })
+      expect(second.sessionRef).toEqual(ref)
+      const secondSession = secondTransport.sessions[0]!
+
+      expectRejected(await first.adapter.submit(submitCommand(first.adapter, 'stale prompt')), 'stale-generation')
+      expectRejected(await first.adapter.decideApproval(decideCommand(first.adapter, submitted.turnId!, approval.approvalId, 'approve')),
+        'stale-generation')
+      expectRejected(await first.adapter.cancel(cancelCommand(first.adapter)), 'stale-generation')
+      expectRejected(await first.adapter.release(releaseCommand(first.adapter)), 'stale-generation')
+      expect(await first.session.requestPermission('fixture.read', 'gen1-late-tool')).toMatchObject({ behavior: 'deny' })
+      expect(await first.session.requestPermission('fixture.read', 'gen1-pending-tool')).toMatchObject({ behavior: 'deny' })
+      await ticks()
+      expect(first.session.prompts).toEqual(['Generation one prompt.'])
+      expect(first.session.interruptCalls).toBe(0)
+      expect(first.session.closeCalls).toBe(0)
+      expect(ofKind(first.adapter.events, 'approval-requested')).toHaveLength(1)
+      expect(ofKind(first.adapter.events, 'approval-resolved')).toHaveLength(0)
+      expect(ofKind(first.adapter.events, 'tool-started')).toHaveLength(0)
+      expect(secondTransport.sessions).toHaveLength(1)
+      expect(secondSession.prompts).toEqual([])
+
+      const accepted = expectAccepted(await second.submit(submitCommand(second, 'Generation two prompt.')))
+      expect(secondSession.prompts).toEqual(['Generation two prompt.'])
+      const secondPending = secondSession.requestPermission('fixture.read', 'gen2-tool')
+      await eventually(() => ofKind(second.events, 'approval-requested').length === 1, 'gen2 approval')
+      const secondApproval = ofKind(second.events, 'approval-requested')[0]!
+      expectAccepted(await second.decideApproval(
+        decideCommand(second, accepted.turnId!, secondApproval.approvalId, 'approve')))
+      expect(await secondPending).toEqual({ behavior: 'allow' })
+      secondSession.push(claudeToolResult('gen2-tool', false, 'fixture tool result must stay private'))
+      secondSession.push(claudeResultSuccess('gen2-result', 'Generation two answer.'))
+      await eventually(() => ofKind(second.events, 'turn-finished').length === 1, 'gen2 finish')
+      expect(ofKind(second.events, 'turn-finished')[0]).toMatchObject({ outcome: 'completed' })
+      expect(deltaText(second.events)).toBe('Generation two answer.')
+
+      // Cleanup remains available to the revoked owner but grants no writes
+      // and never erases the old unresolved business state.
+      expect(await first.adapter.terminate()).toEqual({ status: 'quiescent' })
+      expect(await pending).toMatchObject({ behavior: 'deny' })
+      expect(first.session.terminateCalls).toBe(1)
+      expect(first.session.closeCalls).toBeGreaterThanOrEqual(1)
+      expectRejected(await first.adapter.submit(submitCommand(first.adapter, 'old adapter after cleanup')), 'stale-generation')
+      expect(first.session.prompts).toEqual(['Generation one prompt.'])
+      expectCompleted(await second.release(releaseCommand(second)))
+    }
+    {
+      const authority = new FixtureWriteAuthority(1)
+      let releaseSubmit: (() => void) | null = null
+      const { adapter, session } = await start({
+        onSubmit: async () => { await new Promise<void>(resolve => { releaseSubmit = resolve }) },
+      }, { writeAuthority: authority })
+      const command = submitCommand(adapter, 'Revoked while delivery is in flight.')
+      const pending = adapter.submit(command)
+      await eventually(() => session.prompts.length === 1 && releaseSubmit !== null, 'in-flight submit')
+      authority.grant(2)
+      releaseSubmit!()
+      expect(await pending).toEqual({
+        commandId: command.commandId, generation: 1, status: 'outcome-unknown', reason: 'completion-unknown',
+      })
+      expect(session.prompts).toHaveLength(1)
+      expect(ofKind(adapter.events, 'turn-started')).toHaveLength(0)
+      expect(await adapter.terminate()).toEqual({ status: 'quiescent' })
+      expect(session.terminateCalls).toBe(1)
+      expectRejected(await adapter.submit(submitCommand(adapter, 'old adapter after cleanup')), 'stale-generation')
+    }
+    {
+      const authority = new FixtureWriteAuthority(1)
+      const { adapter, session } = await start({}, { writeAuthority: authority, permissionPolicy: allowRead })
+      const submitted = expectAccepted(await adapter.submit(submitCommand(adapter, 'Authority revoked with pending approval.')))
+      const pending = session.requestPermission('fixture.read', 'revoked-pending-tool')
+      await eventually(() => ofKind(adapter.events, 'approval-requested').length === 1)
+      const approval = ofKind(adapter.events, 'approval-requested')[0]!
+      authority.grant(3)
+      expectRejected(await adapter.decideApproval(decideCommand(adapter, submitted.turnId!, approval.approvalId, 'approve')),
+        'stale-generation')
+      await ticks()
+      expect(ofKind(adapter.events, 'tool-started')).toHaveLength(0)
+      // No new callback may reuse the revoked adapter's pending approval.
+      expect(await session.requestPermission('fixture.read', 'revoked-pending-tool')).toMatchObject({ behavior: 'deny' })
+      expect(await adapter.terminate()).toEqual({ status: 'quiescent' })
+      expect(await pending).toMatchObject({ behavior: 'deny' })
+      expect(ofKind(adapter.events, 'tool-started')).toHaveLength(0)
+    }
+  })
+
+  it('keeps launch cwd immutable across later per-turn init frames and disconnects on a changed sessionId', async() => {
+    {
+      const { adapter, session } = await start()
+      expect(adapter.reportedWorkingDirectory).toBe(CWD)
+      session.push(claudeInit('fake-sdk-session-1', 'C:\\fixture\\workspace\\after-cd'))
+      await ticks()
+      expect(adapter.phase).toBe('ready')
+      expect(adapter.reportedWorkingDirectory).toBe('C:\\fixture\\workspace\\after-cd')
+      expect(adapter.sessionRef).toEqual({
+        sessionId: 'fake-sdk-session-1', workingDirectory: CWD, permissionPolicy: disabled,
+      })
+      expect(ofKind(adapter.events, 'session-ready')).toHaveLength(1)
+      expect(session.closeCalls).toBe(0)
+      expectAccepted(await adapter.submit(submitCommand(adapter, 'Work after a foreground cd.')))
+      session.push(claudeResultSuccess('result-after-cd', 'Still the same session.'))
+      await eventually(() => ofKind(adapter.events, 'turn-finished').length === 1)
+      expect(ofKind(adapter.events, 'turn-finished')[0]).toMatchObject({ outcome: 'completed' })
+      expectCompleted(await adapter.release(releaseCommand(adapter)))
+    }
+    {
+      const { adapter, session } = await start()
+      session.push(claudeInit('fake-sdk-session-1', 'C:\\fixture\\workspace\\after-cd'))
+      await ticks()
+      expect(adapter.phase).toBe('ready')
+      session.push(claudeInit('other-sdk-session', 'C:\\fixture\\workspace\\after-cd'))
+      await eventually(() => adapter.phase !== 'ready', 'changed session id disconnect')
+      expect(session.closeCalls).toBeGreaterThanOrEqual(1)
+      expect(ofKind(adapter.events, 'session-ready')).toHaveLength(1)
+      expect(adapter.reportedWorkingDirectory).toBe('C:\\fixture\\workspace\\after-cd')
+      expectRejected(await adapter.submit(submitCommand(adapter, 'must not write after identity change')), 'not-connected')
+      expect(session.prompts).toHaveLength(0)
+    }
+  })
+
+  it('streams pre-tool prose and final answer as separate assistant segments and completes the tool turn', async() => {
+    const { adapter, session } = await start({}, { permissionPolicy: allowRead })
+    const submitted = expectAccepted(await adapter.submit(submitCommand(adapter, 'Read the fixture, then answer.')))
+    const pre = 'Let me inspect the fixture first. '
+    session.push(claudeStreamMessageStart('message-start-1'))
+    session.push(claudeTextDelta('pre-tool-delta', pre))
+    session.push(claudeStreamMessageStop('message-stop-1'))
+    session.push(claudeAssistantText('assistant-pre-tool', pre))
+    await eventually(() => deltaText(adapter.events) === pre, 'flushed pre-tool prose')
+    expect(ofKind(adapter.events, 'turn-finished')).toHaveLength(0)
+
+    const pending = session.requestPermission('fixture.read', 'tool-multi-segment')
+    await eventually(() => ofKind(adapter.events, 'approval-requested').length === 1, 'multi-segment approval')
+    const approval = ofKind(adapter.events, 'approval-requested')[0]!
+    expectAccepted(await adapter.decideApproval(decideCommand(adapter, submitted.turnId!, approval.approvalId, 'approve')))
+    expect(await pending).toEqual({ behavior: 'allow' })
+    session.push(claudeToolResult('tool-multi-segment', false, 'fakeToolResultContentMustNotLeak'))
+    await eventually(() => ofKind(adapter.events, 'tool-completed').length === 1, 'multi-segment tool result')
+    expect(ofKind(adapter.events, 'tool-completed')[0]).toMatchObject({ outcome: 'completed' })
+
+    const final = 'The fixture was read successfully.'
+    session.push(claudeStreamMessageStart('message-start-2'))
+    session.push(claudeTextDelta('final-delta', final))
+    session.push(claudeStreamMessageStop('message-stop-2'))
+    session.push(claudeAssistantText('assistant-final', final))
+    session.push(claudeResultSuccess('result-multi-segment', final))
+    await eventually(() => ofKind(adapter.events, 'turn-finished').length === 1, 'multi-segment turn finish')
+    expect(ofKind(adapter.events, 'turn-finished')).toEqual([{
+      kind: 'turn-finished', generation: 1, turnId: submitted.turnId, outcome: 'completed',
+    }])
+    // Both top-level assistant text segments are emitted, but result.result
+    // was reconciled only against the final answer segment.
+    expect(deltaText(adapter.events)).toBe(pre + final)
+    expect(ofKind(adapter.events, 'tool-started')).toHaveLength(1)
+    expect(JSON.stringify(adapter.events)).not.toContain('fakeToolResultContentMustNotLeak')
     expectCompleted(await adapter.release(releaseCommand(adapter)))
   })
 })

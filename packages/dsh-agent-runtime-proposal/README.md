@@ -273,8 +273,12 @@ compatibility is checked against the locked
 This is an internal prototype, not live Claude evidence. Actual SDK frame
 variants, whether all tool executions actually traverse the permission
 callback, interrupt timing, process cleanup and durable resume remain
-unverified. Restore mismatch closes/refuses rather than silently falling back
-to a different conversation. See [the M2 slice boundaries](docs/claude-adapter-slice.md)
+unverified. The prototype requires an explicit generation and an injected
+Host write-authority port (not a durable DSH lease), fails closed after
+cancellation or revocation, escalates failed/expired interrupt to forced
+termination, and keeps independent cleanup available for unresolved outcomes.
+Restore mismatch closes/refuses rather than silently falling back to a
+different conversation. See [the M2 slice boundaries](docs/claude-adapter-slice.md)
 for the exact invariants, redaction limits and remaining live-evidence work.
 
 ## Required upstream Host work
