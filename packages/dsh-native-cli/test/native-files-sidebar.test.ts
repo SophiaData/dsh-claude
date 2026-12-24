@@ -29,10 +29,10 @@ function sessionsWith(mainId: string | null, presets: Record<string, string>) {
 }
 
 function sidebarHarness({ active = true, mounted = 'session-a', panelId = null }: {
-  active?: boolean; mounted?: string; panelId?: string | null;
+  active?: boolean; mounted?: string | null; panelId?: string | null;
 } = {}) {
   const sessions = observable(sessionsWith('session-a', { 'session-a': 'native-cli-claude' }))
-  const mountedState = observable<string | undefined>(mounted)
+  const mountedState = observable<string | undefined>(mounted ?? undefined)
   const layout = { panelInfo: observable({ activePanelId: panelId }) }
   const openTab = vi.fn()
   const sidebarRight = { mounted: mountedState, openTab }
@@ -93,7 +93,7 @@ describe('native Conversation surface', () => {
 
 describe('official DSH files sidebar', () => {
   it('waits for the native session to be mounted and then opens the official files page once', () => {
-    const h = sidebarHarness({ mounted: undefined })
+    const h = sidebarHarness({ mounted: null })
     expect(h.openTab).not.toHaveBeenCalled()
     h.mounted.set('session-a')
     expect(h.openTab).toHaveBeenCalledTimes(1)
@@ -146,9 +146,9 @@ describe('official DSH files sidebar', () => {
   })
 
   it('contains an unavailable official files page to one report and never breaks the terminal', () => {
-    const failing = sidebarHarness()
+    const failing = sidebarHarness({ mounted: null })
     failing.openTab.mockImplementation(() => { throw new Error('files unavailable') })
-    expect(() => failing.helper.attempt()).not.toThrow()
+    expect(() => failing.mounted.set('session-a')).not.toThrow()
     expect(failing.onError).toHaveBeenCalledTimes(1)
     failing.mounted.set('session-a')
     expect(failing.onError).toHaveBeenCalledTimes(1)
@@ -156,7 +156,7 @@ describe('official DSH files sidebar', () => {
   })
 
   it('stops observing all official stores after disposal', () => {
-    const h = sidebarHarness({ mounted: undefined })
+    const h = sidebarHarness({ mounted: null })
     h.helper.dispose()
     h.mounted.set('session-a')
     h.layout.panelInfo.set({ activePanelId: 'plugins' })
