@@ -24,6 +24,7 @@ dsh plugin --profile desktop remove @sophiadata-ai/dsh-native-cli
 
 - 通过 DSH 官方预设名册进入真实本机 CLI TUI，保留原生键盘输入、输出与确认后的终端尺寸调整。
 - 当前会话归属、切换/回收确认、按会话保存的失败提示与显式重试；健康界面不添加永久工具栏。
+- 原生终端会话接入 DSH 官方右侧文件栏：进入原生会话时通过 DSH 自己的 `files` 页打开目录树/搜索/预览侧栏，切回普通 Agent 会话时恢复官方对话；不新增或替代 DSH 的文件管理界面。官方 `files` 页本身是只读浏览/预览，不提供新建、重命名、编辑或删除文件。
 - 原生终端剪贴板：`Ctrl+Shift+C` / `Ctrl+Insert`（macOS `⌘C`）复制选区，`Ctrl+Shift+V` / `Shift+Insert`（macOS `⌘V`）粘贴；`Ctrl+C` 仍交给 CLI 中断。
 - 本地查找：`Ctrl+Shift+F`（macOS `⌘F`）打开，支持自动折行与中文宽字符，`Enter` / `Shift+Enter` 前后跳转，`Esc` 关闭并归还终端焦点。查找只操作本地 xterm 选区，不向 PTY 发送查询。
 
