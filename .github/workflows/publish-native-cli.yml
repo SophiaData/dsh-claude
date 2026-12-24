@@ -75,5 +75,5 @@ jobs:
       - name: Verify exact npm package allowlist and bundle syntax
         run: pnpm run pack:verify
 
-      - name: Publish to npm
-        run: pnpm dlx npm@11.15.0 publish --access public --provenance --tag "${{ steps.verify.outputs.dist_tag }}" --registry https://registry.npmjs.org/
+      - name: Stage npm package for maintainer approval
+        run: pnpm dlx npm@11.15.0 stage publish --access public --provenance --tag "${{ steps.verify.outputs.dist_tag }}" --registry https://registry.npmjs.org/
