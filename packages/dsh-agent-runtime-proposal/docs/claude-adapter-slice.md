@@ -134,6 +134,10 @@ slice does not alter them.
   exit and no active turn/tool or in-flight submit remains. A transport
   exception text, an interrupt response, `terminate()` or `Query.close()`
   resolution alone is never proof.
+- Unknown exit means the process may still be alive, so observing it requests
+  the shared single-flight forced teardown before finalization, including when
+  exit arrives before `session-ready`. A later public `terminate()` returns
+  `cleanup-unknown` without issuing a second request.
 - Confirmed exit with no result emits `turn-finished` (`cancelled` only for an
   explicit cancellation, otherwise `outcome-unknown`) before `quiescent`.
   Unknown exit evidence never emits `quiescent`.
@@ -181,7 +185,10 @@ slice does not alter them.
   `session-ready`, and a later init changing the accepted session id. This
   matters because `start()` rejection gives the caller no adapter with which
   to request cleanup; only `close` would leave the owned process alive when
-  close rejects, hangs or returns without exit.
+  close rejects, hangs or returns without exit. After requesting that
+  best-effort teardown, `start()` rejects promptly without waiting for
+  teardown promises or exit finalization; background reader/exit observers
+  still absorb rejection and record terminal state if evidence arrives later.
 
 ### Redaction limits
 
@@ -208,7 +215,9 @@ unresolved cleanup, duplicate/revoked generations, per-turn cwd changes,
 exact/mismatched restore, malformed init, initialization failure with hanging
 or rejecting close and terminating exit, delayed/never-settling submit raced
 by confirmed/unknown exit, late send resolution, unexpected work failure and
-split-delta redaction. Passing proves the prototype's state machine and
+split-delta redaction, unknown exit triggering forced cleanup before/after
+ready, and initialization failure returning promptly even while terminate,
+close and exit never settle. Passing proves the prototype's state machine and
 type-level compatibility with the locked declarations, not real SDK behavior.
 
 Still unverified and outside this slice:

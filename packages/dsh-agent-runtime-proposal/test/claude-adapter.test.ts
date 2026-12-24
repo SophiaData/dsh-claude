@@ -1030,11 +1030,16 @@ describe('internal Claude adapter slice with a fake transport only', () => {
 
   it('treats exit observation as terminal without waiting for the reader iterator to end', async() => {
     {
-      const { adapter, session } = await start()
+      const { adapter, session } = await start({
+        onTerminate: () => new Promise<void>(() => { /* terminate request hangs */ }),
+        onClose: () => new Promise<void>(() => { /* close request hangs */ }),
+      })
       const submitted = expectAccepted(await adapter.submit(submitCommand(adapter, 'Unknown exit with iterator still open.')))
-      // Explicit unknown exit with neither endStream() nor failStream().
+      // Explicit unknown exit with neither endStream() nor failStream(). The
+      // unknown exit requests forced teardown once without closing the stream.
       session.resolveExit('unknown')
       expect(await adapter.waitForSettled()).toBe('cleanup-unknown')
+      await eventually(() => session.terminateCalls === 1 && session.closeCalls === 1, 'unknown exit forced cleanup')
       await expect(adapter.waitForQuiescence()).rejects.toMatchObject({ code: 'quiescence-unknown' })
       expect(adapter.phase).toBe('disconnected')
       expect(ofKind(adapter.events, 'turn-finished')).toEqual([{
@@ -1050,6 +1055,9 @@ describe('internal Claude adapter slice with a fake transport only', () => {
       expect(await adapter.waitForSettled()).toBe('cleanup-unknown')
       await expect(adapter.waitForQuiescence()).rejects.toMatchObject({ code: 'quiescence-unknown' })
       expect(await adapter.terminate()).toEqual({ status: 'cleanup-unknown' })
+      await ticks(4)
+      expect(session.terminateCalls).toBe(1)
+      expect(session.closeCalls).toBe(1)
     }
     {
       const { adapter, session } = await start()
@@ -1364,5 +1372,69 @@ describe('internal Claude adapter slice with a fake transport only', () => {
       expect(ofKind(adapter.events, 'session-ready')).toHaveLength(1)
       expect(ofKind(adapter.events, 'quiescent')).toHaveLength(1)
     }
+  })
+
+  it('requests one forced teardown when exit is unknown before ready or after ready', async() => {
+    {
+      const transport = new FakeClaudeTransport({
+        autoInit: false,
+        onTerminate: () => new Promise<void>(() => { /* terminate request hangs */ }),
+        onClose: () => new Promise<void>(() => { /* close request hangs */ }),
+      })
+      const starting = ClaudeSessionAdapter.start({
+        transport, workingDirectory: CWD, permissionPolicy: disabled,
+        generation: 1, writeAuthority: new FixtureWriteAuthority(1),
+      })
+      await eventually(() => transport.sessions.length === 1, 'launched session awaits init')
+      const session = transport.sessions[0]!
+      // Explicit unknown exit with the iterator still open and no session-ready.
+      session.resolveExit('unknown')
+      await expect(starting).rejects.toMatchObject({ code: 'launch-failed' })
+      await eventually(() => session.terminateCalls === 1 && session.closeCalls === 1, 'pre-ready unknown exit teardown')
+      await ticks(6)
+      expect(session.terminateCalls).toBe(1)
+      expect(session.closeCalls).toBe(1)
+      expect(transport.launches).toHaveLength(1)
+    }
+    {
+      const { adapter, session } = await start({
+        onTerminate: () => new Promise<void>(() => { /* terminate request hangs */ }),
+        onClose: () => new Promise<void>(() => { /* close request hangs */ }),
+      })
+      expectAccepted(await adapter.submit(submitCommand(adapter, 'Unknown exit must force teardown once.')))
+      const waiting = adapter.waitForQuiescence()
+      const waitingResult = expect(waiting).rejects.toMatchObject({ code: 'quiescence-unknown' })
+      session.resolveExit('unknown')
+      expect(await adapter.waitForSettled()).toBe('cleanup-unknown')
+      await waitingResult
+      await eventually(() => session.terminateCalls === 1 && session.closeCalls === 1, 'ready unknown exit teardown')
+      expect(ofKind(adapter.events, 'quiescent')).toHaveLength(0)
+      // Cleanup was already requested when unknown exit was observed; the
+      // public call must not send a second terminate/close request.
+      expect(await adapter.terminate()).toEqual({ status: 'cleanup-unknown' })
+      await ticks(6)
+      expect(session.terminateCalls).toBe(1)
+      expect(session.closeCalls).toBe(1)
+    }
+  })
+
+  it('rejects start promptly after initialization failure even if terminate, close and exit never settle', async() => {
+    const transport = new FakeClaudeTransport({
+      init: { cwd: 'C:\\fixture\\wrong-never-settling-init' },
+      onTerminate: () => new Promise<void>(() => { /* terminate request hangs */ }),
+      onClose: () => new Promise<void>(() => { /* close request hangs */ }),
+    })
+    const rejected = ClaudeSessionAdapter.start({
+      transport, workingDirectory: CWD, permissionPolicy: disabled,
+      generation: 1, writeAuthority: new FixtureWriteAuthority(1),
+    }).then(() => null, error => (error as ClaudeAdapterError).code)
+    const outcome = await Promise.race([rejected, ticks(30).then(() => 'still-pending' as const)])
+    expect(outcome).toBe('init-mismatch')
+    const session = transport.sessions[0]!
+    await eventually(() => session.terminateCalls === 1 && session.closeCalls === 1, 'init failure teardown requested')
+    await ticks(10)
+    expect(session.terminateCalls).toBe(1)
+    expect(session.closeCalls).toBe(1)
+    expect(transport.launches).toHaveLength(1)
   })
 })

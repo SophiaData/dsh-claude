@@ -391,7 +391,6 @@ export class ClaudeSessionAdapter {
       // same single-flight forced cleanup; never emit session-ready.
       // A hanging/rejecting teardown promise cannot block exit settlement.
       this.#beginForcedCleanup()
-      await this.#finalizedPromise
       this.#phase = 'failed'
       if (error instanceof ClaudeAdapterError) throw error
       throw new ClaudeAdapterError('launch-failed', `Claude transport did not become ready: ${this.#errorText(error)}`)
@@ -458,6 +457,11 @@ export class ClaudeSessionAdapter {
       exit = { kind: 'unknown', reason: 'exit-observation-failed' }
     }
     this.#exitInfo = exit
+    // Unknown exit means the process may still be alive. Request the shared
+    // single-flight forced teardown before finalization, while #finalized is
+    // still false, so a pre-ready failure or later public terminate() cannot
+    // silently skip termination. Cleanup promises remain best-effort.
+    if (exit.kind === 'unknown') this.#beginForcedCleanup()
     // Wake an in-flight submit immediately so it can settle unknown and clear
     // pending work before finalization is allowed to emit quiescent.
     this.#signalTerminal()
