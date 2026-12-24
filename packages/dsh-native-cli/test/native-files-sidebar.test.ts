@@ -39,7 +39,7 @@ function sidebarHarness({ active = true, mounted = 'session-a', panelId = null }
   const onError = vi.fn()
   let activeNow = active
   const helper = createNativeFilesSidebar({
-    sidebarRight, sessions, layout, isActive: () => activeNow, onError,
+    sidebarRight, sessions: { list: sessions }, layout, isActive: () => activeNow, onError,
   })
   return { sessions, mounted: mountedState, layout, sidebarRight, openTab, onError, helper,
     setActive(value: boolean) { activeNow = value } }
@@ -123,7 +123,7 @@ describe('official DSH files sidebar', () => {
     const mounted = observable<string | undefined>('session-a')
     const layout = { panelInfo: observable({ activePanelId: null }) }
     const openTab = vi.fn()
-    const helper = createNativeFilesSidebar({ sidebarRight: { mounted, openTab }, sessions: plainSessions,
+    const helper = createNativeFilesSidebar({ sidebarRight: { mounted, openTab }, sessions: { list: plainSessions },
       layout, isActive: () => true, onError: vi.fn() })
     expect(openTab).not.toHaveBeenCalled()
     plainSessions.set(sessionsWith('session-a', { 'session-a': 'native-cli-codex' }))
@@ -171,8 +171,8 @@ describe('native terminal official sidebar wiring', () => {
     const registrations: Array<{ options: any; component: any; dispose: ReturnType<typeof vi.fn> }> = []
     const disposers = new Map<string, () => unknown>()
     const sessions = observable(sessionsWith('session-a', { 'session-a': 'native-cli-claude' }))
-    const actualPanel = observable<string | null>(null)
-    const layout = { panelInfo: actualPanel, selectPanel: vi.fn((id: string | null) => actualPanel.set(id)) }
+    const actualPanel = observable<{ activePanelId: string | null }>({ activePanelId: null })
+    const layout = { panelInfo: actualPanel, selectPanel: vi.fn((id: string | null) => actualPanel.set({ activePanelId: id })) }
     const mounted = observable<string | undefined>('session-a')
     const sidebarRight = { mounted, openTab: vi.fn() }
     const row = { id: 'terminal-real', terminalId: 'terminal-real', status: 'running', exitCode: null, cols: 100, rows: 28,
