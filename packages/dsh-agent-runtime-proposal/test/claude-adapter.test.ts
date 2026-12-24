@@ -18,6 +18,7 @@ import {
   FakeClaudeTransport,
   claudeAssistantText,
   claudeAssistantToolUse,
+  claudeInit,
   claudeResultError,
   claudeResultSuccess,
   claudeStreamMessageStart,
