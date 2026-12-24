@@ -145,6 +145,11 @@ function terminalClipboardShortcut(event) {
 	if (event.shiftKey && event.key === "Insert") return "paste";
 	return null;
 }
+/** Ctrl+Shift+F (or Command+F on macOS) opens local search in the terminal. */
+function terminalFindShortcut(event) {
+	if (!event || event.isComposing || event.keyCode === 229 || event.altKey || typeof event.key !== "string" || event.key.toLowerCase() !== "f") return false;
+	return event.ctrlKey === true && event.shiftKey === true && !event.metaKey || event.metaKey === true && !event.ctrlKey && !event.shiftKey;
+}
 function outputParser(value, expectedId) {
 	if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("非法原生终端流数据");
 	if (typeof expectedId !== "string" || value.id !== expectedId) throw new Error("终端流事件不属于当前终端");
@@ -13812,6 +13817,137 @@ var require_addon_fit = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 
 var import_xterm = require_xterm();
 var import_addon_fit = require_addon_fit();
+/**
+* Pure local search over the active xterm buffer. It never reads Host state,
+* writes the PTY or treats screen text as semantic CLI state.
+*/
+function columnSpan(line, startIndex, endIndex) {
+	let cellIndex = 0;
+	let textIndex = 0;
+	let startCol = -1;
+	let endCol = -1;
+	while (cellIndex < line.length && textIndex < endIndex) {
+		const cell = line.getCell(cellIndex);
+		if (!cell) break;
+		const chars = cell.getChars();
+		const width = Math.max(1, cell.getWidth());
+		if (chars.length > 0) {
+			if (startCol < 0 && textIndex + chars.length > startIndex) startCol = cellIndex;
+			textIndex += chars.length;
+			endCol = cellIndex + width;
+		}
+		cellIndex += width;
+	}
+	if (startCol < 0 || textIndex < endIndex) return null;
+	return {
+		col: startCol,
+		length: endCol - startCol
+	};
+}
+function logicalGroups(buffer) {
+	const groups = [];
+	let current;
+	for (let row = 0; row < buffer.length; row++) {
+		const line = buffer.getLine(row);
+		if (!line) {
+			current = void 0;
+			continue;
+		}
+		if (!current || !line.isWrapped) {
+			current = {
+				segments: [],
+				text: ""
+			};
+			groups.push(current);
+		}
+		const text = line.translateToString(true);
+		current.segments.push({
+			row,
+			line,
+			text,
+			offset: current.text.length
+		});
+		current.text += text;
+	}
+	return groups;
+}
+function locate(segments, index) {
+	for (const segment of segments) if (segment.text.length > 0 && index < segment.offset + segment.text.length) return {
+		segment,
+		local: index - segment.offset
+	};
+	return null;
+}
+const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** All non-overlapping matches in reading order, including wrapped rows. */
+function findTerminalMatches(buffer, cols, rawQuery) {
+	if (!buffer || typeof buffer.getLine !== "function" || !Number.isInteger(buffer.length) || buffer.length < 1 || typeof rawQuery !== "string" || !rawQuery || !Number.isInteger(cols) || cols < 1) return [];
+	let expression;
+	try {
+		expression = new RegExp(escapeRegExp(rawQuery), "gi");
+	} catch {
+		return [];
+	}
+	const matches = [];
+	for (const group of logicalGroups(buffer)) {
+		expression.lastIndex = 0;
+		let hit;
+		while ((hit = expression.exec(group.text)) !== null) {
+			if (hit[0].length === 0) {
+				expression.lastIndex += 1;
+				continue;
+			}
+			const start = locate(group.segments, hit.index);
+			const last = locate(group.segments, hit.index + hit[0].length - 1);
+			if (!start || !last) continue;
+			const firstCell = columnSpan(start.segment.line, start.local, start.local + 1);
+			const lastCell = columnSpan(last.segment.line, last.local, last.local + 1);
+			if (!firstCell || !lastCell) continue;
+			const startRow = start.segment.row;
+			const endRow = last.segment.row;
+			const startCol = firstCell.col;
+			const endCol = lastCell.col + lastCell.length;
+			const length = startRow === endRow ? endCol - startCol : cols - startCol + Math.max(0, endRow - startRow - 1) * cols + endCol;
+			if (length > 0) matches.push({
+				row: startRow,
+				col: startCol,
+				length,
+				endRow,
+				endCol
+			});
+		}
+	}
+	matches.sort((a, b) => a.row - b.row || a.col - b.col);
+	return matches;
+}
+/**
+* Pick the next/previous match with wrap-around. `anchor` is the previously
+* selected match range; a null anchor starts at the current viewport top.
+*/
+function pickTerminalMatch(matches, direction = "next", anchor = null, viewportY = 0) {
+	if (!Array.isArray(matches) || matches.length === 0) return null;
+	const forward = direction !== "previous";
+	if (!(anchor && Number.isInteger(anchor.row) && Number.isInteger(anchor.col) && Number.isInteger(anchor.endRow) && Number.isInteger(anchor.endCol))) {
+		const y = Number.isInteger(viewportY) ? viewportY : 0;
+		if (forward) return matches.find((match) => match.endRow >= y) ?? matches[0];
+		let before = null;
+		for (const match of matches) {
+			if (match.row > y) break;
+			before = match;
+		}
+		return before ?? matches[matches.length - 1];
+	}
+	if (forward) return matches.find((match) => match.row > anchor.endRow || match.row === anchor.endRow && match.col >= anchor.endCol) ?? matches[0];
+	for (let index = matches.length - 1; index >= 0; index--) {
+		const match = matches[index];
+		if (match.endRow < anchor.row || match.endRow === anchor.row && match.endCol <= anchor.col) return match;
+	}
+	return matches[matches.length - 1];
+}
+function findTerminalMatch(buffer, cols, query, direction = "next", anchor = null) {
+	return pickTerminalMatch(findTerminalMatches(buffer, cols, query), direction, anchor, buffer?.viewportY ?? 0);
+}
+
 const xtermCss = "/**\n * Copyright (c) 2014 The xterm.js authors. All rights reserved.\n * Copyright (c) 2012-2013, Christopher Jeffrey (MIT License)\n * https://github.com/chjj/term.js\n * @license MIT\n *\n * Permission is hereby granted, free of charge, to any person obtaining a copy\n * of this software and associated documentation files (the \"Software\"), to deal\n * in the Software without restriction, including without limitation the rights\n * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell\n * copies of the Software, and to permit persons to whom the Software is\n * furnished to do so, subject to the following conditions:\n *\n * The above copyright notice and this permission notice shall be included in\n * all copies or substantial portions of the Software.\n *\n * THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\n * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\n * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\n * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\n * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\n * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN\n * THE SOFTWARE.\n *\n * Originally forked from (with the author's permission):\n *   Fabrice Bellard's javascript vt100 for jslinux:\n *   http://bellard.org/jslinux/\n *   Copyright (c) 2011 Fabrice Bellard\n *   The original design remains. The terminal itself\n *   has been extended to include xterm CSI codes, among\n *   other features.\n */\n\n/**\n *  Default styles for xterm.js\n */\n\n.xterm {\n    cursor: text;\n    position: relative;\n    user-select: none;\n    -ms-user-select: none;\n    -webkit-user-select: none;\n}\n\n.xterm.focus,\n.xterm:focus {\n    outline: none;\n}\n\n.xterm .xterm-helpers {\n    position: absolute;\n    top: 0;\n    /**\n     * The z-index of the helpers must be higher than the canvases in order for\n     * IMEs to appear on top.\n     */\n    z-index: 5;\n}\n\n.xterm .xterm-helper-textarea {\n    padding: 0;\n    border: 0;\n    margin: 0;\n    /* Move textarea out of the screen to the far left, so that the cursor is not visible */\n    position: absolute;\n    opacity: 0;\n    left: -9999em;\n    top: 0;\n    width: 0;\n    height: 0;\n    z-index: -5;\n    /** Prevent wrapping so the IME appears against the textarea at the correct position */\n    white-space: nowrap;\n    overflow: hidden;\n    resize: none;\n}\n\n.xterm .composition-view {\n    /* TODO: Composition position got messed up somewhere */\n    background: #000;\n    color: #FFF;\n    display: none;\n    position: absolute;\n    white-space: nowrap;\n    z-index: 1;\n}\n\n.xterm .composition-view.active {\n    display: block;\n}\n\n.xterm .xterm-viewport {\n    /* On OS X this is required in order for the scroll bar to appear fully opaque */\n    background-color: #000;\n    overflow-y: scroll;\n    cursor: default;\n    position: absolute;\n    right: 0;\n    left: 0;\n    top: 0;\n    bottom: 0;\n}\n\n.xterm .xterm-screen {\n    position: relative;\n}\n\n.xterm .xterm-screen canvas {\n    position: absolute;\n    left: 0;\n    top: 0;\n}\n\n.xterm-char-measure-element {\n    display: inline-block;\n    visibility: hidden;\n    position: absolute;\n    top: 0;\n    left: -9999em;\n    line-height: normal;\n}\n\n.xterm.enable-mouse-events {\n    /* When mouse events are enabled (eg. tmux), revert to the standard pointer cursor */\n    cursor: default;\n}\n\n.xterm.xterm-cursor-pointer,\n.xterm .xterm-cursor-pointer {\n    cursor: pointer;\n}\n\n.xterm.column-select.focus {\n    /* Column selection mode */\n    cursor: crosshair;\n}\n\n.xterm .xterm-accessibility:not(.debug),\n.xterm .xterm-message {\n    position: absolute;\n    left: 0;\n    top: 0;\n    bottom: 0;\n    right: 0;\n    z-index: 10;\n    color: transparent;\n    pointer-events: none;\n}\n\n.xterm .xterm-accessibility-tree:not(.debug) *::selection {\n  color: transparent;\n}\n\n.xterm .xterm-accessibility-tree {\n  font-family: monospace;\n  user-select: text;\n  white-space: pre;\n}\n\n.xterm .xterm-accessibility-tree > div {\n  transform-origin: left;\n  width: fit-content;\n}\n\n.xterm .live-region {\n    position: absolute;\n    left: -9999px;\n    width: 1px;\n    height: 1px;\n    overflow: hidden;\n}\n\n.xterm-dim {\n    /* Dim should not apply to background, so the opacity of the foreground color is applied\n     * explicitly in the generated class and reset to 1 here */\n    opacity: 1 !important;\n}\n\n.xterm-underline-1 { text-decoration: underline; }\n.xterm-underline-2 { text-decoration: double underline; }\n.xterm-underline-3 { text-decoration: wavy underline; }\n.xterm-underline-4 { text-decoration: dotted underline; }\n.xterm-underline-5 { text-decoration: dashed underline; }\n\n.xterm-overline {\n    text-decoration: overline;\n}\n\n.xterm-overline.xterm-underline-1 { text-decoration: overline underline; }\n.xterm-overline.xterm-underline-2 { text-decoration: overline double underline; }\n.xterm-overline.xterm-underline-3 { text-decoration: overline wavy underline; }\n.xterm-overline.xterm-underline-4 { text-decoration: overline dotted underline; }\n.xterm-overline.xterm-underline-5 { text-decoration: overline dashed underline; }\n\n.xterm-strikethrough {\n    text-decoration: line-through;\n}\n\n.xterm-screen .xterm-decoration-container .xterm-decoration {\n	z-index: 6;\n	position: absolute;\n}\n\n.xterm-screen .xterm-decoration-container .xterm-decoration.xterm-decoration-top-layer {\n	z-index: 7;\n}\n\n.xterm-decoration-overview-ruler {\n    z-index: 8;\n    position: absolute;\n    top: 0;\n    right: 0;\n    pointer-events: none;\n}\n\n.xterm-decoration-top {\n    z-index: 2;\n    position: relative;\n}\n\n\n\n/* Derived from vs/base/browser/ui/scrollbar/media/scrollbar.css */\n\n/* xterm.js customization: Override xterm's cursor style */\n.xterm .xterm-scrollable-element > .scrollbar {\n    cursor: default;\n}\n\n/* Arrows */\n.xterm .xterm-scrollable-element > .scrollbar > .scra {\n	cursor: pointer;\n	font-size: 11px !important;\n}\n\n.xterm .xterm-scrollable-element > .visible {\n	opacity: 1;\n\n	/* Background rule added for IE9 - to allow clicks on dom node */\n	background:rgba(0,0,0,0);\n\n	transition: opacity 100ms linear;\n	/* In front of peek view */\n	z-index: 11;\n}\n.xterm .xterm-scrollable-element > .invisible {\n	opacity: 0;\n	pointer-events: none;\n}\n.xterm .xterm-scrollable-element > .invisible.fade {\n	transition: opacity 800ms linear;\n}\n\n/* Scrollable Content Inset Shadow */\n.xterm .xterm-scrollable-element > .shadow {\n	position: absolute;\n	display: none;\n}\n.xterm .xterm-scrollable-element > .shadow.top {\n	display: block;\n	top: 0;\n	left: 3px;\n	height: 3px;\n	width: 100%;\n	box-shadow: var(--vscode-scrollbar-shadow, #000) 0 6px 6px -6px inset;\n}\n.xterm .xterm-scrollable-element > .shadow.left {\n	display: block;\n	top: 3px;\n	left: 0;\n	height: 100%;\n	width: 3px;\n	box-shadow: var(--vscode-scrollbar-shadow, #000) 6px 0 6px -6px inset;\n}\n.xterm .xterm-scrollable-element > .shadow.top-left-corner {\n	display: block;\n	top: 0;\n	left: 0;\n	height: 3px;\n	width: 3px;\n}\n.xterm .xterm-scrollable-element > .shadow.top.left {\n	box-shadow: var(--vscode-scrollbar-shadow, #000) 6px 0 6px -6px inset;\n}\n";
 
 /** Native CLI dock. Plain React/createElement so it can be mounted by the existing Web runtime. */
@@ -14121,7 +14257,7 @@ async function pasteTerminalClipboard(target, view, screenApiRef, onClipboardNot
 }
 /** Read-only observation by default. The explicit native-surface path forwards
 *  the emulator's own keyboard data to this session's PTY. */
-function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef, onNotice, onClipboardNotice, interactive = false, onInput }) {
+function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef, onNotice, onClipboardNotice, onFindRequested, interactive = false, onInput }) {
 	const hostRef = react.default.useRef(null);
 	const inputRef = react.default.useRef(null);
 	inputRef.current = interactive ? onInput : null;
@@ -14181,14 +14317,15 @@ function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef, onNotic
 			if (!interactive) terminal.attachCustomKeyEventHandler(() => false);
 			else {
 				terminal.attachCustomKeyEventHandler((event) => {
-					const action = terminalClipboardShortcut(event);
+					const action = terminalClipboardShortcut(event) ?? (terminalFindShortcut(event) ? "find" : null);
 					if (!action) return true;
 					if (event.type === "keydown") {
 						event.preventDefault();
 						event.stopPropagation();
 						if (!event.repeat) {
 							if (action === "copy") copyTerminalSelection(target, screenApiRef, onClipboardNotice);
-							else pasteTerminalClipboard(target, view, screenApiRef, onClipboardNotice);
+							else if (action === "paste") pasteTerminalClipboard(target, view, screenApiRef, onClipboardNotice);
+							else onFindRequested?.();
 						}
 					}
 					return false;
@@ -14237,6 +14374,7 @@ function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef, onNotic
 		screenApiRef,
 		onNotice,
 		onClipboardNotice,
+		onFindRequested,
 		interactive
 	]);
 	react.default.useEffect(() => {
@@ -14262,7 +14400,7 @@ function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef, onNotic
 		ref: hostRef,
 		"aria-label": interactive ? "原生 CLI 交互终端" : "只读终端画面",
 		role: "group",
-		title: interactive ? "复制选区：Ctrl+Shift+C 或 Ctrl+Insert（macOS ⌘C）；粘贴：Ctrl+Shift+V 或 Shift+Insert（macOS ⌘V）" : void 0,
+		title: interactive ? "查找：Ctrl+Shift+F（macOS ⌘F）；复制选区：Ctrl+Shift+C 或 Ctrl+Insert（macOS ⌘C）；粘贴：Ctrl+Shift+V 或 Shift+Insert（macOS ⌘V）" : void 0,
 		style: interactive ? {
 			height: "100%",
 			minHeight: 0,
@@ -14480,6 +14618,29 @@ function NativeRemoteInput({ view, state }) {
 function NativeOutput({ state, outputRef, screenApiRef, view, identity, interactive = false }) {
 	const [notice, setNotice] = react.default.useState("");
 	const [clipboardNotice, setClipboardNotice] = react.default.useState("");
+	const [findOpen, setFindOpen] = react.default.useState(false);
+	const [findQuery, setFindQuery] = react.default.useState("");
+	const [findStatus, setFindStatus] = react.default.useState("");
+	const findInputRef = react.default.useRef(null);
+	const findAnchorRef = react.default.useRef(null);
+	const openFind = react.default.useCallback(() => {
+		const input = findInputRef.current;
+		if (input) {
+			input.focus();
+			input.select();
+		} else setFindOpen(true);
+	}, []);
+	react.default.useEffect(() => {
+		if (!findOpen) return;
+		const input = findInputRef.current;
+		input?.focus();
+		input?.select();
+	}, [findOpen]);
+	react.default.useEffect(() => {
+		setClipboardNotice("");
+		findAnchorRef.current = null;
+		setFindStatus("");
+	}, [identity, state?.renderEpoch]);
 	if (!state) return null;
 	const sendTypedKeys = interactive && state.phase === "running" && !state.inputPaused ? (data) => {
 		Promise.resolve(view?.input(data)).catch(() => {});
@@ -14494,11 +14655,114 @@ function NativeOutput({ state, outputRef, screenApiRef, view, identity, interact
 		failed: "操作未完成或失败，确认后方可重新操作"
 	}[state.phase] ?? state.phase;
 	const showsScreen = !(!state.text && ["idle", "starting"].includes(state.phase));
+	const positionFindMatch = (terminal, match) => {
+		if (!match) {
+			findAnchorRef.current = null;
+			terminal.clearSelection();
+			setFindStatus("未找到");
+			return;
+		}
+		const baseY = terminal.buffer.active.baseY;
+		const target = Math.max(0, Math.min(baseY, match.row - Math.floor(terminal.rows / 2)));
+		terminal.scrollToLine(target);
+		terminal.select(match.col, match.row, match.length);
+		findAnchorRef.current = match;
+		setFindStatus("");
+	};
+	const searchFind = (query, direction = "next") => {
+		const api = screenApiRef.current;
+		if (!api || api.disposed) return;
+		if (!query) {
+			findAnchorRef.current = null;
+			api.terminal.clearSelection();
+			setFindStatus("");
+			return;
+		}
+		const terminal = api.terminal;
+		const match = findTerminalMatch(terminal.buffer.active, terminal.cols, query, direction, findAnchorRef.current);
+		positionFindMatch(terminal, match);
+	};
+	const changeFindQuery = (value) => {
+		findAnchorRef.current = null;
+		setFindQuery(value);
+		setFindStatus("");
+		const api = screenApiRef.current;
+		if (!api || api.disposed) return;
+		api.terminal.clearSelection();
+		if (!value) return;
+		const terminal = api.terminal;
+		positionFindMatch(terminal, findTerminalMatch(terminal.buffer.active, terminal.cols, value, "next", null));
+	};
+	const closeFind = () => {
+		findAnchorRef.current = null;
+		setFindOpen(false);
+		setFindStatus("");
+		screenApiRef.current?.terminal?.focus();
+	};
 	return h$1("div", {
 		"data-native-cli-surface": true,
 		"data-native-cli-phase": state.phase,
 		"data-native-cli-input-paused": interactive && state.phase === "running" && state.inputPaused ? "true" : void 0
-	}, h$1("p", { role: "status" }, state.error ?? (state.phase === "running" && state.inputPaused ? `输入已暂停：${state.inputError ?? "终端写入未确认"}` : phaseText)), h$1("div", {
+	}, h$1("p", { role: "status" }, state.error ?? (state.phase === "running" && state.inputPaused ? `输入已暂停：${state.inputError ?? "终端写入未确认"}` : phaseText)), findOpen && h$1("div", {
+		"data-native-cli-find": true,
+		role: "search",
+		style: {
+			display: "flex",
+			flexWrap: "wrap",
+			alignItems: "center",
+			gap: "8px",
+			padding: "6px 10px",
+			background: "#1f2430",
+			color: "#e6e6e6",
+			flex: "0 0 auto",
+			font: "12px/1.4 Consolas, \"Cascadia Mono\", monospace"
+		}
+	}, h$1("input", {
+		ref: findInputRef,
+		type: "search",
+		value: findQuery,
+		placeholder: "查找当前终端输出",
+		"aria-label": "查找当前终端输出",
+		"data-native-cli-find-input": true,
+		autoComplete: "off",
+		spellCheck: false,
+		style: {
+			flex: "0 1 260px",
+			minWidth: 0,
+			padding: "3px 6px",
+			color: "#e6e6e6",
+			background: "#15171c",
+			border: "1px solid #44536b",
+			outline: "none"
+		},
+		onChange: (event) => changeFindQuery(event.target.value),
+		onKeyDown: (event) => {
+			const native = event.nativeEvent ?? event;
+			if (native.isComposing || native.keyCode === 229) return;
+			if (event.key === "Escape") {
+				event.preventDefault();
+				event.stopPropagation();
+				closeFind();
+				return;
+			}
+			if (event.key === "Enter") {
+				event.preventDefault();
+				event.stopPropagation();
+				if (findQuery) searchFind(findQuery, event.shiftKey ? "previous" : "next");
+				return;
+			}
+			if (terminalFindShortcut(native)) {
+				event.preventDefault();
+				event.stopPropagation();
+				findInputRef.current?.focus();
+				findInputRef.current?.select();
+			}
+		}
+	}), h$1("span", {
+		"data-native-cli-find-status": true,
+		role: "status",
+		style: { color: "#a9b1bf" }
+	}, findStatus || "Enter 下一个 · Shift+Enter 上一个 · Esc 关闭")), h$1("div", {
 		ref: outputRef,
 		"data-native-cli-output": true,
 		"data-native-cli-render-epoch": state.renderEpoch,
@@ -14520,6 +14784,7 @@ function NativeOutput({ state, outputRef, screenApiRef, view, identity, interact
 		screenApiRef,
 		onNotice: setNotice,
 		onClipboardNotice: setClipboardNotice,
+		onFindRequested: openFind,
 		interactive,
 		onInput: sendTypedKeys
 	})), showsScreen && notice && h$1("p", {
@@ -14532,7 +14797,7 @@ function NativeOutput({ state, outputRef, screenApiRef, view, identity, interact
 		}
 	}, notice), showsScreen && clipboardNotice && h$1("p", {
 		"data-native-cli-clipboard-notice": true,
-		role: "status",
+		role: "alert",
 		style: {
 			color: "#f5c276",
 			margin: "6px 0 0",
