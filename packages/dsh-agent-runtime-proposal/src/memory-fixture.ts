@@ -16,6 +16,7 @@ import {
   parseRuntimeReceipt,
   runtimeBindingSchema,
   runtimeCommandFingerprint,
+  runtimeOpenRequestFingerprint,
   runtimeReceiptSchema,
   samePermissionPolicy,
   type RuntimeApprovalDecisionCommand,
@@ -79,6 +80,11 @@ interface StoredCommand {
   receipt: RuntimeCommandReceipt
 }
 
+interface StoredOpen {
+  fingerprint: string
+  binding: RuntimeBinding
+}
+
 interface MemorySession {
   readonly sessionId: string
   readonly providerId: string
@@ -106,6 +112,7 @@ export class MemoryRuntimeFixture implements RuntimeProvider {
   readonly protocolVersion = RUNTIME_PROTOCOL_VERSION
   readonly providerId = 'proposal.memory-fixture.v1'
   readonly #sessions = new Map<string, MemorySession>()
+  readonly #opens = new Map<string, StoredOpen>()
   readonly #options: MemoryRuntimeFixtureOptions
   #ambiguousNextSubmit = false
 
@@ -126,6 +133,16 @@ export class MemoryRuntimeFixture implements RuntimeProvider {
 
   async open(request: RuntimeOpenRequest): Promise<RuntimeDoor> {
     const parsed = parseOpenRuntimeRequest(request)
+    const fingerprint = runtimeOpenRequestFingerprint(parsed)
+    const previous = this.#opens.get(parsed.openId)
+    if (previous) {
+      if (previous.fingerprint !== fingerprint) {
+        throw new RuntimeRequestError('open-id-reused', `openId ${parsed.openId} 已用于不同的打开请求`)
+      }
+      // Replaying the original reply is not a fresh lease and does not advance
+      // the generation, even if the session was resumed or released meanwhile.
+      return this.#makeDoor(this.#requireSession(previous.binding.sessionId), previous.binding)
+    }
     if (this.#sessions.has(parsed.sessionId)) {
       throw new RuntimeRequestError('session-exists', `会话 ${parsed.sessionId} 已由本测试夹具创建`)
     }
@@ -146,7 +163,9 @@ export class MemoryRuntimeFixture implements RuntimeProvider {
       waiters: new Set(),
     }
     this.#sessions.set(session.sessionId, session)
-    return this.#makeDoor(session)
+    const binding = this.#newBinding(session)
+    this.#opens.set(parsed.openId, { fingerprint, binding })
+    return this.#makeDoor(session, binding)
   }
 
   async resume(request: RuntimeResumeRequest): Promise<RuntimeDoor> {
@@ -213,8 +232,8 @@ export class MemoryRuntimeFixture implements RuntimeProvider {
     return session
   }
 
-  #makeDoor(session: MemorySession): RuntimeDoor {
-    const binding = runtimeBindingSchema.parse({
+  #newBinding(session: MemorySession): RuntimeBinding {
+    return runtimeBindingSchema.parse({
       protocolVersion: RUNTIME_PROTOCOL_VERSION,
       kind: 'runtime.binding',
       providerId: this.providerId,
@@ -228,6 +247,15 @@ export class MemoryRuntimeFixture implements RuntimeProvider {
       minCursor: 0,
       headCursor: session.events.length,
     })
+  }
+
+  #scenarioAllowed(policy: RuntimeOpenRequest['permissionPolicy'], scenario: MemoryTurnScenario): boolean {
+    return scenario.kind !== 'approval'
+      || policy.toolPolicy === 'approval-required' && policy.allowedTools.includes(scenario.toolName)
+  }
+
+  #makeDoor(session: MemorySession, retainedBinding?: RuntimeBinding): RuntimeDoor {
+    const binding = retainedBinding ?? this.#newBinding(session)
     const dispatch = async (input: RuntimeCommand, expected: RuntimeCommand['kind']): Promise<RuntimeCommandReceipt> => {
       const command = parseRuntimeCommand(input)
       if (command.kind !== expected) {
@@ -285,6 +313,8 @@ export class MemoryRuntimeFixture implements RuntimeProvider {
       case 'command.submit': {
         if (session.activeTurn) return reject('turn-active')
         const cursor = session.events.length
+        const scenario: MemoryTurnScenario = structuredClone(this.#scenarioFor(command.prompt))
+        if (!this.#scenarioAllowed(session.permissionPolicy, scenario)) return reject('permission-denied')
         if (this.#ambiguousNextSubmit) {
           this.#ambiguousNextSubmit = false
           session.unresolvedUnknownCommandId = command.commandId
@@ -301,7 +331,6 @@ export class MemoryRuntimeFixture implements RuntimeProvider {
           session.commands.set(command.commandId, { fingerprint, receipt })
           return structuredClone(receipt)
         }
-        const scenario = this.#scenarioFor(command.prompt)
         const turn: MemoryTurn = {
           turnId: `turn-${randomUUID()}`,
           submitCommandId: command.commandId,
@@ -332,9 +361,10 @@ export class MemoryRuntimeFixture implements RuntimeProvider {
       case 'command.approval-decide': {
         const turn = session.activeTurn
         const approval = session.approvals.get(command.approvalId)
-        if (!approval) return reject('approval-not-found')
+        if (!approval || approval.turnId !== command.turnId) return reject('approval-not-found')
         if (approval.resolution !== 'pending') return reject('approval-already-resolved')
-        if (!turn || turn.phase !== 'awaiting-approval' || turn.approvalId !== command.approvalId) {
+        if (!turn || turn.turnId !== command.turnId || turn.phase !== 'awaiting-approval'
+          || turn.approvalId !== command.approvalId) {
           return reject('approval-not-found')
         }
         const cursor = session.events.length
@@ -440,6 +470,10 @@ export class MemoryRuntimeFixture implements RuntimeProvider {
         })
         return
       case 'approval': {
+        if (!this.#scenarioAllowed(session.permissionPolicy, turn.scenario)) {
+          this.#finishTurn(session, turn, 'failed')
+          return
+        }
         const approvalId = `approval-${randomUUID()}`
         const toolCallId = `tool-${randomUUID()}`
         turn.phase = 'awaiting-approval'
@@ -461,6 +495,14 @@ export class MemoryRuntimeFixture implements RuntimeProvider {
   #runTool(session: MemorySession, turn: MemoryTurn): void {
     if (!this.#isActive(session, turn) || turn.phase !== 'approved' || turn.scenario.kind !== 'approval') return
     if (!turn.toolCallId) throw new Error('批准的工具缺少调用标识')
+    if (!this.#scenarioAllowed(session.permissionPolicy, turn.scenario)) {
+      this.#append(session, turn.generation, {
+        kind: 'tool.completed', turnId: turn.turnId, toolCallId: turn.toolCallId,
+        outcome: 'denied', summary: 'Permission policy does not allow this tool; it was not started.',
+      })
+      this.#finishTurn(session, turn, 'failed')
+      return
+    }
     turn.phase = 'tool-running'
     this.#append(session, turn.generation, {
       kind: 'tool.started', turnId: turn.turnId, toolCallId: turn.toolCallId,
@@ -471,7 +513,8 @@ export class MemoryRuntimeFixture implements RuntimeProvider {
   }
 
   #completeTool(session: MemorySession, turn: MemoryTurn): void {
-    if (turn.scenario.kind !== 'approval' || !turn.toolCallId) return
+    if (!this.#isActive(session, turn) || turn.phase !== 'tool-running'
+      || turn.scenario.kind !== 'approval' || !turn.toolCallId) return
     this.#append(session, turn.generation, {
       kind: 'tool.completed', turnId: turn.turnId, toolCallId: turn.toolCallId,
       outcome: 'completed', summary: 'Fixture tool completed.',
@@ -572,6 +615,12 @@ export class MemoryRuntimeFixture implements RuntimeProvider {
       throw new RuntimeRequestError('cursor-too-old', '请求的游标早于本绑定保留的历史')
     }
     const session = this.#requireSession(binding.sessionId)
+    // This is a synchronous boundary check at observe() call time. A cursor
+    // ahead of current head would otherwise wait forever or skip future events
+    // numbered up to that invalid starting point.
+    if (afterCursor > session.events.length) {
+      throw new RuntimeRequestError('cursor-after-head', 'observe 的游标超过了调用时的会话头游标')
+    }
     let cursor = afterCursor
     let closed = false
     const wakeAll = () => {

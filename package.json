@@ -111,6 +111,7 @@
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "4.0.5",
+    "ajv": "8.20.0",
     "@deepseek-ai/dsh-agent": "0.2.1-rc.5",
     "@deepseek-ai/dsh-agent-default-model": "0.2.1-rc.5",
     "@deepseek-ai/dsh-agent-preset": "0.2.1-rc.5",

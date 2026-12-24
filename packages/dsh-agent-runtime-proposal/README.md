@@ -51,13 +51,19 @@ an accepted DSH API. The Host change that would be required is described in
 Schema 2020-12 for another process to validate independently. Unknown fields,
 wrong literal versions and malformed identifiers are rejected. v1 consumers
 must not silently accept an additive field without a version/schema decision.
+String bounds use regex quantifiers with Unicode semantics because Zod's
+numeric `.min()`/`.max()` count UTF-16 code units while JSON Schema
+`minLength`/`maxLength` count Unicode code points. The tests compile the
+committed documents with Ajv 8.20 (draft 2020-12) and compare it against Zod
+for every variant, whitespace-only prompts, extra/missing fields, and non-BMP
+string boundaries. That is a checked corpus, not a formal equivalence proof.
 
 Top-level documents:
 
 | File | Meaning |
 | --- | --- |
 | [`capabilities.schema.json`](protocol/v1/capabilities.schema.json) | Provider identity, the one proposed preset ID, required cancel/resume features, optional tool approval support and prompt-size limit. |
-| [`open-request.schema.json`](protocol/v1/open-request.schema.json) | Host creates a fresh session with its real `sessionId`, working directory and permission policy. |
+| [`open-request.schema.json`](protocol/v1/open-request.schema.json) | Host creates a fresh session with a stable `openId`, its real `sessionId`, working directory and permission policy. |
 | [`resume-request.schema.json`](protocol/v1/resume-request.schema.json) | Host presents the opaque recovery reference and the last generation for compare-and-set resume. Directory and permission policy must match. |
 | [`binding.schema.json`](protocol/v1/binding.schema.json) | Issued session binding: provider, preset, generation, recovery reference, directory/policy, minimum retained cursor (0 = full replay) and head cursor. |
 | [`command.schema.json`](protocol/v1/command.schema.json) | Strict discriminated commands: `command.submit`, `command.approval-decide`, `command.cancel`, `command.release`. |
@@ -69,9 +75,14 @@ Top-level documents:
 - `provider.getCapabilities()` is an explicit handshake. v1 requires
   `features.cancel: true` and `features.resume: true`; a provider without
   either is not v1 conformant. `features.toolApproval` must be truthful.
-- `provider.open(request)` issues generation 1 for a fresh session. A second
-  open for the same session is rejected (`session-exists`) rather than stealing
-  the live owner.
+- `provider.open(request)` issues a binding for generation 1. `openId` is a
+  stable request identity, not a lease: retrying the same ID and payload after
+  a lost reply returns the original binding (same binding ID, resume reference,
+  generation and issuance cursor) without incrementing generation or issuing
+  fresh authority, even if that session has since advanced or been released.
+  Reusing the ID for different content is rejected `open-id-reused`. A
+  different `openId` for an already-created session is rejected
+  `session-exists` rather than stealing the live owner.
 - `provider.resume(request)` is a compare-and-set on `expectedGeneration` plus
   exact `resumeRef`, working directory and permission policy. Only one holder
   of an old generation wins; later or concurrent resumes using that old
@@ -88,9 +99,12 @@ Top-level documents:
   operation.
 - Approval decisions are decided by the Host via `decideApproval`; a caller
   never executes a tool or supplies its result. `approval.requested` binds
-  `approvalId`, `turnId`, `toolCallId`, tool name and generation. Only the
-  pending request under the current generation can be decided. Duplicate
-  decisions do not repeat `approval.resolved`.
+  `approvalId`, `turnId`, `toolCallId`, tool name and generation. An
+  `approval-decide` command must name that actual `turnId`, not just its
+  generation. A valid approval ID paired with the wrong turn is rejected
+  `approval-not-found` without changing the pending request. Only the pending
+  request under the current generation can be decided. Duplicate decisions do
+  not repeat `approval.resolved`.
 - `cancel` returns `accepted` (or a definite `rejected` such as
   `no-active-turn`). Acceptance is **not** quiescence. Only
   `session.quiescent` with `seq > receipt.cursor` proves no active turn/tool
@@ -110,6 +124,9 @@ Top-level documents:
   resume; events from an older generation keep the generation that emitted
   them. `observe(afterCursor)` yields only `seq > afterCursor` in ascending
   order and then remains open for live events. It has no implicit end marker.
+  Calling `observe` with a cursor greater than the session's head at that
+  moment throws **synchronously** with code `cursor-after-head`; a bounded
+  history below its floor throws `cursor-too-old` instead of skipping events.
 - A `RuntimeBinding.headCursor` is a snapshot at issuance. Event acquisition
   itself returns `RuntimeCommandReceipt.cursor`, the exclusive starting point
   for observing the effects of that command. Do not recompute a live cursor
@@ -143,7 +160,14 @@ Top-level documents:
 - `permissionPolicy: { toolPolicy: 'disabled' }` means no tool execution and
   no approval/tool-start events. `toolPolicy: 'approval-required'` carries a
   non-empty allowlist of tool names; the runtime may only execute those tools
-  after a matching Host decision.
+  after a matching Host decision. Before creating a tool scenario or pending
+  approval, a provider must fail closed when the tool is disabled or not on
+  the allowlist. It may reject the submit with `permission-denied`, or accept
+  it and finish without requesting approval, starting a tool or reporting
+  that tool completed; it must never ask the Host to authorize a tool that
+  policy forbids. The memory fixture rejects such a submit with
+  `permission-denied` before creating a turn or any event. This policy is
+  enforced by the test double, not by DSH, because the package is not wired in.
 - `resumeRef` is an opaque lookup reference owned by the provider, not a
   password, bearer token, API key or copied authentication header. The
   provider resolves authentication in its own boundary. Do not embed secrets
@@ -170,8 +194,9 @@ turn. `approvalToolName` must be the allowlisted tool whose approval the
 Current checks:
 
 1. capability handshake, one proposal preset and required cancel/resume claims;
-2. fresh open identity, directory/policy echo, full replay declaration and
-   duplicate-open conflict;
+2. fresh open identity, simulated lost open reply recovered by the same
+   `openId` with the original binding, changed-payload reuse refused,
+   duplicate-open conflict and synchronous ahead-of-head cursor refusal;
 3. one plain turn: strict event shapes, contiguous seq, one start/complete/
    finish, delta concatenation, quiescence and no tools under `disabled`;
 4. duplicate submit returns the same receipt, changed payload is refused, no
@@ -180,10 +205,16 @@ Current checks:
    `commandId` without executing twice;
 6. a held turn rejects overlap and premature release; cancel is accepted,
    `cancel.observed`/cancelled finish/quiescent follow; no new turn starts;
-7. a pending tool approval under `approval-required`: wrong generation is
-   refused, valid `deny` + retry produces one resolution, zero `tool.started`,
-   negative tool completion, one quiescent event;
-8. complete -> release -> stale old-door commands rejected -> CAS resume ->
+7. a pending tool approval under `approval-required`: wrong generation and a
+   wrong `turnId` with the valid approval ID are both refused, valid `deny` +
+   retry produces one resolution, zero `tool.started`, negative tool
+   completion, one quiescent event;
+8. disabled policy and allowlist-miss policy both fail closed on the tool
+   prompt with no `approval.requested`, no `approval.resolved`, no
+   `tool.started`, no completed tool and no active turn; either a typed
+   `permission-denied` rejection or an accepted safe completion is allowed,
+   because a real provider may only learn the tool request during the turn;
+9. complete -> release -> stale old-door commands rejected -> CAS resume ->
    old concurrent resume and old-door writes rejected -> event sequence and
    read-only history continue into the new generation -> release revokes it.
 
@@ -196,13 +227,19 @@ approved decisions, cancellation while awaiting approval, cancellation of an
 already running tool, approval expiry with failed turn outcome, rejected
 command-ID replay, release refusal while active, active-turn resume with
 `outcome-unknown` and old-door fencing, ambiguous submit `outcome-unknown`
-blocking new commands, and wrong-session/wrong-kind/malformed frames.
+blocking new commands, open reply replay after progress/release/resume without
+new authority, permission refusal for both disabled and unlisted tools without
+a turn/approval/tool event, wrong-turn approval refusal, ahead-of-head cursor
+refusal, and wrong-session/wrong-kind/malformed frames.
 
 The tests also substitute deliberately broken wrappers around the fixture to
 prove the conformance runner fails when a reply is retried under a new ID or
-when observation drops the first event. The JSON Schema files are checked for
-byte-for-structure regeneration from the same Zod definitions in CI. The
-proposal-boundary test confirms the package is `private: true`, has no `dsh`
+when observation drops the first event, or when a provider asks for tool
+approval despite `disabled` policy. The JSON Schema files are checked for
+regeneration from the same Zod definitions in CI and compared with the
+independent Ajv validator as described above; Ajv is a root dev dependency
+used only by tests and is not part of the proposal's runtime or a DSH bundle.
+The proposal-boundary test confirms the package is `private: true`, has no `dsh`
 manifest or `exports`, is not a root dependency and is not referenced by the
 root manifest or `cordis.patch.yml`.
 

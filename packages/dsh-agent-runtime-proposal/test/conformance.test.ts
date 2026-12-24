@@ -61,12 +61,13 @@ describe('black-box runtime conformance', () => {
     expect(report.checks.filter(check => check.status !== 'passed')).toEqual([])
     expect(report.checks.map(check => check.name)).toEqual([
       'capabilities: v1 handshake is explicit and honest',
-      'open: fresh binding, stable identity and one-owner conflict',
+      'open: fresh binding, lost-reply retry and one-owner conflict',
       'text turn: structured stream, once-only completion and contiguous cursor',
       'idempotency: retry returns the first receipt and a different payload is refused',
       'lost reply: same commandId may be retried without executing again',
       'cancel: one active turn, receipt is not quiescence, only explicit idle proof follows',
       'approval refusal: generation-bound decision, zero tool.started and one resolution',
+      'permission policy: disabled and unlisted tools fail closed without pending approval',
       'release and resume: CAS fencing, history continuity and explicit new generation',
     ])
     expect(report.passed).toBe(true)
@@ -83,6 +84,7 @@ describe('black-box runtime conformance', () => {
     expect(skipped.map(check => check.name)).toEqual([
       'cancel: acknowledgement is not quiescence',
       'approval refusal: no tool starts before a matching decision',
+      'permission policy: disabled and unlisted tools fail closed without pending approval',
     ])
     for (const check of skipped) expect(check.detail).toBeTruthy()
     expect(report.checks.some(check => check.status === 'failed')).toBe(false)
@@ -134,5 +136,49 @@ describe('black-box runtime conformance', () => {
       status: 'failed',
     }))
     expect(report.checks.find(check => check.name.startsWith('text turn:'))?.detail).toMatch(/游标不连续|首事件/)
+  })
+
+  it('catches a provider that ignores a disabled permission policy and asks for tool approval', async () => {
+    const provider = configuredFixture()
+    const broken: RuntimeProvider = {
+      protocolVersion: provider.protocolVersion,
+      getCapabilities: () => provider.getCapabilities(),
+      open: async request => {
+        const actualPolicy = request.permissionPolicy.toolPolicy === 'disabled'
+          ? { toolPolicy: 'approval-required' as const, allowedTools: ['fixture.read'] }
+          : request.permissionPolicy
+        const actual = await provider.open({ ...request, permissionPolicy: actualPolicy })
+        return {
+          get binding() { return { ...actual.binding, permissionPolicy: request.permissionPolicy } },
+          submit: command => actual.submit(command),
+          decideApproval: command => actual.decideApproval(command),
+          cancel: command => actual.cancel(command),
+          release: command => actual.release(command),
+          observe: afterCursor => actual.observe(afterCursor),
+        }
+      },
+      resume: async request => {
+        const actualPolicy = request.permissionPolicy.toolPolicy === 'disabled'
+          ? { toolPolicy: 'approval-required' as const, allowedTools: ['fixture.read'] }
+          : request.permissionPolicy
+        const actual = await provider.resume({ ...request, permissionPolicy: actualPolicy })
+        return {
+          get binding() { return { ...actual.binding, permissionPolicy: request.permissionPolicy } },
+          submit: command => actual.submit(command),
+          decideApproval: command => actual.decideApproval(command),
+          cancel: command => actual.cancel(command),
+          release: command => actual.release(command),
+          observe: afterCursor => actual.observe(afterCursor),
+        }
+      },
+    }
+    const report = await runRuntimeConformance(broken, { ...fullOptions, timeoutMs: 250 })
+    expect(report.passed).toBe(false)
+    expect(report.checks).toContainEqual(expect.objectContaining({
+      name: 'permission policy: disabled and unlisted tools fail closed without pending approval',
+      status: 'failed',
+    }))
+    expect(report.checks.find(check => check.name.startsWith('permission policy:'))?.detail)
+      .toMatch(/pending 审批|审批决定|未授权工具/)
   })
 })

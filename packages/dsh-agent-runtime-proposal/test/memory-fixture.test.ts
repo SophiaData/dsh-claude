@@ -42,7 +42,8 @@ function newFixture(): MemoryRuntimeFixture {
 
 function openRequest(sessionId: string, policy: RuntimePermissionPolicy = disabled): RuntimeOpenRequest {
   return {
-    protocolVersion: 1, kind: 'session.open', presetId: PROPOSAL_RUNTIME_PRESET_ID,
+    protocolVersion: 1, kind: 'session.open', openId: `open-${randomUUID()}`,
+    presetId: PROPOSAL_RUNTIME_PRESET_ID,
     sessionId, workingDirectory: WORKING_DIRECTORY, permissionPolicy: policy,
   }
 }
@@ -69,11 +70,11 @@ function release(door: RuntimeDoor): RuntimeReleaseCommand {
 }
 
 function decide(
-  door: RuntimeDoor, approvalId: string, decision: 'approve' | 'deny',
+  door: RuntimeDoor, turnId: string, approvalId: string, decision: 'approve' | 'deny',
 ): RuntimeApprovalDecisionCommand {
   return {
     protocolVersion: 1, kind: 'command.approval-decide', commandId: `cmd-${randomUUID()}`,
-    sessionId: door.binding.sessionId, generation: door.binding.generation, approvalId, decision,
+    sessionId: door.binding.sessionId, generation: door.binding.generation, turnId, approvalId, decision,
   }
 }
 
@@ -125,11 +126,15 @@ describe('memory fixture approval and cancellation matrix (not a real CLI)', () 
     const accepted = expectAccepted(await door.submit(submission))
     let events = await until(door, accepted.cursor, 'approval.requested')
     const request = ofKind(events, 'approval.requested')[0]!
+    const turnId = accepted.turnId!
     expect(request.turnId).toBe(accepted.turnId)
     expect(request.toolName).toBe(TOOL_NAME)
     expect(ofKind(events, 'tool.started')).toHaveLength(0)
-    expectRejected(await door.decideApproval(decide(door, 'approval-does-not-exist', 'approve')), 'approval-not-found')
-    const command = decide(door, request.approvalId, 'approve')
+    expectRejected(await door.decideApproval(decide(door, turnId, 'approval-does-not-exist', 'approve')), 'approval-not-found')
+    const wrongTurn = decide(door, `wrong-${turnId}`, request.approvalId, 'approve')
+    const wrongTurnReceipt = expectRejected(await door.decideApproval(wrongTurn), 'approval-not-found')
+    expect(wrongTurnReceipt.cursor).toBe(request.seq)
+    const command = decide(door, turnId, request.approvalId, 'approve')
     const decision = expectAccepted(await door.decideApproval(command))
     const duplicate = expectAccepted(await door.decideApproval(command))
     expect(duplicate).toEqual(decision)
@@ -147,7 +152,7 @@ describe('memory fixture approval and cancellation matrix (not a real CLI)', () 
     const completedToolId = ofKind(events, 'tool.started')[0]!.toolCallId
     expect(ofKind(events, 'tool.completed')).toHaveLength(1)
     expect(ofKind(events, 'tool.completed')[0]?.toolCallId).toBe(completedToolId)
-    const late = await door.decideApproval(decide(door, request.approvalId, 'deny'))
+    const late = await door.decideApproval(decide(door, turnId, request.approvalId, 'deny'))
     expectRejected(late, 'approval-already-resolved')
   })
 
@@ -170,7 +175,7 @@ describe('memory fixture approval and cancellation matrix (not a real CLI)', () 
     expect(ofKind(events, 'text.completed')).toHaveLength(0)
     expect(ofKind(events, 'turn.finished')).toMatchObject([{ outcome: 'cancelled', turnId: accepted.turnId }])
     expect(ofKind(events, 'session.quiescent')).toHaveLength(1)
-    const late = await door.decideApproval(decide(door, request.approvalId, 'approve'))
+    const late = await door.decideApproval(decide(door, accepted.turnId!, request.approvalId, 'approve'))
     expectRejected(late, 'approval-already-resolved')
   })
 
@@ -179,7 +184,7 @@ describe('memory fixture approval and cancellation matrix (not a real CLI)', () 
     const door = await fx.open(openRequest('cancel-while-tool', approvalPolicy))
     const accepted = expectAccepted(await door.submit(submit(door, CONFORMANCE_PROMPTS.approval)))
     const request = ofKind(await until(door, accepted.cursor, 'approval.requested'), 'approval.requested')[0]!
-    const approval = expectAccepted(await door.decideApproval(decide(door, request.approvalId, 'approve')))
+    const approval = expectAccepted(await door.decideApproval(decide(door, accepted.turnId!, request.approvalId, 'approve')))
     const runningEvents = await until(door, approval.cursor, 'tool.started')
     const running = ofKind(runningEvents, 'tool.started')[0]!
     expect(running.toolCallId).toBe(request.toolCallId)
@@ -209,12 +214,69 @@ describe('memory fixture approval and cancellation matrix (not a real CLI)', () 
     expect(ofKind(events, 'tool.completed')).toMatchObject([{ outcome: 'denied', toolCallId: request.toolCallId }])
     expect(ofKind(events, 'turn.finished')).toMatchObject([{ outcome: 'failed', turnId: accepted.turnId }])
     expect(ofKind(events, 'session.quiescent')).toHaveLength(1)
-    expectRejected(await door.decideApproval(decide(door, request.approvalId, 'approve')), 'approval-already-resolved')
+    expectRejected(await door.decideApproval(decide(door, accepted.turnId!, request.approvalId, 'approve')), 'approval-already-resolved')
     expectRejected(await door.cancel(cancel(door)), 'no-active-turn')
+  })
+
+  it('fails closed for disabled and allowlist-miss tools before a turn, pending approval or tool exists', async () => {
+    const fx = newFixture()
+    const blocked: Array<[string, RuntimePermissionPolicy]> = [
+      ['disabled-policy-tool', disabled],
+      ['unlisted-tool-policy', { toolPolicy: 'approval-required', allowedTools: ['fixture.write'] }],
+    ]
+    for (const [sessionId, policy] of blocked) {
+      const door = await fx.open(openRequest(sessionId, policy))
+      const command = submit(door, CONFORMANCE_PROMPTS.approval)
+      const rejected = expectRejected(await door.submit(command), 'permission-denied')
+      expect(rejected.cursor).toBe(0)
+      expect(await door.submit(structuredClone(command))).toEqual(rejected)
+      expectRejected(await door.submit(submit(door, CONFORMANCE_PROMPTS.approval)), 'permission-denied')
+      expectRejected(await door.cancel(cancel(door)), 'no-active-turn')
+      // A zero cursor proves no hidden turn, approval or tool event was appended.
+      const completed = expectCompleted(await door.release(release(door)))
+      expect(completed.cursor).toBe(0)
+      expect(() => door.observe(1)).toThrowError(/头游标/)
+    }
   })
 })
 
 describe('ownership, rejection idempotency and unknown outcomes', () => {
+  it('replays a lost open reply with the original binding, never as fresh authority', async () => {
+    const fx = newFixture()
+    const request = openRequest('lost-open-reply')
+    const original = await fx.open(request)
+    const binding = original.binding
+    const reordered = Object.fromEntries(Object.entries(request).reverse()) as unknown as RuntimeOpenRequest
+    const retry = await fx.open(reordered)
+    expect(retry.binding).toEqual(binding)
+    expect(retry.binding.generation).toBe(1)
+    expect(retry.binding.headCursor).toBe(0)
+    const accepted = expectAccepted(await retry.submit(submit(retry, CONFORMANCE_PROMPTS.text)))
+    expect(accepted.generation).toBe(1)
+    await untilQuiescent(retry, accepted.cursor)
+    await expect(fx.open({ ...request, sessionId: 'different-open-session' }))
+      .rejects.toMatchObject({ code: 'open-id-reused' })
+    await expect(fx.open({ ...request, permissionPolicy: approvalPolicy }))
+      .rejects.toMatchObject({ code: 'open-id-reused' })
+    await expect(fx.open(openRequest(request.sessionId))).rejects.toMatchObject({ code: 'session-exists' })
+    expectCompleted(await retry.release(release(retry)))
+    const retriedAfterRelease = await fx.open(request)
+    expect(retriedAfterRelease.binding).toEqual(binding)
+    expectRejected(await retriedAfterRelease.submit(submit(retriedAfterRelease, 'release old owner must stay fenced')), 'stale-generation')
+    const resume: RuntimeResumeRequest = {
+      protocolVersion: 1, kind: 'session.resume', presetId: PROPOSAL_RUNTIME_PRESET_ID,
+      sessionId: binding.sessionId, workingDirectory: binding.workingDirectory,
+      permissionPolicy: binding.permissionPolicy, resumeRef: binding.resumeRef,
+      expectedGeneration: binding.generation,
+    }
+    const next = await fx.resume(resume)
+    expect(next.binding.generation).toBe(2)
+    const retriedAfterResume = await fx.open(request)
+    expect(retriedAfterResume.binding).toEqual(binding)
+    expectRejected(await retriedAfterResume.submit(submit(retriedAfterResume, 'superseded owner must stay fenced')), 'stale-generation')
+    expectAccepted(await next.submit(submit(next, CONFORMANCE_PROMPTS.text)))
+  })
+
   it('refuses release while active and keeps a rejected commandId rejected even after quiescence', async () => {
     const fx = newFixture()
     const door = await fx.open(openRequest('release-fence'))
@@ -279,7 +341,7 @@ describe('ownership, rejection idempotency and unknown outcomes', () => {
     expect(await door.submit(command)).toEqual(unknown)
     expectRejected(await door.submit(submit(door, 'new work is unsafe while admission is unknown')), 'unresolved-outcome')
     expectRejected(await door.cancel(cancel(door)), 'unresolved-outcome')
-    expectRejected(await door.decideApproval(decide(door, 'approval-none', 'approve')), 'unresolved-outcome')
+    expectRejected(await door.decideApproval(decide(door, 'turn-none', 'approval-none', 'approve')), 'unresolved-outcome')
     expectRejected(await door.release(release(door)), 'unresolved-outcome')
     // No event was published for the unknown admission.
     const iterator = door.observe(0)[Symbol.asyncIterator]()
@@ -305,5 +367,11 @@ describe('ownership, rejection idempotency and unknown outcomes', () => {
     expect(() => first.observe(-1)).toThrowError(/非负整数游标/)
     expect(() => first.observe(0.5)).toThrowError(/非负整数游标/)
     expect(() => first.observe(Number.MAX_SAFE_INTEGER + 1)).toThrowError(/非负整数游标/)
+    expect(() => first.observe(1)).toThrowError(/头游标/)
+    try {
+      first.observe(1)
+    } catch (error) {
+      expect(error).toMatchObject({ code: 'cursor-after-head' })
+    }
   })
 })

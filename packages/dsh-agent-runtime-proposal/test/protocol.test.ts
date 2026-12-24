@@ -7,6 +7,7 @@ import {
   parseRuntimeEvent,
   parseRuntimeReceipt,
   runtimeCommandFingerprint,
+  runtimeOpenRequestFingerprint,
   runtimePermissionPolicySchema,
   openRuntimeRequestSchema,
   runtimeReceiptSchema,
@@ -27,6 +28,7 @@ describe('v1 wire contract rejects malformed or silently extended messages', () 
     expect(parseOpenRuntimeRequest({
       protocolVersion: 1,
       kind: 'session.open',
+      openId: 'open-1',
       presetId: PROPOSAL_RUNTIME_PRESET_ID,
       sessionId: 'session-1',
       workingDirectory: 'C:\\fixture\\workspace',
@@ -35,6 +37,7 @@ describe('v1 wire contract rejects malformed or silently extended messages', () 
     expect(openRuntimeRequestSchema.safeParse({
       protocolVersion: 1,
       kind: 'session.open',
+      openId: 'open-1',
       presetId: 'claude',
       sessionId: 'session-1',
       workingDirectory: '/workspace',
@@ -49,6 +52,8 @@ describe('v1 wire contract rejects malformed or silently extended messages', () 
     expect(runtimeSubmitCommandSchema.safeParse({ ...command, generation: 1.5 }).success).toBe(false)
     expect(runtimeSubmitCommandSchema.safeParse({ ...command, commandId: 'cmd\nX-Evil: 1' }).success).toBe(false)
     expect(runtimeSubmitCommandSchema.safeParse({ ...command, prompt: '   ' }).success).toBe(false)
+    expect(runtimeSubmitCommandSchema.safeParse({ ...command, prompt: ' \n\t\u00a0 ' }).success).toBe(false)
+    expect(runtimeSubmitCommandSchema.safeParse({ ...command, prompt: '  useful text  ' }).success).toBe(true)
     expect(() => parseRuntimeCommand({ ...command, kind: 'command.shape-fake' })).toThrow(/runtime\.command 无效/)
     expect(parseRuntimeCommand(command).kind).toBe('command.submit')
   })
@@ -114,9 +119,33 @@ describe('v1 wire contract rejects malformed or silently extended messages', () 
     expect(runtimeCommandFingerprint({ ...command, prompt: 'different' })).not.toBe(fingerprint)
     const approval = {
       protocolVersion: 1, kind: 'command.approval-decide', commandId: 'cmd-approve', sessionId: 'session-1',
-      generation: 1, approvalId: 'approval-1', decision: 'deny',
+      generation: 1, turnId: 'turn-1', approvalId: 'approval-1', decision: 'deny',
     } as const
     expect(runtimeCommandFingerprint(approval)).not.toBe(runtimeCommandFingerprint({ ...approval, decision: 'approve' }))
+    expect(runtimeCommandFingerprint(approval)).not.toBe(runtimeCommandFingerprint({ ...approval, turnId: 'turn-2' }))
+    expect(() => runtimeCommandFingerprint({ ...approval, turnId: undefined } as unknown as typeof approval))
+      .toThrow(/runtime\.command 无效/)
+  })
+
+  it('fingerprints open requests for lost-reply retry without treating an openId as a new lease', () => {
+    const request = {
+      protocolVersion: 1, kind: 'session.open', openId: 'open-1', presetId: PROPOSAL_RUNTIME_PRESET_ID,
+      sessionId: 'session-1', workingDirectory: '/fixture/workspace', permissionPolicy: { toolPolicy: 'disabled' },
+    } as const
+    const reordered = Object.fromEntries(Object.entries(request).reverse()) as unknown as typeof request
+    expect(runtimeOpenRequestFingerprint(reordered)).toBe(runtimeOpenRequestFingerprint(request))
+    for (const changed of [
+      { ...request, openId: 'open-2' }, { ...request, sessionId: 'session-2' },
+      { ...request, presetId: 'claude' }, { ...request, workingDirectory: '/fixture/other' },
+      { ...request, permissionPolicy: { toolPolicy: 'approval-required', allowedTools: ['fixture.read'] } },
+    ]) expect(runtimeOpenRequestFingerprint(changed as unknown as typeof request)).not.toBe(runtimeOpenRequestFingerprint(request))
+    const allow: import('../src/contract.ts').RuntimeOpenRequest = {
+      ...request, permissionPolicy: { toolPolicy: 'approval-required', allowedTools: ['fixture.read'] },
+    }
+    expect(runtimeOpenRequestFingerprint({
+      ...allow, permissionPolicy: { toolPolicy: 'approval-required', allowedTools: ['fixture.write'] },
+    })).not.toBe(runtimeOpenRequestFingerprint(allow))
+    expect(runtimeOpenRequestSchema.safeParse({ ...request, openId: '   ' }).success).toBe(false)
   })
 })
 

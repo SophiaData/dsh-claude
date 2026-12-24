@@ -202,6 +202,7 @@ export async function runRuntimeConformance(
   const openRequest = (sessionId: string, policy: RuntimePermissionPolicy): RuntimeOpenRequest => ({
     protocolVersion: RUNTIME_PROTOCOL_VERSION,
     kind: 'session.open',
+    openId: newId('open'),
     presetId: PROPOSAL_RUNTIME_PRESET_ID,
     sessionId,
     workingDirectory,
@@ -244,16 +245,36 @@ export async function runRuntimeConformance(
     generation: door.binding.generation,
   })
   const approvalDecision = (
-    door: RuntimeDoor, approvalId: string, decision: 'approve' | 'deny', commandId = newId('cmd-approval'),
+    door: RuntimeDoor, turnId: string, approvalId: string, decision: 'approve' | 'deny',
+    commandId = newId('cmd-approval'),
   ): RuntimeApprovalDecisionCommand => ({
     protocolVersion: RUNTIME_PROTOCOL_VERSION,
     kind: 'command.approval-decide',
     commandId,
     sessionId: door.binding.sessionId,
     generation: door.binding.generation,
+    turnId,
     approvalId,
     decision,
   })
+  const expectNoToolApproval = async (door: RuntimeDoor, prompt: string, label: string): Promise<void> => {
+    const command = submit(door, prompt)
+    const receipt = parseRuntimeReceipt(await call(door.submit(command), label))
+    assert.equal(receipt.kind, 'command.submit')
+    if (receipt.status === 'rejected') {
+      assert.equal(receipt.code, 'permission-denied', `${label}: 对权限策略拒绝必须返回 permission-denied`)
+      return
+    }
+    assert.equal(receipt.status, 'accepted', `${label}: 权限不允许时只能拒绝或安全完成已接收的 turn，不能返回 ${receipt.status}`)
+    const events = await collectUntilQuiescent(door, receipt.cursor, timeoutMs, `${label} completion`)
+    assert.equal(eventsOfKind(events, 'approval.requested').length, 0, `${label}: 不得为未授权工具发起 pending 审批`)
+    assert.equal(eventsOfKind(events, 'approval.resolved').length, 0, `${label}: 不得产生未授权审批决定`)
+    assert.equal(eventsOfKind(events, 'tool.started').length, 0, `${label}: 不得启动未授权工具`)
+    for (const tool of eventsOfKind(events, 'tool.completed')) {
+      assert.notEqual(tool.outcome, 'completed', `${label}: 不得把未授权工具报告为完成`)
+    }
+    assert.equal(eventsOfKind(events, 'turn.finished').length, 1, `${label}: 已接收 turn 必须明确结束`)
+  }
 
   let capabilities: RuntimeCapabilities | null = null
   await run('capabilities: v1 handshake is explicit and honest', async () => {
@@ -273,10 +294,27 @@ export async function runRuntimeConformance(
   const providerId = caps.providerId
   const policyDisabled: RuntimePermissionPolicy = { toolPolicy: 'disabled' }
 
-  await run('open: fresh binding, stable identity and one-owner conflict', async () => {
+  await run('open: fresh binding, lost-reply retry and one-owner conflict', async () => {
     const request = openRequest(newId('conf-open'), policyDisabled)
-    const door = await call(provider.open(request), 'open')
+    let loseReply = true
+    let originalBinding: RuntimeBinding | undefined
+    const observedOpen = async (): Promise<RuntimeDoor> => {
+      const door = await call(provider.open(request), 'open')
+      originalBinding = parseRuntimeBinding(door.binding)
+      if (loseReply) {
+        loseReply = false
+        throw new Error('simulated transport loss after provider.open issued the binding')
+      }
+      return door
+    }
+    await assert.rejects(() => call(observedOpen(), 'lost open reply'), /simulated transport loss/)
+    assert.ok(originalBinding, '首次 open 已在 provider 内签发绑定，仅回复丢失')
+    // Retrying the stable request ID with reordered JSON keys must return the
+    // original binding without advancing its generation.
+    const reordered = Object.fromEntries(Object.entries(request).reverse()) as unknown as RuntimeOpenRequest
+    const door = await call(provider.open(reordered), 'open retry')
     const binding = parseRuntimeBinding(door.binding)
+    assert.deepEqual(binding, originalBinding, '同一 openId 和载荷重试必须返回原绑定')
     assert.equal(binding.providerId, providerId)
     assert.equal(binding.generation, 1)
     assert.equal(binding.minCursor, 0, 'v1 基线要求完整重放；部分保留需另行协议扩展')
@@ -284,7 +322,15 @@ export async function runRuntimeConformance(
     assert.equal(typeof binding.resumeRef, 'string')
     assert.ok(binding.resumeRef.length > 0)
     assert.notEqual(binding.resumeRef, binding.sessionId, '恢复引用应与公开会话标识分开')
-    await assert.rejects(() => call(provider.open(request), 'duplicate open'), expectErrorCode('session-exists'))
+    assert.throws(() => door.observe(binding.headCursor + 1), expectErrorCode('cursor-after-head'))
+    await assert.rejects(
+      () => call(provider.open({ ...request, workingDirectory: `${workingDirectory}-different` }), 'open id reused'),
+      expectErrorCode('open-id-reused'),
+    )
+    await assert.rejects(
+      () => call(provider.open(openRequest(request.sessionId, policyDisabled)), 'new open id for same session'),
+      expectErrorCode('session-exists'),
+    )
   })
 
   await run('text turn: structured stream, once-only completion and contiguous cursor', async () => {
@@ -319,6 +365,7 @@ export async function runRuntimeConformance(
     assert.equal(eventsOfKind(events, 'approval.requested').length, 0, 'disabled 策略不得请求审批')
     assert.ok(events.indexOf(completed[0]!) < events.indexOf(finished[0]!), 'text.completed 必须先于 turn.finished')
     assert.ok(events.indexOf(finished[0]!) < events.length - 1, 'turn.finished 后仍需 session.quiescent')
+    assert.throws(() => door.observe((events.at(-1)?.seq ?? 0) + 1), expectErrorCode('cursor-after-head'))
   })
 
   await run('idempotency: retry returns the first receipt and a different payload is refused', async () => {
@@ -415,12 +462,18 @@ export async function runRuntimeConformance(
       assert.equal(request.generation, door.binding.generation)
       assert.equal(eventsOfKind(prefix, 'tool.started').length, 0, '审批获准前不得产生 tool.started')
       const wrongGeneration: RuntimeApprovalDecisionCommand = {
-        ...approvalDecision(door, request.approvalId, 'approve'),
+        ...approvalDecision(door, accepted.turnId!, request.approvalId, 'approve'),
         generation: door.binding.generation + 1,
       }
       const stale = expectRejected(parseRuntimeReceipt(await call(door.decideApproval(wrongGeneration), 'stale approval')), 'stale-generation')
       assert.equal(stale.kind, 'command.approval-decide')
-      const deny = approvalDecision(door, request.approvalId, 'deny')
+      const wrongTurn = approvalDecision(door, newId('wrong-turn'), request.approvalId, 'approve')
+      const wrongTurnReceipt = expectRejected(
+        parseRuntimeReceipt(await call(door.decideApproval(wrongTurn), 'wrong-turn approval')), 'approval-not-found',
+      )
+      assert.equal(wrongTurnReceipt.kind, 'command.approval-decide')
+      assert.equal(wrongTurnReceipt.generation, door.binding.generation)
+      const deny = approvalDecision(door, accepted.turnId!, request.approvalId, 'deny')
       const acceptedDecision = expectAccepted(parseRuntimeReceipt(await call(door.decideApproval(deny), 'deny approval decision')))
       assert.equal(acceptedDecision.turnId, accepted.turnId)
       const duplicate = expectAccepted(parseRuntimeReceipt(await call(door.decideApproval(structuredClone(deny)), 'duplicate deny decision')))
@@ -449,6 +502,19 @@ export async function runRuntimeConformance(
     })
   }
 
+  if (!caps.features.toolApproval || approvalPrompt === undefined) {
+    add('permission policy: disabled and unlisted tools fail closed without pending approval', 'skipped',
+      '需要声明 toolApproval 且提供会触发真实工具请求的 prompts.approval，才能验证策略阻断')
+  } else {
+    await run('permission policy: disabled and unlisted tools fail closed without pending approval', async () => {
+      const disabledDoor = await openDoor('policy-disabled', policyDisabled)
+      await expectNoToolApproval(disabledDoor, approvalPrompt, 'disabled policy')
+      const unlisted = approvalToolName === 'not.allowed.fixture' ? 'other.allowed.fixture' : 'not.allowed.fixture'
+      const mismatchDoor = await openDoor('policy-unlisted', { toolPolicy: 'approval-required', allowedTools: [unlisted] })
+      await expectNoToolApproval(mismatchDoor, approvalPrompt, 'allowlist miss')
+    })
+  }
+
   await run('release and resume: CAS fencing, history continuity and explicit new generation', async () => {
     const door = await openDoor('renew', policyDisabled)
     const oldBinding = parseRuntimeBinding(door.binding)
@@ -464,7 +530,7 @@ export async function runRuntimeConformance(
     const staleSubmit = submit(door, textPrompt)
     const staleCancel = cancel(door)
     const staleRelease = release(door)
-    const staleApproval = approvalDecision(door, 'approval-never-existed', 'approve')
+    const staleApproval = approvalDecision(door, 'turn-never-existed', 'approval-never-existed', 'approve')
     for (const command of [staleSubmit, staleCancel, staleRelease, staleApproval]) {
       const action = async (): Promise<RuntimeCommandReceipt> => {
         switch (command.kind) {
