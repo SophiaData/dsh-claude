@@ -11,6 +11,10 @@
       "type": "string",
       "const": "session.open"
     },
+    "openId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    },
     "presetId": {
       "type": "string",
       "const": "proposal-runtime-claude-v1"
@@ -21,9 +25,7 @@
     },
     "workingDirectory": {
       "type": "string",
-      "minLength": 1,
-      "maxLength": 32768,
-      "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+      "pattern": "^[^\\u0000-\\u001f\\u007f]{1,32768}$"
     },
     "permissionPolicy": {
       "oneOf": [
@@ -69,6 +71,7 @@
   "required": [
     "protocolVersion",
     "kind",
+    "openId",
     "presetId",
     "sessionId",
     "workingDirectory",

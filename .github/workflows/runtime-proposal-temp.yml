@@ -1,5 +1,6 @@
 name: Temporary runtime proposal repair verification
 on:
+  workflow_dispatch:
   push:
     paths:
       - .github/workflows/runtime-proposal-temp.yml

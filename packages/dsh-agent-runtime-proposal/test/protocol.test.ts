@@ -145,7 +145,7 @@ describe('v1 wire contract rejects malformed or silently extended messages', () 
     expect(runtimeOpenRequestFingerprint({
       ...allow, permissionPolicy: { toolPolicy: 'approval-required', allowedTools: ['fixture.write'] },
     })).not.toBe(runtimeOpenRequestFingerprint(allow))
-    expect(runtimeOpenRequestSchema.safeParse({ ...request, openId: '   ' }).success).toBe(false)
+    expect(openRuntimeRequestSchema.safeParse({ ...request, openId: '   ' }).success).toBe(false)
   })
 })
 

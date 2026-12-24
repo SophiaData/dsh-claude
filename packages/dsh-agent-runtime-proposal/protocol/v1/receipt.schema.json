@@ -154,6 +154,8 @@
             "session-not-found",
             "resume-mismatch",
             "command-id-reused",
+            "open-id-reused",
+            "permission-denied",
             "turn-active",
             "no-active-turn",
             "cancellation-pending",
@@ -161,7 +163,8 @@
             "approval-already-resolved",
             "not-quiescent",
             "unresolved-outcome",
-            "cursor-too-old"
+            "cursor-too-old",
+            "cursor-after-head"
           ]
         }
       },

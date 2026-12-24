@@ -28,8 +28,7 @@
         },
         "prompt": {
           "type": "string",
-          "minLength": 1,
-          "maxLength": 1000000
+          "pattern": "^(?=[\\s\\S]*\\S)[\\s\\S]{1,1000000}$"
         }
       },
       "required": [
@@ -66,6 +65,10 @@
           "type": "string",
           "const": "command.approval-decide"
         },
+        "turnId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        },
         "approvalId": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
@@ -84,6 +87,7 @@
         "sessionId",
         "generation",
         "kind",
+        "turnId",
         "approvalId",
         "decision"
       ],
