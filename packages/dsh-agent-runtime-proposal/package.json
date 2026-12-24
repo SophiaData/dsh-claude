@@ -1,0 +1,11 @@
+{
+  "name": "@sophiadata-ai/dsh-agent-runtime-proposal",
+  "version": "0.0.0-proposal.1",
+  "private": true,
+  "type": "module",
+  "description": "NON-INSTALLABLE v1 protocol proposal and memory conformance fixture for a future DSH session runtime provider; no Host integration, presets, UI or CLI execution",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  }
+}

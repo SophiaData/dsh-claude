@@ -1,0 +1,32 @@
+name: Temporary runtime proposal schema and conformance
+on:
+  push:
+    paths:
+      - .github/workflows/runtime-proposal-temp.yml
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 11.28.5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - run: pnpm install --frozen-lockfile
+      - name: Generate protocol schemas in the isolated runner workspace
+        run: node --experimental-strip-types packages/dsh-agent-runtime-proposal/scripts/export-schemas.mjs
+      - name: Typecheck proposal
+        run: pnpm exec tsc -p packages/dsh-agent-runtime-proposal/tsconfig.json --noEmit --pretty false
+      - name: Run proposal tests
+        run: pnpm exec vitest run --root packages/dsh-agent-runtime-proposal --reporter=verbose
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: runtime-proposal-schema-docs
+          path: packages/dsh-agent-runtime-proposal/protocol/v1/*.schema.json
+          if-no-files-found: warn
