@@ -280,6 +280,9 @@ termination, and keeps independent cleanup available for unresolved outcomes.
 Restore mismatch closes/refuses rather than silently falling back to a
 different conversation. See [the M2 slice boundaries](docs/claude-adapter-slice.md)
 for the exact invariants, redaction limits and remaining live-evidence work.
+[The live acceptance matrix](docs/claude-live-acceptance-matrix.md) defines the
+authorization gates and per-row evidence a future real transport must obtain;
+every live row is `NOT RUN` in this prototype.
 
 ## Required upstream Host work
 

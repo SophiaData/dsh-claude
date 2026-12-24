@@ -227,6 +227,11 @@ ready, and initialization failure returning promptly even while terminate,
 close and exit never settle. Passing proves the prototype's state machine and
 type-level compatibility with the locked declarations, not real SDK behavior.
 
+The required evidence, authorization gates and per-row pass criteria for a
+future real transport are defined in [the live acceptance matrix](claude-live-acceptance-matrix.md).
+Every live row is `NOT RUN`; this prototype implies no live authorization or
+real SDK/process evidence.
+
 Still unverified and outside this slice:
 
 - real Claude SDK/CLI startup, authentication, initialization and actual
