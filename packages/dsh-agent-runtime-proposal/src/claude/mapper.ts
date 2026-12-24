@@ -79,9 +79,11 @@ export class ClaudeRedactor {
     let result = text
     for (const secret of this.#secrets) result = result.split(secret).join('[REDACTED]')
     return result
-      .replace(/\bBearer\s+[A-Za-z0-9._~+\/-]+=*/gi, 'Bearer [REDACTED]')
-      .replace(/\bsk-(?:ant-)?[A-Za-z0-9_-]{8,}\b/g, '[REDACTED]')
-      .replace(/\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|secret)\s*[:=]\s*[^\s,;]+/gi, '[REDACTED]')
+      // Do not require a leading word boundary: streamed chunks can put a
+      // credential directly after a word character without a separator.
+      .replace(/Bearer\s+[A-Za-z0-9._~+\/-]+=*/gi, 'Bearer [REDACTED]')
+      .replace(/sk-(?:ant-)?[A-Za-z0-9_-]{8,}/g, '[REDACTED]')
+      .replace(/(?:api[_-]?key|access[_-]?token|refresh[_-]?token|secret)\s*[:=]\s*[^\s,;]+/gi, '[REDACTED]')
   }
 }
 
