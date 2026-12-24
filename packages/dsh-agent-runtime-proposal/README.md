@@ -213,7 +213,11 @@ Current checks:
    prompt with no `approval.requested`, no `approval.resolved`, no
    `tool.started`, no completed tool and no active turn; either a typed
    `permission-denied` rejection or an accepted safe completion is allowed,
-   because a real provider may only learn the tool request during the turn;
+   because a real provider may only learn the tool request during the turn.
+   The rejection branch also requires the receipt cursor to equal the fresh
+   head, a new `release` command to return `completed` at that same cursor,
+   and `observe(cursor + 1)` to reject `cursor-after-head`; a syntactically
+   valid rejection cannot conceal an active turn, pending approval or events;
 9. complete -> release -> stale old-door commands rejected -> CAS resume ->
    old concurrent resume and old-door writes rejected -> event sequence and
    read-only history continue into the new generation -> release revokes it.
@@ -235,7 +239,10 @@ refusal, and wrong-session/wrong-kind/malformed frames.
 The tests also substitute deliberately broken wrappers around the fixture to
 prove the conformance runner fails when a reply is retried under a new ID or
 when observation drops the first event, or when a provider asks for tool
-approval despite `disabled` policy. The JSON Schema files are checked for
+approval despite `disabled` policy. Another broken provider really submits a
+turn under `disabled`, but returns a forged `rejected / permission-denied`
+receipt to the caller; the conformance runner must fail it when probing the
+hidden turn with release and the cursor. The JSON Schema files are checked for
 regeneration from the same Zod definitions in CI and compared with the
 independent Ajv validator as described above; Ajv is a root dev dependency
 used only by tests and is not part of the proposal's runtime or a DSH bundle.

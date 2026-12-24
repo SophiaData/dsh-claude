@@ -263,6 +263,18 @@ export async function runRuntimeConformance(
     assert.equal(receipt.kind, 'command.submit')
     if (receipt.status === 'rejected') {
       assert.equal(receipt.code, 'permission-denied', `${label}: 对权限策略拒绝必须返回 permission-denied`)
+      const binding = parseRuntimeBinding(door.binding)
+      assert.equal(receipt.cursor, binding.headCursor, `${label}: 拒绝回执不得伴随事件或推进头游标`)
+      // A typed rejection must also prove it did not secretly create work.
+      // Release succeeds only without an active turn; its cursor and the
+      // ahead-of-head check expose hidden events that the receipt omitted.
+      const released = expectCompleted(parseRuntimeReceipt(
+        await call(door.release(release(door)), `${label} release after permission refusal`),
+      ))
+      assert.equal(released.kind, 'command.release')
+      assert.equal(released.generation, binding.generation)
+      assert.equal(released.cursor, receipt.cursor, `${label}: 拒绝后不得存在隐藏 turn、审批或工具事件`)
+      assert.throws(() => door.observe(receipt.cursor + 1), expectErrorCode('cursor-after-head'))
       return
     }
     assert.equal(receipt.status, 'accepted', `${label}: 权限不允许时只能拒绝或安全完成已接收的 turn，不能返回 ${receipt.status}`)
