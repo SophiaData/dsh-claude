@@ -55,23 +55,26 @@ export type ClaudeTransportExit =
 /**
  * A future real implementation wraps one SDK query/process. `submit` resolves
  * only after delivery to the SDK input stream; rejection is ambiguous because
- * the prompt may already have been accepted. `exit` resolves only with
- * positive process-exit evidence or an explicit unknown result; it should
- * settle even when the async iterator stays open, and no frame is processed
- * after it settles. An unknown exit also requests forced teardown. Adapter
- * start()/initialization failures reject without waiting for teardown or exit
- * settlement. `interrupt`, `terminate` and `close` are requests, not proof;
- * their promises are handled as best-effort signals only and may reject or
- * hang without blocking exit settlement or start() failure rejection.
+ * the prompt may already have been accepted. When `exit` settles it resolves
+ * only with positive process-exit evidence or an explicit unknown result. It
+ * should settle even when the async iterator stays open, and no frame is
+ * processed after it settles. The port does not require `exit` to settle:
+ * without exit evidence the cleanup/settlement observer may stay pending.
+ * Adapter start()/initialization failures reject without waiting for teardown
+ * or exit settlement. An unknown exit also requests forced teardown.
+ * `interrupt`, `terminate` and `close` are requests, not proof; their promises
+ * are handled as best-effort signals only and may reject or hang without
+ * blocking exit settlement or start() failure rejection.
  */
 export interface ClaudeTransportSession extends AsyncIterable<ClaudeSdkMessage> {
   submit(prompt: string): Promise<void>
   interrupt(): Promise<unknown>
   /**
    * Force-stop the owned process tree. Resolving proves only that a stop was
-   * requested, never that the process exited. A refusal or missing exit
-   * observation must surface through `exit` as unknown; `exit` must settle
-   * with confirmed exit or explicit unknown rather than hang forever.
+   * requested, never that the process exited. If exit evidence becomes
+   * available after a refusal or missing observation, `exit` settles as
+   * explicit unknown. The adapter does not require start() failure to wait for
+   * `exit`; the cleanup observer may remain pending when `exit` never settles.
    */
   terminate(): Promise<unknown>
   close(): void | Promise<void>

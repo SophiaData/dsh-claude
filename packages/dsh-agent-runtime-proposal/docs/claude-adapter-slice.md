@@ -178,17 +178,23 @@ slice does not alter them.
   `terminate()` waits only for the exit observation and returns
   `{ status: 'quiescent' }` only for confirmed evidence, else
   `{ status: 'cleanup-unknown' }`. It never clears the stored unresolved
-  outcome or re-enables writes.
+  outcome or re-enables writes. If the transport never supplies an `exit`
+  observation, this settlement observation remains pending: the port does not
+  require `exit` to settle, although `start()` failure rejection never waits
+  for it.
 - After a launch succeeds, every failed initialization path uses the same
   single-flight forced cleanup without waiting on its promises: fresh/resume
   init mismatch, authority lost during initialization, reader ending before
-  `session-ready`, and a later init changing the accepted session id. This
-  matters because `start()` rejection gives the caller no adapter with which
-  to request cleanup; only `close` would leave the owned process alive when
-  close rejects, hangs or returns without exit. After requesting that
-  best-effort teardown, `start()` rejects promptly without waiting for
-  teardown promises or exit finalization; background reader/exit observers
-  still absorb rejection and record terminal state if evidence arrives later.
+  `session-ready`. These pre-ready failures reject `start()`, so the caller
+  receives no adapter with which to request cleanup; only `close` would leave
+  the owned process alive when close rejects, hangs or returns without exit.
+  After requesting that best-effort teardown, `start()` rejects promptly
+  without waiting for teardown promises or exit finalization; background
+  reader/exit observers still absorb rejection and record terminal state if
+  evidence arrives later. A later init changing the accepted session id
+  happens after `start()` already returned an adapter: it does not reject that
+  earlier start Promise, but triggers the same single-flight forced cleanup
+  and terminal observation.
 
 ### Redaction limits
 
