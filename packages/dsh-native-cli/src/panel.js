@@ -2,7 +2,7 @@
 import React from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
-import { isRawModeExitShortcut, presets, terminalKeyData } from './panel-core.js'
+import { isRawModeExitShortcut, presets, terminalClipboardShortcut, terminalKeyData } from './panel-core.js'
 import { xtermCss } from './xterm-style.js'
 
 const h = React.createElement
@@ -220,9 +220,60 @@ function installXtermStyle() {
   xtermStyleInstalled = true
 }
 
+function isActiveScreen(screenApiRef, target) {
+  return !target.disposed && screenApiRef.current === target
+}
+
+function browserClipboard() {
+  try { return typeof navigator === 'undefined' ? undefined : navigator.clipboard } catch { return undefined }
+}
+
+function canPasteToView(view) {
+  try {
+    const latest = typeof view?.getSnapshot === 'function' ? view.getSnapshot() : undefined
+    return latest?.phase === 'running' && !latest.inputPaused
+  } catch { return false }
+}
+
+async function copyTerminalSelection(target, screenApiRef, onClipboardNotice) {
+  let selection
+  try { selection = target.terminal.getSelection() } catch { return }
+  if (typeof selection !== 'string' || !selection) return
+  const clipboard = browserClipboard()
+  if (typeof clipboard?.writeText !== 'function') {
+    if (isActiveScreen(screenApiRef, target)) onClipboardNotice('无法复制终端选区：当前窗口没有可用的剪贴板写入权限')
+    return
+  }
+  try { await clipboard.writeText(selection) } catch {
+    if (isActiveScreen(screenApiRef, target)) onClipboardNotice('无法复制终端选区：请检查浏览器或桌面窗口的剪贴板权限')
+    return
+  }
+  if (isActiveScreen(screenApiRef, target)) onClipboardNotice('')
+}
+
+async function pasteTerminalClipboard(target, view, screenApiRef, onClipboardNotice) {
+  if (!canPasteToView(view)) return
+  const clipboard = browserClipboard()
+  if (typeof clipboard?.readText !== 'function') {
+    if (isActiveScreen(screenApiRef, target)) onClipboardNotice('无法粘贴到终端：当前窗口没有可用的剪贴板读取权限')
+    return
+  }
+  let text
+  try { text = await clipboard.readText() } catch {
+    if (isActiveScreen(screenApiRef, target)) onClipboardNotice('无法粘贴到终端：请检查浏览器或桌面窗口的剪贴板权限')
+    return
+  }
+  // The clipboard read may wait for user permission. Never deliver stale text
+  // after the screen, input state or Session changed in the meantime.
+  if (!isActiveScreen(screenApiRef, target) || typeof text !== 'string' || !text) return
+  if (!canPasteToView(view)) return
+  target.terminal.paste(text)
+  if (isActiveScreen(screenApiRef, target)) onClipboardNotice('')
+}
+
 /** Read-only observation by default. The explicit native-surface path forwards
  *  the emulator's own keyboard data to this session's PTY. */
-function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef, onNotice, interactive = false, onInput }) {
+function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef, onNotice, onClipboardNotice, interactive = false, onInput }) {
   const hostRef = React.useRef(null)
   const inputRef = React.useRef(null)
   inputRef.current = interactive ? onInput : null
@@ -251,16 +302,31 @@ function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef, onNotic
       })
       const fit = new FitAddon()
       terminal.loadAddon(fit)
+      const target = { terminal, fit, offset: 0, writing: false, disposed: false, source: view, epoch, sync: undefined }
       if (!interactive) {
         // Read-only observation must not trap keyboard navigation.
         terminal.attachCustomKeyEventHandler(() => false)
       } else {
+        terminal.attachCustomKeyEventHandler(event => {
+          const action = terminalClipboardShortcut(event)
+          if (!action) return true
+          if (event.type === 'keydown') {
+            // Returning false stops xterm from also encoding this chord into
+            // PTY input. The browser must not open its own copy/paste UI.
+            event.preventDefault()
+            event.stopPropagation()
+            if (!event.repeat) {
+              if (action === 'copy') void copyTerminalSelection(target, screenApiRef, onClipboardNotice)
+              else void pasteTerminalClipboard(target, view, screenApiRef, onClipboardNotice)
+            }
+          }
+          return false
+        })
         terminal.onData(data => inputRef.current?.(data))
       }
       terminal.open(host)
       if (terminal.textarea) terminal.textarea.tabIndex = interactive ? 0 : -1
       if (interactive) terminal.focus()
-      const target = { terminal, fit, offset: 0, writing: false, disposed: false, source: view, epoch, sync: undefined }
       target.sync = () => pump(target, false)
       current = target
       screenApiRef.current = target
@@ -296,7 +362,7 @@ function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef, onNotic
     return () => {
       disposeApi(current)
     }
-  }, [view, epoch, screenApiRef, onNotice, interactive])
+  }, [view, epoch, screenApiRef, onNotice, onClipboardNotice, interactive])
   React.useEffect(() => {
     const api = screenApiRef.current
     if (!api?.sync || api.disposed || api.source !== view || api.epoch !== epoch) return
@@ -308,6 +374,7 @@ function NativeScreen({ view, epoch, revision, cols, rows, screenApiRef, onNotic
     if (terminal.cols !== cols || terminal.rows !== rows) terminal.resize(cols, rows)
   }, [cols, rows, screenApiRef])
   return h('div', { ref: hostRef, 'aria-label': interactive ? '原生 CLI 交互终端' : '只读终端画面', role: 'group',
+    title: interactive ? '复制选区：Ctrl+Shift+C 或 Ctrl+Insert（macOS ⌘C）；粘贴：Ctrl+Shift+V 或 Shift+Insert（macOS ⌘V）' : undefined,
     style: interactive ? { height: '100%', minHeight: 0, width: '100%' } : { minHeight: '100%', width: '100%' } })
 }
 
@@ -474,6 +541,7 @@ function NativeRemoteInput({ view, state }) {
 
 function NativeOutput({ state, outputRef, screenApiRef, view, identity, interactive = false }) {
   const [notice, setNotice] = React.useState('')
+  const [clipboardNotice, setClipboardNotice] = React.useState('')
   if (!state) return null
   const sendTypedKeys = interactive && state.phase === 'running' && !state.inputPaused
     ? data => { void Promise.resolve(view?.input(data)).catch(() => {}) }
@@ -494,9 +562,12 @@ function NativeOutput({ state, outputRef, screenApiRef, view, identity, interact
       !showsScreen
         ? h('span', { style: { color: '#a9b1bf' } }, '尚无终端输出')
         : h(NativeScreen, { key: `${identity}:${state.renderEpoch}`, view, epoch: state.renderEpoch,
-          revision: state.outputRevision, cols: state.cols, rows: state.rows, screenApiRef, onNotice: setNotice,
+          revision: state.outputRevision, cols: state.cols, rows: state.rows, screenApiRef,
+          onNotice: setNotice, onClipboardNotice: setClipboardNotice,
           interactive, onInput: sendTypedKeys })),
     showsScreen && notice && h('p', { 'data-native-cli-render-notice': true, role: 'note',
       style: { color: '#8a5a00', margin: '6px 0 0', whiteSpace: 'normal' } }, notice),
+    showsScreen && clipboardNotice && h('p', { 'data-native-cli-clipboard-notice': true, role: 'status',
+      style: { color: '#f5c276', margin: '6px 0 0', whiteSpace: 'normal', overflowWrap: 'anywhere' } }, clipboardNotice),
   )
 }

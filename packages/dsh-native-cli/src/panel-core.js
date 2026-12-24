@@ -63,6 +63,31 @@ export function isRawModeExitShortcut(event) {
     && !event.altKey && !event.metaKey && event.key === 'Backspace'
 }
 
+/**
+ * Clipboard shortcuts for the native terminal. Ctrl+C and Ctrl+V stay with
+ * the CLI; copy/paste uses the terminal-style shifted combinations (or the
+ * platform Command/Insert equivalents). Only an explicit keydown is acted on.
+ */
+export function terminalClipboardShortcut(event) {
+  if (!event || event.isComposing || event.keyCode === 229
+    || typeof event.key !== 'string' || !event.key || event.altKey) return null
+  const key = event.key.toLowerCase()
+  if (event.metaKey) {
+    if (event.ctrlKey || event.shiftKey) return null
+    if (key === 'c') return 'copy'
+    if (key === 'v') return 'paste'
+    return null
+  }
+  if (event.ctrlKey) {
+    if (event.shiftKey && key === 'c') return 'copy'
+    if (event.shiftKey && key === 'v') return 'paste'
+    if (!event.shiftKey && event.key === 'Insert') return 'copy'
+    return null
+  }
+  if (event.shiftKey && event.key === 'Insert') return 'paste'
+  return null
+}
+
 function outputParser(value, expectedId) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('非法原生终端流数据')
   if (typeof expectedId !== 'string' || value.id !== expectedId) throw new Error('终端流事件不属于当前终端')

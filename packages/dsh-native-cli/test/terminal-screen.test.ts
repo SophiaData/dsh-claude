@@ -3,6 +3,7 @@ import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
 import { afterEach, expect, it, vi } from 'vitest'
+import { Terminal } from '@xterm/xterm'
 import { NativeCliDock, NativeTerminalTab } from '../src/panel.js'
 import { apply as applyPanel } from '../src/panel-mount.js'
 import { nativeInventoryState } from '../src/inventory-core.js'
@@ -15,7 +16,12 @@ afterEach(async () => {
   document.body.innerHTML = ''
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
+  Reflect.deleteProperty(navigator, 'clipboard')
 })
+
+function installClipboard(clipboard: { writeText?: (text: string) => Promise<void>; readText?: () => Promise<string> }) {
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: clipboard })
+}
 
 function makeView() {
   let log = ''
@@ -673,4 +679,129 @@ it('offers a way back to read-only observation when opening takeover throws', as
   await act(async () => { root.unmount() })
   inventory.dispose()
   expect(observedViews.every(item => item.dispose.mock.calls.length === 1)).toBe(true)
+})
+
+it('copies the selected terminal text without sending the clipboard chord to the PTY', async () => {
+  const writeText = vi.fn(async (_text: string) => {})
+  const readText = vi.fn(async () => '')
+  installClipboard({ writeText, readText })
+  const getSelection = vi.spyOn(Terminal.prototype, 'getSelection').mockReturnValue('first line\n第二行')
+  const { view, publish, root } = await mountScreen({ nativeSurface: true })
+  await publish({ append: '\x1b[2J\x1b[Hcopy me' })
+  const helper = host!.querySelector('.xterm-helper-textarea') as HTMLTextAreaElement
+  const key = (init: KeyboardEventInit & { keyCode?: number }) => helper.dispatchEvent(new KeyboardEvent('keydown', {
+    bubbles: true, cancelable: true, code: 'KeyC', keyCode: 67, ...init,
+  }))
+
+  expect(key({ key: 'C', ctrlKey: true, shiftKey: true })).toBe(false)
+  await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith('first line\n第二行'))
+  expect(getSelection).toHaveBeenCalled()
+  expect(view.input).not.toHaveBeenCalled()
+  expect(readText).not.toHaveBeenCalled()
+
+  getSelection.mockReturnValue('')
+  await act(async () => {
+    expect(key({ key: 'C', ctrlKey: true, shiftKey: true })).toBe(false)
+    await tick(20)
+  })
+  expect(writeText).toHaveBeenCalledTimes(1)
+  expect(view.input).not.toHaveBeenCalled()
+
+  await act(async () => {
+    key({ key: 'c', ctrlKey: true, code: 'KeyC', keyCode: 67 })
+    await tick(20)
+  })
+  await vi.waitFor(() => expect(view.input).toHaveBeenLastCalledWith('\x03'))
+  expect(writeText).toHaveBeenCalledTimes(1)
+  await act(async () => root.unmount())
+})
+
+it('pastes clipboard text through xterm input and drops a pending paste after input pauses or unmounts', async () => {
+  const readText = vi.fn(async () => 'pasted 中文\r\nsecond line')
+  installClipboard({ readText, writeText: vi.fn(async () => {}) })
+  const { view, publish, root } = await mountScreen({ nativeSurface: true })
+  await publish({ append: '\x1b[2J\x1b[Hprompt' })
+  const helper = host!.querySelector('.xterm-helper-textarea') as HTMLTextAreaElement
+  const paste = () => helper.dispatchEvent(new KeyboardEvent('keydown', {
+    key: 'V', code: 'KeyV', keyCode: 86, ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true,
+  }))
+
+  expect(paste()).toBe(false)
+  await vi.waitFor(() => expect(view.input).toHaveBeenCalledWith('pasted 中文\rsecond line'))
+  expect(readText).toHaveBeenCalledTimes(1)
+
+  view.input.mockClear()
+  readText.mockReset()
+  let resolveRead!: (text: string) => void
+  readText.mockReturnValue(new Promise<string>(resolve => { resolveRead = resolve }))
+  await act(async () => {
+    expect(paste()).toBe(false)
+    await tick(10)
+  })
+  expect(readText).toHaveBeenCalledTimes(1)
+  await publish({ inputPaused: true })
+  await act(async () => { resolveRead('must not reach the paused terminal'); await tick(20) })
+  expect(view.input).not.toHaveBeenCalled()
+
+  // A separate screen whose session leaves while the clipboard is pending.
+  await act(async () => root.unmount())
+  const second = await mountScreen({ nativeSurface: true })
+  const secondHelper = host!.querySelector('.xterm-helper-textarea') as HTMLTextAreaElement
+  readText.mockReset()
+  let resolveSecond!: (text: string) => void
+  readText.mockReturnValue(new Promise<string>(resolve => { resolveSecond = resolve }))
+  await act(async () => {
+    expect(secondHelper.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'V', code: 'KeyV', keyCode: 86, ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true,
+    }))).toBe(false)
+    await tick(10)
+  })
+  await act(async () => { second.root.unmount(); await tick(10) })
+  await act(async () => { resolveSecond('must not reach an unmounted terminal'); await tick(20) })
+  expect(second.view.input).not.toHaveBeenCalled()
+  expect(second.view.input).not.toHaveBeenCalledWith('must not reach an unmounted terminal')
+})
+
+it('shows generic clipboard errors without leaking selected or pasted text and never sends failed input', async () => {
+  const secret = 'private clipboard content 不应出现在提示里'
+  const writeText = vi.fn(async () => { throw new Error(`denied ${secret}`) })
+  const readText = vi.fn(async () => { throw new Error(`denied ${secret}`) })
+  installClipboard({ writeText, readText })
+  vi.spyOn(Terminal.prototype, 'getSelection').mockReturnValue(secret)
+  const { view, publish, root } = await mountScreen({ nativeSurface: true })
+  await publish({ append: '\x1b[2J\x1b[Hprompt' })
+  const helper = host!.querySelector('.xterm-helper-textarea') as HTMLTextAreaElement
+  const key = (key: string, ctrlKey = true, shiftKey = true) => helper.dispatchEvent(new KeyboardEvent('keydown', {
+    key, code: `Key${key.toUpperCase()}`, keyCode: key.toUpperCase().charCodeAt(0), ctrlKey, shiftKey, bubbles: true, cancelable: true,
+  }))
+
+  await act(async () => {
+    expect(key('C')).toBe(false)
+    await tick(20)
+  })
+  await vi.waitFor(() => expect(host!.querySelector('[data-native-cli-clipboard-notice]')?.textContent)
+    .toContain('无法复制终端选区'))
+  let notice = host!.querySelector('[data-native-cli-clipboard-notice]')!.textContent!
+  expect(notice).not.toContain(secret)
+  expect(notice).not.toContain('denied')
+  expect(view.input).not.toHaveBeenCalled()
+
+  await act(async () => {
+    expect(key('V')).toBe(false)
+    await tick(20)
+  })
+  await vi.waitFor(() => expect(host!.querySelector('[data-native-cli-clipboard-notice]')?.textContent)
+    .toContain('无法粘贴到终端'))
+  notice = host!.querySelector('[data-native-cli-clipboard-notice]')!.textContent!
+  expect(notice).not.toContain(secret)
+  expect(notice).not.toContain('denied')
+  expect(view.input).not.toHaveBeenCalled()
+  expect(host!.querySelector('[data-native-cli-render-notice]')).toBeNull()
+
+  installClipboard({})
+  await act(async () => { expect(key('V')).toBe(false); await tick(20) })
+  await vi.waitFor(() => expect(host!.querySelector('[data-native-cli-clipboard-notice]')?.textContent)
+    .toContain('没有可用的剪贴板读取权限'))
+  expect(view.input).not.toHaveBeenCalled()
+  await act(async () => root.unmount())
 })

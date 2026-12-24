@@ -6,7 +6,7 @@
 
 - **Host 只为本机可用的 CLI 注册官方终端预览预设，无自建选择器**：`native-host-presets.ts` 在 Host 启用时用与真实启动相同的合并环境（继承宿主环境，再由配置覆盖指定的值）解析配置和 PATH，仅对实际可用的 CLI 通过公开的 `ctx.agentPresets.register` 注册对应 `native-cli-claude` / `native-cli-codex` / `native-cli-agy`，名称为“Claude / Codex / Agy · 原生终端（实验）”。在 Windows 上环境变量名不分大小写，合并时按这一规则去重，显式 `PATH` 会替换继承的 `Path`，探测和真正传入 PTY 的环境都只有覆盖后的值。每个注册项都是 `plugins: []` 的空 Agent 组合，只是原生预设名册里的终端预览入口，不提供 DSH Agent 模型循环、工具、历史或审批；全部不可用时不注册；卸载时撤销注册。注册失败（包括同 ID 已存在）会回滚此前的注册。`preset-cli-driver.js` 订阅公开的 `sessions.list` 与终端清单。只有当前 `mainView` 会话仍空白、其 `projectionValues.agentPreset`（兼容 summary `agentPreset`）是这三个已注册 ID 之一时，才为该精确 Session 请求对应普通 CLI 名 `claude` / `codex` / `agy` 的真实本机进程。通用 `claude` 等名称属于其他运行组合，绝不算本终端的标记；仓内官方 Claude SDK bridge 不会因此额外启动第二套 CLI。`panel-mount.js` 只注册 `main`，不注册 `conversation.hero.options`、侧栏或右栏控件。
 - **只显示该会话的原生终端**：原生 PTY 属于真实 Session。`main-workspace.js` 没有自定义标题、说明、品牌、按钮、页脚或选择控件；选中该会话且终端归属成立时直接渲染实际输出。会话切换、失去 `mainView` 或终端消失时归还 DSH Conversation，不把终端借给别的会话。
-- **原生 TUI 交互**：仅本原生表面把 xterm 自身产生的按键数据通过该 Session 的 `view.input` 发到真实 PTY；只读观察入口不转发按键。显示由同一个 Session 的输出环回放；尺寸适配使用确认的 Host 回执。没有自绘提示符、回显、模型回复或模拟终端。
+- **原生 TUI 交互**：仅本原生表面把 xterm 自身产生的按键数据通过该 Session 的 `view.input` 发到真实 PTY；只读观察入口不转发按键。显示由同一个 Session 的输出环回放；尺寸适配使用确认的 Host 回执。没有自绘提示符、回显、模型回复或模拟终端。原生主终端显式支持复制选区（`Ctrl+Shift+C`、`Ctrl+Insert`，macOS `⌘C`）和粘贴剪贴板（`Ctrl+Shift+V`、`Shift+Insert`，macOS `⌘V`）；`Ctrl+C` 中断与 `Ctrl+V` 仍交给原生 TUI。剪贴板操作只由用户按键触发，输入暂停、终端退出或界面卸载后迟到的读取结果不会发送到 PTY；权限失败在终端下方显示通用提示，不包含剪贴板内容且不写日志。
 - **生命周期与切换**：驱动串行执行当前 `mainView` 的启动、替换与清理。已有同一预设的终端（包括已退出但 Host 仍保留的终端）时直接显示，不重复启动；同一预设退出后不因清单刷新自动重开。官方预设改成另一个原生 CLI、改成非原生预设，或失去当前会话时，会关闭不需要的旧终端并等待 Host 确认释放；替换仅在确认释放后启动新预设，非原生预设归还 DSH Conversation。启动在途时改变选择或切到别的会话不会并发启动第二个 PTY；响应到达后会回收不再需要的终端，并继续当前最新选择。关闭未确认时保留原终端且不启动替代进程。原生预览或归还 Conversation 的过渡失败会以 `role="alert"` 显示原因和一个“重试”操作，主区不会自动隐藏它；确认恢复后才重新显示终端或归还 Conversation。即使启动异常后 Host 仍留有终端记录，普通会话或清单刷新也不能自动清掉该失败；只有显式重试、成功清理或选择改变才解除。每个会话各自保留失败，界面和重试只匹配当前会话及当前所选预设；不会自动无限重试，完整技术错误仍写控制台。状态不写入 DSH 审批审计，也不代表正式运行时错误协议。
 - **非目标**：本实验不把 DSH Agent 的 `agent/request` 改成 PTY 执行，也不移植/替换独立 `dsh-claude` 的 SDK 桥接。它是官方预设状态驱动的真实终端集成；不能据此宣称 DSH 的模型循环已经换成 CLI。单一参考 CLI 接入 DSH 会话运行时的公开接口缺口和首个验收切片见 [原生命名运行时 R1：公开契约缺口](runtime-contract-gap.md)，目前未实现该运行时。
 
@@ -17,6 +17,7 @@
 - `test/main-workspace.test.ts`：只注册 `main`，无 hero 选项、侧栏或右栏；无标题/页脚/选择器/启动/关闭/适配工具条；仅绑定当前 mainView 的真实终端表面；错误/暂停状态仍可见。
 - `test/main-workspace.test.ts` 的过渡失败用例与 `preset-cli-driver.test.ts` / `session-cli-mode.test.ts`：启动或回收失败时旧终端不会静默留在后台，主区显示故障和重试；失败后 Host 仍有终端行、创建/刷新/关闭接口异常都不自动清错；多会话失败互不覆盖，界面和重试只匹配当前会话与所选预设；仅在显式重试或选择改变后再次尝试。
 - `test/session-cli-mode.test.ts`：公开 mainView、同预设终端归属、非原生/不同预设立即归还 Conversation、待确认归属不跨预设，以及会话切换回归。其余 `new-session-cli.test.ts` 等旧模块测试保留用于基础函数回归，不代表这些 UI 仍被注册。
+- `test/terminal-screen.test.ts`：实际 jsdom + xterm 画面回放/重建、按键转发、输入暂停、严格模式生命周期与跨会话不串画面等基础回归；覆盖剪贴板选区复制、多行粘贴、`Ctrl+C`/`Ctrl+V` 不被劫持、读取等待期间暂停或卸载不发送，以及复制/粘贴失败只显示通用提示。后段另保留只读清单/显式接管输入的独立观察面回归，不代表当前主入口注册了旧工作台界面。
 - `lib/client.js` 与 `lib/index.mjs` 分别由锁定 tsdown 的 Client/Host 配置生成，均在云端重建后提交；`native-cli` CI 对两者分别做目录精确性、原始字节 drift、四文件包校验，并在 Windows 跑 tarball 安装烟测。完整生成物不等于真实运行证据。
 
 ## 尚未验证
