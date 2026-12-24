@@ -30,7 +30,7 @@ jobs:
 
       - uses: actions/setup-node@v6
         with:
-          node-version: '22.14.0'
+          node-version: '22.22.2'
 
       - name: Install locked native package dependencies
         working-directory: ./
