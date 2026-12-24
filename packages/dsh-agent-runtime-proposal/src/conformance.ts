@@ -369,6 +369,8 @@ export async function runRuntimeConformance(
       const turn = eventsOfKind(prefix, 'turn.started')[0]
       assert.ok(turn)
       assert.equal(turn.turnId, accepted.turnId)
+      assert.equal(eventsOfKind(prefix, 'tool.started').length, 0, 'disabled 策略不得启动工具')
+      assert.equal(eventsOfKind(prefix, 'approval.requested').length, 0, 'disabled 策略不得请求审批')
       expectRejected(parseRuntimeReceipt(await call(door.submit(submit(door, textPrompt)), 'overlap submit')), 'turn-active')
       const duplicate = expectAccepted(parseRuntimeReceipt(await call(door.submit(command), 'duplicate held submit')))
       assert.deepEqual(duplicate, accepted, 'turn 进行中重试同一提交仍须返回首次 accepted 回执')
@@ -423,7 +425,10 @@ export async function runRuntimeConformance(
       assert.equal(acceptedDecision.turnId, accepted.turnId)
       const duplicate = expectAccepted(parseRuntimeReceipt(await call(door.decideApproval(structuredClone(deny)), 'duplicate deny decision')))
       assert.deepEqual(duplicate, acceptedDecision, '同一审批决定重试不得再作一次决定')
-      const rest = await collectUntilQuiescent(door, acceptedDecision.cursor, timeoutMs, 'approval denial completion')
+      // Observe the whole suffix after approval.requested. Starting after the
+      // decision receipt would miss any premature tool.started emitted between
+      // the request and the Host's denial decision.
+      const rest = await collectUntilQuiescent(door, request.seq, timeoutMs, 'approval denial completion')
       const resolved = eventsOfKind(rest, 'approval.resolved')
       assert.equal(resolved.length, 1)
       assert.equal(resolved[0]?.approvalId, request.approvalId)

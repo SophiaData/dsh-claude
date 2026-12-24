@@ -153,7 +153,12 @@ const receiptBaseFields = {
   commandId: safeIdSchema,
   sessionId: safeIdSchema,
   generation: generationSchema,
-  /** Last sequence already published when this receipt was produced. */
+  /**
+   * Exclusive observation cursor for this command. Call
+   * observe(receipt.cursor) to replay every event this command produced or
+   * replayed; none of its effects may have seq <= this value. An idempotent
+   * retry returns the original cursor.
+   */
   cursor: cursorSchema,
 }
 
@@ -254,7 +259,11 @@ export interface RuntimeDoor {
   decideApproval(command: RuntimeApprovalDecisionCommand): Promise<RuntimeCommandReceipt>
   cancel(command: RuntimeCancelCommand): Promise<RuntimeCommandReceipt>
   release(command: RuntimeReleaseCommand): Promise<RuntimeCommandReceipt>
-  /** Replays events with seq > afterCursor in order. Cursors are per session and survive resume. */
+  /**
+   * Replays events with seq > afterCursor in order and then follows the live
+   * session. Cursors are per session and survive resume. Observation remains
+   * read-only after release/resume; it never restores write authority.
+   */
   observe(afterCursor: number): AsyncIterable<RuntimeEvent>
 }
 
